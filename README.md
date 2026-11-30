@@ -113,7 +113,7 @@ Import from `blueprints/automation/precision_grow/`:
 
 | Blueprint | Purpose |
 |---|---|
-| `vpd_climate_control` | Humidifier/dehumidifier/heater by VPD status |
+| `vpd_climate_control` | Humidifier/dehumidifier/heater by VPD status, with interlock, min run/pause, humidifier lockout, off delay and optional tank-empty sensor |
 | `dryback_irrigation` | Pump shots by dryback target, only in P1/P2 |
 | `phase_scheduler` | Light follows the photoperiod (optional auto veg→flower) |
 | `flower_switch_reminder` | **Manual 12/12 confirm** with postpone (regular plants) |
