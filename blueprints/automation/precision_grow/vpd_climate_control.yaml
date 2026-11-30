@@ -3,10 +3,19 @@ blueprint:
   description: >
     Controls humidifier, dehumidifier and optionally a heater based on the
     integration's VPD status sensor.
-    VPD too low (too humid) -> dehumidifier on, humidifier off.
-    VPD too high (too dry) -> humidifier on, dehumidifier off.
-    Optimal -> both off. The hysteresis is built into the optimal range of the
-    phase targets.
+    VPD too high (too dry) -> humidifier on. VPD too low (too humid) ->
+    dehumidifier on. Back to optimal -> off after the off delay.
+
+    Protection against cycling: the two devices are never on at the same time
+    (one is only switched on after the other is off), the dehumidifier keeps a
+    minimum run time and a minimum pause (compressor protection), the
+    humidifier is locked for a while after the dehumidifier switched off, and
+    the status has to stay optimal for the off delay before a device stops
+    (dead band). An optional "tank empty" sensor (e.g. the float switch of the
+    humidifier box) keeps the humidifier off while it is on.
+
+    The logic is re-evaluated every minute and on every status change, so
+    delayed switching happens without timers.
   domain: automation
   author: HeadshotAmk
   input:
@@ -31,6 +40,59 @@ blueprint:
         entity:
           filter:
             - domain: [switch, humidifier, fan]
+    humidifier_empty:
+      name: Humidifier tank empty (optional)
+      description: >
+        Binary sensor that is "on" while the humidifier has no water, e.g.
+        binary_sensor.<esp>_humidifier_tank_empty from the ESPHome config.
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: [binary_sensor]
+    off_delay:
+      name: Off delay / dead band (min)
+      description: Status must stay optimal this long before a device switches off.
+      default: 3
+      selector:
+        number:
+          min: 0
+          max: 30
+          step: 1
+          unit_of_measurement: min
+          mode: box
+    dehumidifier_min_run:
+      name: Dehumidifier minimum run time (min)
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 60
+          step: 1
+          unit_of_measurement: min
+          mode: box
+    dehumidifier_min_pause:
+      name: Dehumidifier minimum pause (min)
+      description: Compressor protection, most dehumidifiers need about 5 min.
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 60
+          step: 1
+          unit_of_measurement: min
+          mode: box
+    humidifier_lockout:
+      name: Humidifier lock after dehumidifier off (min)
+      description: Lets the air settle so the humidifier does not undo the dehumidifier.
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 60
+          step: 1
+          unit_of_measurement: min
+          mode: box
     heater:
       name: Heater (optional, switchable)
       default: ""
@@ -61,8 +123,14 @@ mode: queued
 max: 10
 
 variables:
+  vpd_status: !input vpd_status
   humidifier: !input humidifier
   dehumidifier: !input dehumidifier
+  humidifier_empty: !input humidifier_empty
+  off_delay: !input off_delay
+  dehumidifier_min_run: !input dehumidifier_min_run
+  dehumidifier_min_pause: !input dehumidifier_min_pause
+  humidifier_lockout: !input humidifier_lockout
   heater: !input heater
   temp_sensor: !input temp_sensor
   temp_min: !input temp_min
@@ -70,6 +138,10 @@ variables:
 trigger:
   - platform: state
     entity_id: !input vpd_status
+    id: vpd
+  # Re-evaluate every minute so minimum times and the off delay take effect
+  - platform: time_pattern
+    minutes: "/1"
     id: vpd
   # Check heater periodically (avoids an empty entity_id trigger for the optional sensor)
   - platform: time_pattern
@@ -83,47 +155,60 @@ action:
           - condition: trigger
             id: vpd
         sequence:
-          - choose:
-              # too dry -> humidify
-              - conditions:
-                  - "{{ trigger.to_state.state == 'high' }}"
-                sequence:
-                  - if: "{{ humidifier not in ['', none] }}"
-                    then:
-                      - service: homeassistant.turn_on
-                        target:
-                          entity_id: "{{ humidifier }}"
-                  - if: "{{ dehumidifier not in ['', none] }}"
-                    then:
-                      - service: homeassistant.turn_off
-                        target:
-                          entity_id: "{{ dehumidifier }}"
-              # too humid -> dehumidify
-              - conditions:
-                  - "{{ trigger.to_state.state == 'low' }}"
-                sequence:
-                  - if: "{{ dehumidifier not in ['', none] }}"
-                    then:
-                      - service: homeassistant.turn_on
-                        target:
-                          entity_id: "{{ dehumidifier }}"
-                  - if: "{{ humidifier not in ['', none] }}"
-                    then:
-                      - service: homeassistant.turn_off
-                        target:
-                          entity_id: "{{ humidifier }}"
-            # optimal -> both off
-            default:
-              - if: "{{ humidifier not in ['', none] }}"
-                then:
-                  - service: homeassistant.turn_off
-                    target:
-                      entity_id: "{{ humidifier }}"
-              - if: "{{ dehumidifier not in ['', none] }}"
-                then:
-                  - service: homeassistant.turn_off
-                    target:
-                      entity_id: "{{ dehumidifier }}"
+          - variables:
+              status: "{{ states(vpd_status) }}"
+              status_age: >
+                {{ (now() - states[vpd_status].last_changed).total_seconds()
+                   if states[vpd_status] is not none else 0 }}
+              off_ok: "{{ status_age | float(0) >= off_delay | float(0) * 60 }}"
+              hum_set: "{{ humidifier not in ['', none] and states[humidifier] is not none }}"
+              hum_on: "{{ hum_set and is_state(humidifier, 'on') }}"
+              dehum_set: "{{ dehumidifier not in ['', none] and states[dehumidifier] is not none }}"
+              dehum_on: "{{ dehum_set and is_state(dehumidifier, 'on') }}"
+              # seconds since the last on/off change of the dehumidifier
+              dehum_age: >
+                {{ (now() - states[dehumidifier].last_changed).total_seconds()
+                   if dehum_set else 999999 }}
+              tank_empty: >
+                {{ humidifier_empty not in ['', none]
+                   and is_state(humidifier_empty, 'on') }}
+              # humidifier: off at once when empty or too humid, else after the off delay
+              hum_turn_off: >
+                {{ hum_on and (tank_empty or status == 'low'
+                   or (status != 'high' and off_ok)) }}
+              # dehumidifier: off only after its minimum run time
+              dehum_turn_off: >
+                {{ dehum_on
+                   and dehum_age | float(0) >= dehumidifier_min_run | float(0) * 60
+                   and (status == 'high' or (status != 'low' and off_ok)) }}
+              # on only while the other device is off (checked again next minute)
+              hum_turn_on: >
+                {{ hum_set and not hum_on and status == 'high' and not tank_empty
+                   and not dehum_on
+                   and dehum_age | float(0) >= humidifier_lockout | float(0) * 60 }}
+              dehum_turn_on: >
+                {{ dehum_set and not dehum_on and status == 'low' and not hum_on
+                   and dehum_age | float(0) >= dehumidifier_min_pause | float(0) * 60 }}
+          - if: "{{ hum_turn_off }}"
+            then:
+              - service: homeassistant.turn_off
+                target:
+                  entity_id: "{{ humidifier }}"
+          - if: "{{ dehum_turn_off }}"
+            then:
+              - service: homeassistant.turn_off
+                target:
+                  entity_id: "{{ dehumidifier }}"
+          - if: "{{ hum_turn_on }}"
+            then:
+              - service: homeassistant.turn_on
+                target:
+                  entity_id: "{{ humidifier }}"
+          - if: "{{ dehum_turn_on }}"
+            then:
+              - service: homeassistant.turn_on
+                target:
+                  entity_id: "{{ dehumidifier }}"
       # ----- Temperature / heater -----
       - conditions:
           - condition: trigger
