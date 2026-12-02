@@ -46,7 +46,7 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
 - **Test my Setup:** one click measures and validates every mapped sensor/device
   (humidifier raises RH, heater raises temp, …); the pump test is guarded by a
   confirmation and validated via the falling reservoir level
-- **9 automation blueprints** and a **6-tab dashboard** included
+- **11 automation blueprints** and a **6-tab dashboard** included
 
 ---
 
@@ -71,7 +71,7 @@ Manual install: copy `custom_components/precision_grow` into your `config/custom
    reservoir distance (JSN-SR04T ultrasonic), CO₂, PPFD, EC, pH, light brightness, plus heater, cooler,
    humidifier, pump, light, exhaust, …
 5. **Storage:** set the media base path (e.g. your Synology mount `/media/synology`).
-6. Import the **blueprints** you want and add the **dashboard**.
+6. The **blueprints** are installed automatically on startup (see below); add the **dashboard**.
 
 See [docs/setup.md](docs/setup.md) for the full walkthrough and [docs/sensors.md](docs/sensors.md)
 for the complete entity reference.
@@ -109,11 +109,14 @@ pre-filled with sensible defaults and an extensible community database
 
 ## Blueprints
 
-Import from `blueprints/automation/precision_grow/`:
+Installed automatically on every Home Assistant start into
+`/config/blueprints/automation/HeadshotAmk/` (new and updated blueprints are copied;
+files you edited yourself are never overwritten, a warning is logged instead). Create
+automations under Settings → Automations → Blueprints.
 
 | Blueprint | Purpose |
 |---|---|
-| `vpd_climate_control` | Humidifier/dehumidifier/heater by VPD status, with interlock, min run/pause, humidifier lockout, off delay and optional tank-empty sensor |
+| `vpd_climate_control` | Humidifier/dehumidifier/heater by VPD status, with interlock, min run/pause, humidifier lockout, off delay, optional tank-empty sensor and optional humidifier fan with run-on time |
 | `dryback_irrigation` | Pump shots by dryback target, only in P1/P2 |
 | `phase_scheduler` | Light follows the photoperiod (optional auto veg→flower) |
 | `flower_switch_reminder` | **Manual 12/12 confirm** with postpone (regular plants) |

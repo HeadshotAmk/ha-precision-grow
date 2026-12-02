@@ -28,10 +28,11 @@ custom_components/precision_grow/
   services.yaml services.py
   strings.json + translations/   # English base + locales
   panel.py           # sidebar panel + websocket command precision_grow/grows
+  blueprint_sync.py  # installs the shipped blueprints into /config/blueprints/
   frontend/precision-grow-panel.js  # built bundle, committed (do not edit)
 frontend/            # panel source (Lit + TypeScript, esbuild)
   data/strains_community.json
-blueprints/automation/precision_grow/   # 9 blueprints
+custom_components/precision_grow/blueprints/automation/precision_grow/   # blueprints (auto-installed on startup)
 dashboards/precision_grow.yaml
 esphome/
 docs/

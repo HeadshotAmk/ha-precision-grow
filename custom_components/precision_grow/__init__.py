@@ -4,10 +4,12 @@ from __future__ import annotations
 import logging
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
+from .blueprint_sync import sync_blueprints
 from .const import DOMAIN, PLATFORMS
 from .coordinator import PrecisionGrowCoordinator
 from .panel import async_remove_panel, async_setup_panel
@@ -16,11 +18,45 @@ _LOGGER = logging.getLogger(__name__)
 
 PrecisionGrowConfigEntry = ConfigEntry[PrecisionGrowCoordinator]
 
+_BLUEPRINT_SYNC_KEY = f"{DOMAIN}_blueprint_sync_done"
+
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
+async def _async_sync_blueprints(hass: HomeAssistant) -> None:
+    """Install the shipped blueprints once per HA start."""
+    if hass.data.get(_BLUEPRINT_SYNC_KEY):
+        return
+    hass.data[_BLUEPRINT_SYNC_KEY] = True
+    plan = await hass.async_add_executor_job(sync_blueprints, hass.config.config_dir)
+    if plan["install"]:
+        _LOGGER.info("Installed blueprints: %s", ", ".join(plan["install"]))
+    if plan["update"]:
+        _LOGGER.info("Updated blueprints: %s", ", ".join(plan["update"]))
+    for name in plan["skip_modified"]:
+        _LOGGER.warning(
+            "Blueprint %s was modified locally and is not overwritten; delete it "
+            "from /config/blueprints/automation/HeadshotAmk/ to get the new version",
+            name,
+        )
+    if not (plan["install"] or plan["update"]):
+        return
+
+    async def _reload(_event=None) -> None:
+        if hass.services.has_service("automation", "reload"):
+            hass.async_create_task(
+                hass.services.async_call("automation", "reload", blocking=False)
+            )
+
+    if hass.state is CoreState.running:
+        await _reload()
+    else:
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STARTED, _reload)
+
+
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Nothing to set up from YAML; the panel is added with the first grow."""
+    """Install blueprints; the panel is added with the first grow."""
+    await _async_sync_blueprints(hass)
     return True
 
 
