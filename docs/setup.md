@@ -63,7 +63,7 @@ Alternatively set **PPFD manual**. Priority: real PAR sensor → estimate → ma
 - **Regular:** when the configured veg time is reached, `binary_sensor.<grow>_flower_switch_due`
   turns on and a reminder appears. Nothing switches automatically — you **confirm** the
   switch to flowering or **postpone** it by the configured number of days (Settings →
-  *Flower postpone (days)*). Import the `flower_switch_reminder` blueprint for push +
+  *Flower postpone (days)*). Use the `flower_switch_reminder` blueprint for push +
   banner with actionable buttons.
 
 ## 7. ESPHome (optional reference hardware)
@@ -75,8 +75,9 @@ sensor reports distance in mm; calibrate empty/full from the integration's butto
 
 ## 8. Blueprints
 
-Import the blueprints you want from `blueprints/automation/precision_grow/` (Settings →
-Automations → Blueprints → Import). Each one filters entities to this integration, so you
+The blueprints are installed automatically on startup into
+`/config/blueprints/automation/HeadshotAmk/` (Settings → Automations → Blueprints; files
+you edited yourself are not overwritten). Each one filters entities to this integration, so you
 just pick the relevant grow's entities.
 
 > Use **either** the `flower_switch_reminder` (manual confirm, recommended for regular)

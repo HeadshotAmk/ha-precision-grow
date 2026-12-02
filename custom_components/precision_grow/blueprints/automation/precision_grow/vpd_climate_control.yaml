@@ -14,6 +14,12 @@ blueprint:
     (dead band). An optional "tank empty" sensor (e.g. the float switch of the
     humidifier box) keeps the humidifier off while it is on.
 
+    Optional humidifier fan: it is switched on together with the humidifier
+    and keeps running for the run-on time after the humidifier went off (for
+    any reason, including tank empty), then it is switched off, but only if
+    the humidifier is still off. The fan never influences the humidifier
+    logic. Leave the fan empty to disable this.
+
     The logic is re-evaluated every minute and on every status change, so
     delayed switching happens without timers.
   domain: automation
@@ -40,6 +46,27 @@ blueprint:
         entity:
           filter:
             - domain: [switch, humidifier, fan]
+    humidifier_fan:
+      name: Humidifier fan (optional)
+      description: >
+        Fan that runs together with the humidifier and keeps running for the
+        run-on time after it (e.g. to dry the mist outlet).
+      default: ""
+      selector:
+        entity:
+          filter:
+            - domain: [switch, fan]
+    fan_run_on_minutes:
+      name: Fan run-on time (min)
+      description: How long the fan keeps running after the humidifier went off.
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 30
+          step: 1
+          unit_of_measurement: min
+          mode: box
     humidifier_empty:
       name: Humidifier tank empty (optional)
       description: >
@@ -122,10 +149,17 @@ blueprint:
 mode: queued
 max: 10
 
+trigger_variables:
+  humidifier: !input humidifier
+  humidifier_fan: !input humidifier_fan
+  fan_run_on_minutes: !input fan_run_on_minutes
+
 variables:
   vpd_status: !input vpd_status
   humidifier: !input humidifier
   dehumidifier: !input dehumidifier
+  humidifier_fan: !input humidifier_fan
+  fan_run_on_minutes: !input fan_run_on_minutes
   humidifier_empty: !input humidifier_empty
   off_delay: !input off_delay
   dehumidifier_min_run: !input dehumidifier_min_run
@@ -143,6 +177,15 @@ trigger:
   - platform: time_pattern
     minutes: "/1"
     id: vpd
+  # Fan run-on: humidifier has been off for the run-on time. A template trigger
+  # (not an empty entity_id) so the optional inputs may stay empty.
+  - platform: template
+    value_template: >
+      {{ humidifier not in ['', none] and humidifier_fan not in ['', none]
+         and is_state(humidifier, 'off') }}
+    for:
+      minutes: "{{ fan_run_on_minutes | int(0) }}"
+    id: fan_off
   # Check heater periodically (avoids an empty entity_id trigger for the optional sensor)
   - platform: time_pattern
     minutes: "/5"
@@ -150,6 +193,15 @@ trigger:
 
 action:
   - choose:
+      # ----- Fan run-on ended -----
+      - conditions:
+          - condition: trigger
+            id: fan_off
+          - "{{ is_state(humidifier, 'off') and is_state(humidifier_fan, 'on') }}"
+        sequence:
+          - service: homeassistant.turn_off
+            target:
+              entity_id: "{{ humidifier_fan }}"
       # ----- VPD control -----
       - conditions:
           - condition: trigger
@@ -186,6 +238,20 @@ action:
                 {{ hum_set and not hum_on and status == 'high' and not tank_empty
                    and not dehum_on
                    and dehum_age | float(0) >= humidifier_lockout | float(0) * 60 }}
+              # fan (never read by the humidifier logic above): safety net if the
+              # run-on trigger was missed, e.g. across a restart
+              fan_set: "{{ humidifier_fan not in ['', none] and states[humidifier_fan] is not none }}"
+              fan_stale: >
+                {{ fan_set and hum_set and not hum_turn_on and is_state(humidifier, 'off')
+                   and is_state(humidifier_fan, 'on')
+                   and (now() - states[humidifier].last_changed).total_seconds()
+                       >= fan_run_on_minutes | float(0) * 60
+                   and (now() - states[humidifier_fan].last_changed).total_seconds()
+                       >= fan_run_on_minutes | float(0) * 60 }}
+              # fan off while the humidifier runs (added later, restart): turn it on
+              fan_missing: >
+                {{ fan_set and hum_on and not hum_turn_off
+                   and is_state(humidifier_fan, 'off') }}
               dehum_turn_on: >
                 {{ dehum_set and not dehum_on and status == 'low' and not hum_on
                    and dehum_age | float(0) >= dehumidifier_min_pause | float(0) * 60 }}
@@ -204,6 +270,21 @@ action:
               - service: homeassistant.turn_on
                 target:
                   entity_id: "{{ humidifier }}"
+              - if: "{{ fan_set }}"
+                then:
+                  - service: homeassistant.turn_on
+                    target:
+                      entity_id: "{{ humidifier_fan }}"
+          - if: "{{ fan_missing }}"
+            then:
+              - service: homeassistant.turn_on
+                target:
+                  entity_id: "{{ humidifier_fan }}"
+          - if: "{{ fan_stale }}"
+            then:
+              - service: homeassistant.turn_off
+                target:
+                  entity_id: "{{ humidifier_fan }}"
           - if: "{{ dehum_turn_on }}"
             then:
               - service: homeassistant.turn_on
