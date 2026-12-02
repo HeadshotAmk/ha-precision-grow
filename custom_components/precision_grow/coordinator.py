@@ -79,12 +79,15 @@ from .const import (
     DEFAULT_TANK_VOLUME_L,
     DOMAIN,
     DEFAULT_MAX_DAILY_RUNTIME,
+    DEFAULT_DRIPPER_FLOW,
     DEFAULT_MAX_SATURATION,
+    DRAIN_SETTLE_SECONDS,
     DEFAULT_MAX_SHOT_SECONDS,
     DEFAULT_MAX_SHOTS_PER_DAY,
     NUM_FLOWER_POSTPONE,
     NUM_LIGHT_DISTANCE,
     NUM_MAX_DAILY_RUNTIME,
+    NUM_DRIPPER_FLOW,
     NUM_MAX_SATURATION,
     NUM_MAX_SHOT_SECONDS,
     NUM_MAX_SHOTS_PER_DAY,
@@ -109,6 +112,7 @@ from .const import (
     RUNOFF_TARGET_GEN_PCT,
     RUNOFF_TARGET_VEG_PCT,
     analyze_runoff,
+    calculate_drain,
     calculate_dli,
     calculate_dryback,
     calculate_lvpd,
@@ -143,6 +147,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.entry = entry
         self._store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_{entry.entry_id}")
         self._test_running = False
+        self._drain_cancel = None
+        self._drain_pending: dict[str, float] | None = None
+        self._drain_weight_before: float | None = None
         self._compare_sources: dict[str, Any] = {}
 
         # Runtime state (persisted)
@@ -161,6 +168,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "irrigation_shots": 0,       # pump on/off cycles today
             "irrigation_runtime_s": 0.0, # pump runtime today (seconds)
             "irrigation_forced_off": 0,  # watchdog/lock interventions today
+            # Drain measurement (shot volume - weight gain after settling)
+            "last_drain": None,          # {shot_ml, retained_ml, drain_ml, drain_pct, ts}
+            "drain_day_ml": 0.0,         # drain today (mL)
+            "drain_shot_day_ml": 0.0,    # measured shot volume today (mL)
             # Alert aggregation
             "alerts_muted_until": None,  # ISO timestamp; mute escalation pushes
             "last_alert_level": "ok",
@@ -318,6 +329,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.state["irrigation_shots"] = 0
             self.state["irrigation_runtime_s"] = 0.0
             self.state["irrigation_forced_off"] = 0
+            self.state["drain_day_ml"] = 0.0
+            self.state["drain_shot_day_ml"] = 0.0
 
     def _irrigation_lock_reasons(self, data: dict[str, Any]) -> list[str]:
         """Fail-safe gates: any entry blocks new pump starts."""
@@ -390,6 +403,35 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if getattr(self, "_pump_watchdog_cancel", None) is not None:
             self._pump_watchdog_cancel()
             self._pump_watchdog_cancel = None
+        if getattr(self, "_drain_cancel", None) is not None:
+            self._drain_cancel()
+            self._drain_cancel = None
+
+    async def _finalize_drain(self, _now: Any = None) -> None:
+        """Read the weight after settling and store the drain of the last shot."""
+        if self._drain_cancel is not None:
+            self._drain_cancel()
+            self._drain_cancel = None
+        pending, self._drain_pending = self._drain_pending, None
+        if pending is None:
+            return
+        weight_after = self._float_state(CONF_SENSOR_WEIGHT)
+        res = calculate_drain(
+            pending["shot_ml"], pending["weight_before"], weight_after
+        )
+        if res is None:
+            return
+        self._reset_irrigation_day()
+        res["ts"] = dt_util.now().isoformat()
+        self.state["last_drain"] = res
+        self.state["drain_day_ml"] = (
+            float(self.state.get("drain_day_ml", 0) or 0) + res["drain_ml"]
+        )
+        self.state["drain_shot_day_ml"] = (
+            float(self.state.get("drain_shot_day_ml", 0) or 0) + res["shot_ml"]
+        )
+        await self.async_save_state()
+        await self.async_request_refresh()
 
     async def _on_pump_state_event(self, event) -> None:
         """Pump state listener: lock enforcement, shot watchdog, counters."""
@@ -417,6 +459,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 await self.async_save_state()
                 return
+            if self._drain_pending is not None:
+                await self._finalize_drain()
+            self._drain_weight_before = self._float_state(CONF_SENSOR_WEIGHT)
             self._pump_on_since = dt_util.utcnow()
             max_s = self._safety_num(NUM_MAX_SHOT_SECONDS, DEFAULT_MAX_SHOT_SECONDS)
             if max_s > 0:
@@ -438,6 +483,21 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     float(self.state.get("irrigation_runtime_s", 0) or 0) + runtime
                 )
                 self._schedule_state_save()
+                flow = self._safety_num(NUM_DRIPPER_FLOW, DEFAULT_DRIPPER_FLOW)
+                shot_ml = runtime / 60.0 * flow
+                if (
+                    shot_ml > 0
+                    and self._drain_weight_before is not None
+                    and self.entry.data.get(CONF_SENSOR_WEIGHT)
+                ):
+                    self._drain_pending = {
+                        "shot_ml": shot_ml,
+                        "weight_before": self._drain_weight_before,
+                    }
+                    self._drain_cancel = async_call_later(
+                        self.hass, DRAIN_SETTLE_SECONDS, self._finalize_drain
+                    )
+                self._drain_weight_before = None
                 await self.async_request_refresh()
 
     async def _pump_force_off(self, entity_id: str, _now: Any = None) -> None:
@@ -1146,6 +1206,16 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["irrigation_locked"] = bool(lock_reasons)
         data["irrigation_lock_reasons"] = lock_reasons
         data["irrigation_shots_today"] = int(self.state.get("irrigation_shots", 0))
+        last_drain = self.state.get("last_drain") or {}
+        drain_shot_day = float(self.state.get("drain_shot_day_ml", 0) or 0)
+        drain_day = float(self.state.get("drain_day_ml", 0) or 0)
+        data["last_drain"] = last_drain or None
+        data["drain_last_ml"] = last_drain.get("drain_ml")
+        data["drain_last_pct"] = last_drain.get("drain_pct")
+        data["drain_today_ml"] = round(drain_day, 1) if drain_shot_day > 0 else None
+        data["drain_today_pct"] = (
+            round(drain_day / drain_shot_day * 100.0, 1) if drain_shot_day > 0 else None
+        )
         data["irrigation_runtime_today_min"] = round(
             float(self.state.get("irrigation_runtime_s", 0) or 0) / 60.0, 1
         )
@@ -1327,6 +1397,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "volume_ml": volume_ml,
             "ppm": ppm,
             "note": note,
+            "drain_ml": (self.state.get("last_drain") or {}).get("drain_ml"),
+            "drain_pct": (self.state.get("last_drain") or {}).get("drain_pct"),
+            "drain_today_ml": (self.data or {}).get("drain_today_ml"),
             **analysis,
         }
         self.state["runoff_log"].append(entry)
@@ -1339,7 +1412,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     _CSV_FIELDS = [
         "ts", "runoff_ec", "runoff_ph", "input_ec", "input_ph",
         "target_ec", "volume_ml", "ppm", "ec_trend", "ph_trend",
-        "recommendation", "note",
+        "recommendation", "note", "drain_ml", "drain_pct",
     ]
 
     # ------------------------------------------------------------------ #
