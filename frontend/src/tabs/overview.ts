@@ -73,6 +73,8 @@ export function overviewTab(c: Ctx): Tpl {
         ${c.tile("dryback_pct", t.dryback, { sub: c.range(tg.dryback_p3, "%"), status: c.status("dryback_status") })}
         ${c.tile("p_phase", t.p_phase)}
         ${c.tile("irrigation_shots_today", t.shots_today, { decimals: 0 })}
+        ${c.tile("drain_last", t.drain_last, { decimals: 0 })}
+        ${c.tile("drain_today_pct", t.drain_today, { decimals: 0 })}
       </div>
       ${irrigationSwitch(c)}
       <h3>${t.chart_dryback}</h3>

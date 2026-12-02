@@ -9,6 +9,18 @@ const REC_STATUS: Record<string, Status> = {
   keep_ec: "optimal", increase_ec: "warning", reduce_ec: "warning", flush: "critical", check_roots: "critical",
 };
 
+function drainBlock(c: Ctx): Tpl {
+  const t = c.t;
+  const st = c.state("drain_last");
+  const a = st?.attributes ?? {};
+  if (!st || a.drain_pct == null) return nothing;
+  return html`<div class="tiles">
+    <div class="tile static"><span class="tlabel">${t.drain_last}</span>
+      <span class="tval">${c.number(parseFloat(st.state), 0)} mL</span>
+      <span class="tsub">${c.number(a.drain_pct, 0)} % ${t.drain_of_shot} (${c.number(a.shot_ml, 0)} mL)</span></div>
+  </div>`;
+}
+
 function lastRunoff(c: Ctx): Tpl {
   const t = c.t;
   const st = c.state("nutrient_recommendation");
@@ -31,6 +43,7 @@ function lastRunoff(c: Ctx): Tpl {
       <div class="tile static"><span class="tlabel">${t.ec_vs_feed}</span>
         <span class="tval small">${t.trends[a.ec_trend] ?? a.ec_trend ?? "–"}</span></div>
     </div>
+    ${drainBlock(c)}
     ${a.note ? html`<p class="muted">${t.note}: ${a.note}</p>` : nothing}`;
 }
 

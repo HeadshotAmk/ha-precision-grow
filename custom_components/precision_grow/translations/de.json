@@ -221,6 +221,8 @@
       "transpiration_rate": { "name": "Transpiration rate" },
       "p_phase": { "name": "P phase", "state": { "P0": "P0 night", "P1": "P1 ramp", "P2": "P2 maintenance", "P3": "P3 dryback" } },
       "shot_volume": { "name": "Shot volume" },
+      "drain_last": { "name": "Drain letzter Shot" },
+      "drain_today_pct": { "name": "Drain heute" },
       "weight": { "name": "Weight" },
       "reservoir_pct": { "name": "Reservoir" },
       "reservoir_liters": { "name": "Reservoir liters" },
@@ -289,7 +291,8 @@
       "max_shot_seconds": { "name": "Max shot duration (s)" },
       "max_shots_per_day": { "name": "Max shots per day" },
       "max_daily_runtime": { "name": "Max daily pump runtime (min)" },
-      "max_saturation": { "name": "Max pot saturation (%)" }
+      "max_saturation": { "name": "Max pot saturation (%)" },
+      "dripper_flow": { "name": "Durchfluss pro Topf (mL/min)" }
     },
     "button": {
       "advance_phase": { "name": "Advance phase" },

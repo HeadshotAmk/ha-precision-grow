@@ -110,6 +110,10 @@ DEFAULT_MAX_SHOT_SECONDS: Final = 60
 DEFAULT_MAX_SHOTS_PER_DAY: Final = 24
 DEFAULT_MAX_DAILY_RUNTIME: Final = 30
 DEFAULT_MAX_SATURATION: Final = 98
+# Drain (runoff) measurement per scale pot: shot volume from pump runtime x flow
+NUM_DRIPPER_FLOW: Final = "dripper_flow_ml_min"  # flow per pot (mL/min), user-calibrated
+DEFAULT_DRIPPER_FLOW: Final = 67                 # 2 drippers x 2 L/h
+DRAIN_SETTLE_SECONDS: Final = 180                # wait for drip-through before reading weight
 DEFAULT_FLOWER_POSTPONE: Final = 7
 
 # PPFD model (number settings)
@@ -475,6 +479,30 @@ def calculate_dli(ppfd: float, photoperiod_hours: float) -> float:
 def calculate_shot_volume(pot_size_ml: float, percent: float = 1.0) -> float:
     """Shot volume (mL) for a given percentage of the pot volume."""
     return pot_size_ml * (percent / 100.0)
+
+
+def calculate_drain(
+    shot_ml: float | None,
+    weight_before: float | None,
+    weight_after: float | None,
+) -> dict | None:
+    """Drain of one shot: shot volume minus weight gain (1 g ~ 1 mL).
+
+    Retained water is clamped to 0..shot so drain never exceeds the shot
+    (e.g. weight loss during the shot) and never goes negative.
+    """
+    if shot_ml is None or weight_before is None or weight_after is None:
+        return None
+    if shot_ml <= 0:
+        return None
+    retained = min(max(weight_after - weight_before, 0.0), shot_ml)
+    drain = shot_ml - retained
+    return {
+        "shot_ml": round(shot_ml, 1),
+        "retained_ml": round(retained, 1),
+        "drain_ml": round(drain, 1),
+        "drain_pct": round(drain / shot_ml * 100.0, 1),
+    }
 
 
 def status_in_range(value: float, low: float, high: float) -> str:
