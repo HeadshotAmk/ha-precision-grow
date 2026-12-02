@@ -101,6 +101,7 @@ function safetyCard(c: Ctx): Tpl {
       ${numberField(c, "max_shots_per_day", t.max_shots_per_day)}
       ${numberField(c, "max_daily_runtime_min", t.max_daily_runtime)}
       ${numberField(c, "max_saturation_pct", t.max_saturation)}
+      ${numberField(c, "dripper_flow_ml_min", t.dripper_flow, { hint: t.dripper_flow_hint })}
     </div>
   </div>`;
 }
