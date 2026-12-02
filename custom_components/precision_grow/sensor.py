@@ -282,6 +282,32 @@ SENSORS: tuple[PGSensorDescription, ...] = (
             "runoff_target_gen_ml": (c.data or {}).get("runoff_target_gen"),
         },
     ),
+    PGSensorDescription(
+        key="drain_last",
+        translation_key="drain_last",
+        native_unit_of_measurement="mL",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        icon="mdi:water-outline",
+        value_fn=lambda d: d.get("drain_last_ml"),
+        attrs_fn=lambda c: {
+            "drain_pct": (c.data or {}).get("drain_last_pct"),
+            "shot_ml": ((c.data or {}).get("last_drain") or {}).get("shot_ml"),
+            "retained_ml": ((c.data or {}).get("last_drain") or {}).get("retained_ml"),
+            "ts": ((c.data or {}).get("last_drain") or {}).get("ts"),
+            "drain_today_ml": (c.data or {}).get("drain_today_ml"),
+            "drain_today_pct": (c.data or {}).get("drain_today_pct"),
+        },
+    ),
+    PGSensorDescription(
+        key="drain_today_pct",
+        translation_key="drain_today_pct",
+        native_unit_of_measurement="%",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        icon="mdi:water-percent",
+        value_fn=lambda d: d.get("drain_today_pct"),
+    ),
     # --- Wachstum (erweitert) ---
     PGSensorDescription(
         key="day_in_phase",
