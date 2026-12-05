@@ -58,6 +58,7 @@ from .const import (
     CONF_SENSOR_PH,
     CONF_SENSOR_PPFD,
     CONF_SENSOR_RESERVOIR,
+    CONF_SENSOR_TANK_EMPTY,
     CONF_SENSOR_SUBSTRATE_EC,
     CONF_SENSOR_SUBSTRATE_TEMP,
     CONF_SENSOR_TEMP,
@@ -113,6 +114,7 @@ from .const import (
     RUNOFF_TARGET_VEG_PCT,
     analyze_runoff,
     calculate_drain,
+    tank_empty_lock_reason,
     calculate_dli,
     calculate_dryback,
     calculate_lvpd,
@@ -360,6 +362,13 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         pct = data.get("reservoir_pct")
         if pct is not None and pct < RESERVOIR_CRITICAL_PCT:
             reasons.append("reservoir_critical")
+        # Dry-run protection independent of the level sensor: float switch
+        tank_entity = self.entry.data.get(CONF_SENSOR_TANK_EMPTY)
+        if tank_entity:
+            st = self.hass.states.get(tank_entity)
+            reason = tank_empty_lock_reason(st.state if st is not None else "unavailable")
+            if reason:
+                reasons.append(reason)
         return reasons
 
     async def async_set_irrigation_enabled(self, enabled: bool) -> None:
