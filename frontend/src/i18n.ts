@@ -173,6 +173,7 @@ const EN = {
     kill_switch: "switched off", daily_shot_cap: "daily shot limit",
     daily_runtime_cap: "daily runtime limit", pot_saturated: "pot saturated",
     substrate_saturated: "substrate saturated", reservoir_critical: "reservoir empty",
+    reservoir_empty: "tank empty (float switch)", reservoir_sensor_unavailable: "tank float switch unavailable",
   } as Record<string, string>,
 };
 
@@ -345,6 +346,7 @@ const DE: typeof EN = {
     kill_switch: "ausgeschaltet", daily_shot_cap: "Tageslimit Shots",
     daily_runtime_cap: "Tageslimit Laufzeit", pot_saturated: "Topf gesättigt",
     substrate_saturated: "Substrat gesättigt", reservoir_critical: "Tank leer",
+    reservoir_empty: "Tank leer (Schwimmer)", reservoir_sensor_unavailable: "Tank-Schwimmer nicht erreichbar",
   },
 };
 
