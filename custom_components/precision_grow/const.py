@@ -42,6 +42,7 @@ CONF_SENSOR_TEMP: Final = "sensor_temp"
 CONF_SENSOR_HUMIDITY: Final = "sensor_humidity"
 CONF_SENSOR_WEIGHT: Final = "sensor_weight"
 CONF_SENSOR_RESERVOIR: Final = "sensor_reservoir"
+CONF_SENSOR_TANK_EMPTY: Final = "sensor_tank_empty"  # binary float switch, on = empty
 CONF_SENSOR_CO2: Final = "sensor_co2"
 CONF_SENSOR_PPFD: Final = "sensor_ppfd"
 CONF_SENSOR_EC: Final = "sensor_ec"
@@ -610,3 +611,19 @@ def next_training_event(flower_day: int, flower_days_total: int) -> dict | None:
         return None
     key, day = min(upcoming, key=lambda x: x[1])
     return {"event": key, "in_days": day - flower_day, "day": day}
+
+
+def tank_empty_lock_reason(state: str | None) -> str | None:
+    """Irrigation lock reason from the tank float switch state (fail-safe).
+
+    ``None`` means no sensor is mapped. ``on`` means the tank is empty. A mapped
+    sensor that is missing, unknown or unavailable also blocks, because the pump
+    could otherwise run dry while the switch is offline.
+    """
+    if state is None:
+        return None
+    if state == "on":
+        return "reservoir_empty"
+    if state == "off":
+        return None
+    return "reservoir_sensor_unavailable"

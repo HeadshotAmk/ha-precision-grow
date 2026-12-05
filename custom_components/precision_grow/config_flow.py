@@ -54,6 +54,7 @@ from .const import (
     CONF_SENSOR_PH,
     CONF_SENSOR_PPFD,
     CONF_SENSOR_RESERVOIR,
+    CONF_SENSOR_TANK_EMPTY,
     CONF_SENSOR_SUBSTRATE_EC,
     CONF_SENSOR_SUBSTRATE_TEMP,
     CONF_SENSOR_TEMP,
@@ -141,6 +142,47 @@ def _entity(domains: list[str] | None = None) -> selector.EntitySelector:
     if domains:
         cfg = selector.EntitySelectorConfig(domain=domains, multiple=False)
     return selector.EntitySelector(cfg)
+
+
+# Sensor mapping fields (key, allowed domains), shared by setup and reconfigure.
+_SENSOR_FIELDS: tuple[tuple[str, list[str]], ...] = (
+    (CONF_SENSOR_TEMP, ["sensor"]),
+    (CONF_SENSOR_HUMIDITY, ["sensor"]),
+    (CONF_SENSOR_WEIGHT, ["sensor"]),
+    (CONF_SENSOR_VWC, ["sensor"]),
+    (CONF_SENSOR_SUBSTRATE_EC, ["sensor"]),
+    (CONF_SENSOR_SUBSTRATE_TEMP, ["sensor"]),
+    (CONF_SENSOR_RESERVOIR, ["sensor"]),
+    (CONF_SENSOR_TANK_EMPTY, ["binary_sensor"]),
+    (CONF_SENSOR_CO2, ["sensor"]),
+    (CONF_SENSOR_PPFD, ["sensor"]),
+    (CONF_SENSOR_EC, ["sensor"]),
+    (CONF_SENSOR_PH, ["sensor"]),
+    (CONF_SENSOR_WATER_TEMP, ["sensor"]),
+    (CONF_SENSOR_BRIGHTNESS, ["light", "sensor", "number"]),
+)
+
+
+def _sensor_schema(
+    tank_volume: float, current: dict[str, Any] | None = None
+) -> vol.Schema:
+    """Sensor mapping form; ``current`` pre-fills mapped entities (reconfigure)."""
+    current = current or {}
+    fields: dict[Any, Any] = {}
+    for key, domains in _SENSOR_FIELDS:
+        if current.get(key):
+            marker = vol.Optional(key, description={"suggested_value": current[key]})
+        else:
+            marker = vol.Optional(key)
+        fields[marker] = _entity(domains)
+    fields[vol.Required(CONF_TANK_VOLUME_L, default=tank_volume)] = selector.NumberSelector(
+        selector.NumberSelectorConfig(
+            min=1, max=1000, step=1,
+            unit_of_measurement="L",
+            mode=selector.NumberSelectorMode.BOX,
+        )
+    )
+    return vol.Schema(fields)
 
 
 class PrecisionGrowConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -449,33 +491,26 @@ class PrecisionGrowConfigFlow(ConfigFlow, domain=DOMAIN):
             self._data.update(user_input)
             return await self.async_step_devices()
 
-        schema = vol.Schema(
-            {
-                vol.Optional(CONF_SENSOR_TEMP): _entity(["sensor"]),
-                vol.Optional(CONF_SENSOR_HUMIDITY): _entity(["sensor"]),
-                vol.Optional(CONF_SENSOR_WEIGHT): _entity(["sensor"]),
-                vol.Optional(CONF_SENSOR_VWC): _entity(["sensor"]),
-                vol.Optional(CONF_SENSOR_SUBSTRATE_EC): _entity(["sensor"]),
-                vol.Optional(CONF_SENSOR_SUBSTRATE_TEMP): _entity(["sensor"]),
-                vol.Optional(CONF_SENSOR_RESERVOIR): _entity(["sensor"]),
-                vol.Optional(CONF_SENSOR_CO2): _entity(["sensor"]),
-                vol.Optional(CONF_SENSOR_PPFD): _entity(["sensor"]),
-                vol.Optional(CONF_SENSOR_EC): _entity(["sensor"]),
-                vol.Optional(CONF_SENSOR_PH): _entity(["sensor"]),
-                vol.Optional(CONF_SENSOR_WATER_TEMP): _entity(["sensor"]),
-                vol.Optional(CONF_SENSOR_BRIGHTNESS): _entity(["light", "sensor", "number"]),
-                vol.Required(
-                    CONF_TANK_VOLUME_L, default=DEFAULT_TANK_VOLUME_L
-                ): selector.NumberSelector(
-                    selector.NumberSelectorConfig(
-                        min=1, max=1000, step=1,
-                        unit_of_measurement="L",
-                        mode=selector.NumberSelectorMode.BOX,
-                    )
-                ),
-            }
-        )
+        schema = _sensor_schema(DEFAULT_TANK_VOLUME_L)
         return self.async_show_form(step_id="sensors", data_schema=schema)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Re-map the sensors of an existing grow (e.g. add the tank float switch)."""
+        entry = self._get_reconfigure_entry()
+        if user_input is not None:
+            # Fields left empty are dropped, so a sensor can also be unmapped.
+            data = {
+                k: v for k, v in entry.data.items()
+                if k not in {key for key, _ in _SENSOR_FIELDS}
+            }
+            data.update({k: v for k, v in user_input.items() if v not in (None, "")})
+            return self.async_update_reload_and_abort(entry, data=data)
+        schema = _sensor_schema(
+            entry.data.get(CONF_TANK_VOLUME_L, DEFAULT_TANK_VOLUME_L), dict(entry.data)
+        )
+        return self.async_show_form(step_id="reconfigure", data_schema=schema)
 
     # ----- Step 4: device mapping --------------------------------------- #
     async def async_step_devices(
