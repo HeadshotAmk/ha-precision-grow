@@ -1,0 +1,134 @@
+// Irrigation: automatic switches, steering state, the weight day per pot,
+// night dryback and daily runoff inside their bands, dryback rates.
+
+import { html, nothing } from "lit";
+import type { Ctx, Tpl } from "../ctx";
+import { fill } from "../i18n";
+import "../plot";
+import { SERIES, nightsChart, runoffDaysChart, weightChart, weightHistoryKeys } from "./charts";
+import { drybackReading, mapStatus, runoffReading, shotsReading, timeOf } from "./overview";
+
+export function irrigationHistory(c: { grow: { entities: Record<string, string>; pots?: unknown[] } }): Record<string, number> {
+  const out: Record<string, number> = { dryback_rate: 24 };
+  for (const k of weightHistoryKeys(c)) out[k] = 48;
+  return out;
+}
+
+let selectedPot = 0;
+
+function toggle(c: Ctx, key: string, label: string, extra: Tpl = nothing): Tpl {
+  const id = c.grow.entities[key];
+  const st = id ? c.hass.states[id] : undefined;
+  if (!id || !st) return nothing;
+  return html`<div class="row">
+    <span>${label}</span>${extra}
+    <ha-switch .checked=${st.state === "on"} aria-label=${label}
+      @change=${() => c.hass.callService("switch", "toggle", { entity_id: id })}></ha-switch>
+  </div>`;
+}
+
+function steeringCard(c: Ctx): Tpl {
+  const t = c.t;
+  const u = t.ui;
+  const locked = c.state("irrigation_locked")?.state === "on";
+  const mode = c.state("steering_mode")?.state;
+  const steer = c.state("steering_status")?.state;
+  const planned = timeOf(c, "last_shot_planned");
+  const flow = c.num("flow_learned");
+  return html`<section class="card wide">
+    <h2>${t.steering}</h2>
+    <div class="switches">
+      ${toggle(c, "auto_irrigation", t.auto_irrigation)}
+      ${toggle(c, "irrigation_enabled", t.irrigation_enabled,
+        locked ? html`<span class="badge critical">${t.irrigation_locked}</span>` : nothing)}
+    </div>
+    <div class="readings steer">
+      ${c.reading({ key: "steering_mode", label: t.steering_mode, text: mode ? t.modes[mode] ?? mode : undefined })}
+      ${c.reading({ key: "steering_status", label: t.steering_status,
+        text: steer ? t.steering_states[steer] ?? steer : undefined,
+        status: steer === "wilting" ? "critical" : steer === "ok" ? "ok" : steer ? "warning" : undefined })}
+      ${drybackReading(c)}
+      ${c.reading({ key: "p3_dryback", label: t.p3_dryback, value: c.num("p3_dryback"), unit: "%",
+        band: c.band("dryback_p3"), status: mapStatus(c, "dryback_status"),
+        missing: c.num("p3_dryback") === null ? { title: u.missing_nights } : null })}
+      ${runoffReading(c)}
+      ${shotsReading(c)}
+      ${c.reading({ key: "last_shot_planned", label: t.last_shot_planned, text: planned ?? undefined,
+        missing: planned ? null : { title: u.planned_none } })}
+      ${c.reading({ key: "drain_last", label: t.drain_last, value: c.num("drain_last"), decimals: 0,
+        sub: c.num("drain_today_pct") !== null ? `${t.drain_today} ${c.fmt("drain_today_pct", 0)}` : undefined })}
+      ${c.reading({ key: "flow_learned", label: t.flow_learned, value: flow, decimals: 0,
+        missing: flow === null ? { title: u.flow_unlearned, hint: u.flow_hint } : null })}
+    </div>
+  </section>`;
+}
+
+function potSwitch(c: Ctx): Tpl {
+  const pots = c.grow.pots ?? [];
+  if (pots.length < 2) return nothing;
+  if (selectedPot >= pots.length) selectedPot = 0;
+  return html`<div class="potsel" role="tablist" aria-label=${c.t.ui.pot}>
+    ${pots.map((p, i) => html`<button role="tab" aria-selected=${i === selectedPot}
+      class=${i === selectedPot ? "on" : ""} @click=${() => { selectedPot = i; c.refresh(); }}>${p.name}</button>`)}
+  </div>`;
+}
+
+function potsTable(c: Ctx): Tpl {
+  const pots = c.grow.pots ?? [];
+  if (pots.length < 2) return nothing;
+  const t = c.t;
+  const n = (v: number | null, d = 0, unit = "") => (v == null ? "–" : `${c.number(v, d)}${unit}`);
+  return html`<table class="tbl">
+    <thead><tr><th>${t.ui.pot}</th><th>${t.weight}</th><th>${t.dryback}</th><th>${t.runoff_today}</th><th>${t.ui.fc}</th></tr></thead>
+    <tbody>${pots.map((p) => html`<tr>
+      <td>${p.name}</td><td>${n(p.weight, 0, " g")}</td><td>${n(p.dryback_pct, 1, " %")}</td>
+      <td>${n(p.runoff_today_pct, 1, " %")}</td><td>${n(p.field_capacity, 0, " g")}</td></tr>`)}</tbody>
+  </table>`;
+}
+
+function ratesCard(c: Ctx): Tpl {
+  const u = c.t.ui;
+  const r = c.grow.dryback_rates ?? {};
+  const has = ["day", "night", "p0"].some((k) => r[k] != null);
+  const pts = c.points("dryback_rate");
+  const now = Date.now();
+  const rate = (k: string, label: string) => c.reading({
+    label, value: r[k] ?? null, unit: "%/h", decimals: 2,
+    missing: r[k] == null ? { title: u.missing_rates } : null,
+  });
+  return html`<section class="card">
+    <h2>${u.chart_rates}</h2>
+    ${has ? html`<div class="readings three">${rate("day", u.rate_day)}${rate("night", u.rate_night)}${rate("p0", u.rate_p0)}</div>
+      <p class="muted">${u.rates_hint}</p>` : html`<p class="empty">${u.missing_rates}</p>`}
+    <h3>${u.chart_rate_24h}</h3>
+    <pg-plot .series=${[{ label: c.t.dryback, color: SERIES.s1, points: pts, kind: "step" }]}
+      .start=${now - 24 * 3600 * 1000} .end=${now} .height=${150} unit="%/h" .decimals=${2} .lang=${c.lang}
+      no-data=${c.has("dryback_rate") ? u.missing_history : u.missing_sensor}></pg-plot>
+  </section>`;
+}
+
+export function irrigationTab(c: Ctx): Tpl {
+  const u = c.t.ui;
+  const pots = c.grow.pots ?? [];
+  const pot = pots.length > 1 ? Math.min(selectedPot, pots.length - 1) : 0;
+  const band = c.band("dryback_p3");
+  const rband = c.band("runoff_pct");
+  return html`
+    ${steeringCard(c)}
+    <section class="card wide">
+      <div class="cardhead"><h2>${u.chart_weight}</h2>${potSwitch(c)}</div>
+      ${weightChart(c, pot, 280, pots.length > 1)}
+      ${potsTable(c)}
+    </section>
+    <section class="card">
+      <h2>${u.chart_nights}</h2>
+      ${band ? html`<p class="muted">${fill(u.target_band, { lo: c.number(band[0], 0), hi: c.number(band[1], 0), unit: "%" })}</p>` : nothing}
+      ${nightsChart(c)}
+    </section>
+    <section class="card">
+      <h2>${u.chart_runoff_days}</h2>
+      ${rband ? html`<p class="muted">${fill(u.target_band, { lo: c.number(rband[0], 0), hi: c.number(rband[1], 0), unit: "%" })}</p>` : nothing}
+      ${runoffDaysChart(c)}
+    </section>
+    ${ratesCard(c)}`;
+}

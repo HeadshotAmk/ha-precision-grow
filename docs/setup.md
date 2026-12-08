@@ -135,7 +135,7 @@ under Developer Tools → States.
 
 ## 11. Logs: tank fill and runoff (every few days)
 
-Minimal routine, no settings needed:
+Minimal routine, no settings needed (runoff can also be logged in the panel, tab *Root zone*):
 
 1. **Every tank refill:** `precision_grow.log_tank_fill` with `volume_l`, `ec`, `ph`
    (optionally `micro_ml`, `bloom_ml`, `calmag_ml`, `note`).

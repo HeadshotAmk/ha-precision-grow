@@ -42,9 +42,11 @@ export class PgConfirmButton extends LitElement {
   }
 
   static styles = css`
-    button { font: inherit; cursor: pointer; padding: 8px 14px; border-radius: 6px;
-      border: 1px solid var(--divider-color); background: var(--secondary-background-color);
-      color: var(--primary-text-color); }
+    button { font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; padding: 7px 14px; border-radius: 8px;
+      border: 1px solid var(--divider-color); background: var(--card-background-color);
+      color: var(--primary-color); white-space: nowrap; }
+    button:hover { background: color-mix(in srgb, var(--primary-color) 8%, var(--card-background-color)); }
+    button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     button.armed { background: var(--error-color, #db4437); border-color: var(--error-color, #db4437); color: #fff; }
     button:disabled { opacity: 0.5; cursor: default; }
   `;
