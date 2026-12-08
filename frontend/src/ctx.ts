@@ -7,6 +7,36 @@ import type { Grow, History, HomeAssistant } from "./types";
 export type Status = "optimal" | "high" | "low" | "warning" | "critical" | "ok" | undefined;
 export type Tpl = TemplateResult | typeof nothing;
 
+export interface Missing {
+  title: string;
+  hint?: string;
+  tab?: string;
+}
+
+export interface ReadingOpts {
+  key?: string;
+  label: string;
+  value?: number | null;
+  text?: string | TemplateResult;
+  unit?: string;
+  /** 0-100 fill instead of a target scale (tank level). */
+  meter?: number | null;
+  decimals?: number;
+  band?: [number, number] | null;
+  status?: Status;
+  sub?: string;
+  missing?: Missing | null;
+  tab?: string;
+}
+
+/** in / above / below a target band (null without value or band). */
+export function bandPos(v: number | null | undefined, band: [number, number] | null | undefined): "in" | "above" | "below" | null {
+  if (v == null || !band) return null;
+  if (v > band[1]) return "above";
+  if (v < band[0]) return "below";
+  return "in";
+}
+
 export class Ctx {
   constructor(
     public hass: HomeAssistant,
@@ -110,15 +140,88 @@ export class Ctx {
     return out;
   }
 
+  /** Re-render the panel (local view state such as the selected pot changed). */
+  refresh(): void {
+    (this.host as any).requestUpdate?.();
+  }
+
+  /** Open another panel tab (handled by the panel shell). */
+  goTab(tab: string): void {
+    this.host.dispatchEvent(new CustomEvent("pg-tab", { detail: { tab } }));
+  }
+
+  /** Raw numeric value of an entity, or null when unknown. */
+  val(key: string): number | null {
+    return this.num(key);
+  }
+
+  unitOf(key: string): string {
+    return this.state(key)?.attributes.unit_of_measurement ?? "";
+  }
+
+  /**
+   * Reading tile: label, value, a care scale with the target zone and a marker,
+   * the target band as text. Out-of-band readings name the direction; missing
+   * readings say what is missing and where to fix it.
+   */
+  reading(o: ReadingOpts): Tpl {
+    const t = this.t;
+    const dec = o.decimals ?? 1;
+    const click = () => {
+      if (o.missing?.tab) this.goTab(o.missing.tab);
+      else if (o.tab) this.goTab(o.tab);
+      else if (o.key) this.moreInfo(o.key);
+    };
+    if (o.missing || (o.value == null && o.text == null)) {
+      const m = o.missing ?? { title: t.ui.missing_sensor };
+      return html`<button class="reading missing" @click=${click}>
+        <span class="rhead"><span class="rlabel">${o.label}</span></span>
+        <span class="rmiss">${m.title}</span>
+        ${m.hint ? html`<span class="rsub">${m.hint}</span>` : nothing}
+      </button>`;
+    }
+    const pos = bandPos(o.value, o.band);
+    const status = o.status ?? (pos === "in" ? "ok" : pos ? "warning" : undefined);
+    const word = status === "critical"
+      ? (pos === "below" ? t.ui.below : pos === "above" ? t.ui.above : "")
+      : pos === "in" ? t.ui.in_band : pos === "above" ? t.ui.above : pos === "below" ? t.ui.below : "";
+    const unit = o.unit ?? (o.key ? this.unitOf(o.key) : "");
+    const valueText = o.text ?? this.number(o.value as number, dec);
+    let scale: Tpl = nothing;
+    if (o.meter != null) {
+      scale = html`<span class="scale meter" aria-hidden="true"><span class="fillbar" style="width:${Math.min(100, Math.max(0, o.meter))}%"></span></span>`;
+    } else if (o.band && o.value != null) {
+      const [b0, b1] = o.band;
+      const w = Math.max(b1 - b0, Math.abs(b1) * 0.1, 0.1);
+      const lo = Math.min(b0 - w * 0.75, o.value - w * 0.1);
+      const hi = Math.max(b1 + w * 0.75, o.value + w * 0.1);
+      const pct = (v: number) => ((v - lo) / (hi - lo)) * 100;
+      scale = html`<span class="scale" aria-hidden="true">
+        <span class="zone" style="left:${pct(b0)}%;width:${pct(b1) - pct(b0)}%"></span>
+        <span class="mark" style="left:${pct(o.value)}%"></span>
+      </span>`;
+    }
+    const sub = o.sub ?? (o.band ? fillBand(t.ui.target_band, o.band, unit, this) : "");
+    return html`<button class="reading ${status ?? ""} ${pos && pos !== "in" ? "off" : ""}" @click=${click}>
+      <span class="rhead"><span class="rlabel">${o.label}</span>
+        ${word ? html`<span class="rstate">${word}</span>` : nothing}</span>
+      <span class="rval ${typeof valueText === "string" && valueText.length > 12 ? "txt" : ""}">${valueText}${unit && !o.text ? html`<small>${unit}</small>` : nothing}</span>
+      ${scale}
+      ${sub ? html`<span class="rsub">${sub}</span>` : nothing}
+    </button>`;
+  }
+
   tile(key: string, label: string, opts: { decimals?: number; sub?: string; status?: Status; value?: string } = {}): Tpl {
     if (!this.grow.entities[key]) return nothing;
-    return html`
-      <button class="tile ${opts.status ?? ""}" @click=${() => this.moreInfo(key)}>
-        <span class="tlabel">${label}</span>
-        <span class="tval">${opts.value ?? this.fmt(key, opts.decimals)}</span>
-        ${opts.sub ? html`<span class="tsub">${opts.sub}</span>` : nothing}
-      </button>`;
+    return this.reading({
+      key, label, text: opts.value ?? this.fmt(key, opts.decimals), sub: opts.sub,
+      status: opts.status === "optimal" ? "ok" : opts.status === "high" || opts.status === "low" ? "warning" : opts.status,
+    });
   }
+}
+
+function fillBand(tpl: string, band: [number, number], unit: string, c: Ctx): string {
+  return tpl.replace("{lo}", c.number(band[0], 2)).replace("{hi}", c.number(band[1], 2)).replace("{unit}", unit).trim();
 }
 
 // --- entity-bound controls (settings tab) ----------------------------------

@@ -4,7 +4,7 @@ import { formValues, type Ctx, type Tpl } from "../ctx";
 import { onSubmit } from "./common";
 
 const DAY_MS = 86400 * 1000;
-const PHASE_COLORS: Record<string, string> = {
+export const PHASE_COLORS: Record<string, string> = {
   seedling: "#b2dfdb", clone: "#90caf9", veg: "#81c784", stretch: "#fff176", bulk: "#ffb74d", ripen: "#e57373", drying: "#a1887f",
 };
 
@@ -45,7 +45,7 @@ function nextEvent(c: Ctx): Tpl {
   const st = c.state("next_training_event");
   if (!st || st.state === "unknown" || st.state === "unavailable") return nothing;
   const n = st.attributes.in_days;
-  const when = n == null ? "" : n <= 0 ? c.t.today : fill(c.t.in_days, { n });
+  const when = n == null ? "" : n <= 0 ? c.t.today : n === 1 ? c.t.ui.tomorrow : fill(c.t.in_days, { n });
   return c.tile("next_training_event", c.t.next_event, { value: c.t.training[st.state] ?? st.state, sub: when });
 }
 

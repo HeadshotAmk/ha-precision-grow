@@ -151,23 +151,37 @@ automations under Settings → Automations → Blueprints.
 
 The integration adds a **Precision Grow** entry to the sidebar (no extra cards or HACS
 frontend plugins needed). It shows one grow at a time, with a selector when you have
-several, and four tabs:
+several, and eight tabs:
 
-- **Overview:** phase and day, alerts, climate (VPD band), light (DLI band, photoperiod
-  progress), irrigation (weight, dryback, safety switch), reservoir, 24 h charts with the
-  target band of the current phase.
-- **Nutrients:** feed EC/pH (7 days), last runoff with recommendation and trends, runoff form.
-- **Energy & cost:** cost and kWh totals, kWh per device, cost over 30 days, extra-cost
-  and harvest forms.
-- **Grow log:** phase timeline, next training step, diary form and diary entries with
-  thumbnails and the daily snapshot.
+- **Overview:** the grow's status (phase, week and day, steering mode, day phase P0–P3,
+  automatic on/off, alerts, a strip of today's light period with the current and planned
+  day phases), a *To do* list (12/12 switch, next phase, flush, log runoff, refill the tank
+  with the mix amounts, calibration, training, remaining alerts) and the key readings, each on
+  a scale with its target band: dryback, runoff today, substrate EC, VPD, temperature and
+  humidity, DLI so far, tank, next shot, next training. Main chart: pot weight 24 h with
+  day-phase bands, field capacity, peak target, dryback target band, wilting point, shot
+  markers and the previous day dashed.
+- **Irrigation:** automatic and safety switches, steering state, pot weight 24 h per pot,
+  night dryback per night and runoff per day inside their target bands, dryback rates.
+- **Root zone:** substrate EC estimate, EC ratio, pH delta, days without runoff, steering
+  bias, next-refill recommendation; feed EC vs. runoff EC per pot and substrate estimate,
+  feed pH vs. runoff pH; last runoff and the runoff form (pot, fresh flag).
+- **Climate:** readings with target bands, VPD map (temperature × humidity with the target
+  zone, current point and the last 24 h), temperature/humidity/VPD 24 h, DLI today against
+  its target pace, transpiration.
+- **Nutrients:** feed EC/pH (7 days), nutrient calculator, flush programme.
+- **Grow log:** phase timeline, next training step, diary form and entries.
+- **Reports:** daily report (coming), energy cost, kWh per device, extra costs and harvest.
 - **Settings:** lights-on time and photoperiods, PPFD estimate (reference PPFD and
   distances), phase (select, next phase, 12/12 confirm/postpone), calibration (reservoir
   empty/full, field capacity, dry weight, dryback reset, leaf offset) with the current raw
   value, irrigation safety limits, grow data, and tools (setup test, pump test, CSV export,
   mute alerts, archive). Risky actions need a second click within 5 s.
 
-Tap a tile to open the entity's details. Forms call the integration's services for the
+Missing data is named with the step that fills it (no runoff log yet, no light reading,
+pots not calibrated) instead of showing "unknown". The panel follows the active Home
+Assistant theme (light and dark). Tap a reading to open the entity's details, or the tab
+that fixes a missing value. Forms call the integration's services for the
 selected grow. The panel is visible to all users; HA permissions apply as usual. Panel
 texts are English and German; alerts carry a `key` and `params` so they are translated
 too (the English `message` stays for notifications).

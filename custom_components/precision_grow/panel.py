@@ -114,6 +114,10 @@ def _grow_payload(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "saturation_weight": coordinator.saturation_weight(),
         # Multi-pot: names, readings and per-pot calibration
         "pots": data.get("pots") or [],
+        # Stored logs for the charts: shots (48 h), night drybacks, daily runoff,
+        # runoff and tank logs, today's day-phase times, per-pot peak targets
+        "history": coordinator.panel_history(),
+        "dryback_rates": data.get("dryback_rates") or {},
     }
 
 

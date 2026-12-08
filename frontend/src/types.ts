@@ -33,6 +33,54 @@ export interface Grow {
   phase_timeline?: { phase: string; date: string }[];
   sources?: Record<string, string>;
   calibration?: Record<string, number | null>;
+  saturation_weight?: number | null;
+  pots?: PotInfo[];
+  history?: GrowHistory;
+  dryback_rates?: Record<string, number | null>;
+}
+
+export interface PotInfo {
+  index: number;
+  name: string;
+  weight: number | null;
+  dryback_pct: number | null;
+  runoff_today_pct: number | null;
+  field_capacity: number | null;
+  dry_weight: number | null;
+  wilt_weight: number | null;
+  saturation_weight: number | null;
+  calibrated: boolean;
+}
+
+export interface Shot { ts: string; ml: number; kind: string; phase: string | null; drain_ml: number | null }
+
+export interface RunoffLog {
+  ts: string; pot: number; pot_name: string; runoff_ec: number; runoff_ph: number;
+  input_ec: number | null; input_ph: number | null; ec_ratio: number | null; ph_delta: number | null;
+  fresh: boolean; volume_ml: number | null;
+}
+
+export interface DayInfo {
+  key: string | null;
+  phase: string | null;
+  first_shot_at: string | null;
+  last_shot_at: string | null;
+  planned_last_shot_at: string | null;
+  p3_dryback: number | null;
+  phase_times: Record<string, string> | null;
+  lights_on: string | null;
+  lights_off: string | null;
+}
+
+export interface GrowHistory {
+  shots: Shot[];
+  nights: { date: string; dryback: number | null }[];
+  runoff_days: { date: string; pct: number | null; pots: (number | null)[] }[];
+  runoff_log: RunoffLog[];
+  tank_log: { ts: string; volume_l: number; ec: number; ph: number | null }[];
+  rates: Record<string, number[]>;
+  day: DayInfo;
+  pot_targets: { w_peak: number | null; w_peak_target: number | null }[];
 }
 
 /** Compressed history state (minimal_response): s = state, lu = last_updated (s). */

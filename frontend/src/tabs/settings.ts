@@ -134,6 +134,8 @@ function toolsCard(c: Ctx): Tpl {
     <div class="actions">
       ${pressButton(c, "export_csv", t.export_csv)}
       ${pressButton(c, "mute_alerts", t.mute_alerts)}
+    </div>
+    <div class="actions isolated">
       ${pressButton(c, "archive_grow", t.archive_grow, t.confirm_archive)}
     </div>
   </div>`;

@@ -668,6 +668,7 @@ class DayState:
     lead_min: int | None = None
     p3_dryback: float | None = None         # night dryback measured at the first shot
     day_rate_samples: list[float] | None = None
+    phase_times: dict[str, str] | None = None  # first entry per day phase (panel bands)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -818,3 +819,11 @@ def decide(
 def with_phase(day: DayState, phase: str) -> DayState:
     """Copy of ``day`` with a new day phase."""
     return replace(day, phase=phase)
+
+
+def mark_phase(day: DayState, phase: str, now: datetime) -> DayState:
+    """Copy of ``day`` in ``phase``; the first entry time of each phase is kept."""
+    times = dict(day.phase_times or {})
+    if phase != day.phase and phase not in times:
+        times[phase] = now.isoformat()
+    return replace(day, phase=phase, phase_times=times or None)

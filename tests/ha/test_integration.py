@@ -598,3 +598,24 @@ async def test_phase_push_not_repeated_after_reload(hass, freezer, tmp_path):
     await _tick(hass, freezer, 30)
     assert entry.runtime_data.phase == "stretch"
     assert len(calls) == 1
+
+
+async def test_panel_payload_has_history(hass, freezer, tmp_path):
+    """The grows payload carries the stored logs the panel charts use (JSON-safe)."""
+    import json
+
+    from custom_components.precision_grow.panel import _grow_payload
+
+    freezer.move_to(datetime(2026, 12, 8, 4, 50, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    c.state["shot_log"] = [{"ts": dt_util.now().isoformat(), "ml": 90.0, "kind": "p1",
+                            "phase": "P1", "drain_ml": None}]
+    c.state["p3_history"] = [{"date": "2026-12-07", "dryback": 42.0}]
+    payload = _grow_payload(hass, entry)
+    json.dumps(payload)
+    hist = payload["history"]
+    assert hist["shots"][0]["kind"] == "p1"
+    assert hist["nights"] == [{"date": "2026-12-07", "dryback": 42.0}]
+    assert hist["day"]["lights_on"] and hist["day"]["lights_off"]
+    assert set(payload["dryback_rates"]) <= {"day", "night", "p0"}

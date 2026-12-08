@@ -139,7 +139,7 @@ from .const import (
     resolve_pot_index,
     wilt_weight_key,
 )
-from . import nutrients, phase_flow, rootzone, steering
+from . import nutrients, panel_data, phase_flow, rootzone, steering
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1201,6 +1201,12 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return True, None, f"Drying complete (day {day}/{target})"
         return False, None, None
 
+    def panel_history(self) -> dict[str, Any]:
+        """Stored logs for the panel charts (shots, nights, runoff, tank, day phases)."""
+        now = dt_util.now()
+        lights_on_at, lights_off_at = self._light_window(now)
+        return panel_data.history_payload(self.state, now, lights_on_at, lights_off_at)
+
     def phase_timeline(self) -> list[dict[str, str]]:
         """Phase segments since the grow start: [{phase, date}], oldest first.
 
@@ -1837,7 +1843,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 now, lights_on_at, lights_off_at, tg, summary, day, pot_ml,
                 steering.mean_rate(rates.get("day")),
             )
-            day.phase = decision.phase
+            day = steering.mark_phase(day, decision.phase, now)
             if decision.p1_done:
                 weights = self._pot_weights() or [weight]
                 for i, w in enumerate(weights):
@@ -1849,7 +1855,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._pending_shot = {"ml": decision.shot_ml, "kind": decision.kind}
             self._last_decision = decision
         elif not light:
-            day.phase = "P3"
+            day = steering.mark_phase(day, "P3", now)
         self._set_day_state(day)
 
         d = decision or getattr(self, "_last_decision", None)

@@ -1,9 +1,10 @@
 import { html, nothing } from "lit";
 import type { Series } from "../chart";
 import { formValues, toNumber, type Ctx, type Tpl } from "../ctx";
-import { COLORS, chartRange, onSubmit } from "./common";
+import { chartRange, onSubmit } from "./common";
+import { SERIES } from "./charts";
 
-export const ENERGY_HISTORY = { keys: ["energy_cost_eur"], hours: 24 * 30 };
+export const ENERGY_HISTORY: Record<string, number> = { energy_cost_eur: 24 * 30 };
 
 function perDevice(c: Ctx): Tpl {
   const attrs = c.state("energy_total_kwh")?.attributes ?? {};
@@ -53,9 +54,9 @@ function harvestInfo(c: Ctx): Tpl {
 export function energyTab(c: Ctx): Tpl {
   const t = c.t;
   const cost: Series[] = [
-    { label: t.cost_total, unit: "€", color: COLORS.cost, points: c.points("energy_cost_eur"), decimals: 2 },
+    { label: t.cost_total, unit: "€", color: SERIES.s4, points: c.points("energy_cost_eur"), decimals: 2 },
   ];
-  const [start, end] = chartRange(cost, ENERGY_HISTORY.hours);
+  const [start, end] = chartRange(cost, 24 * 30);
   const submitCost = onSubmit(async (form) => {
     const v = formValues(form);
     const amount = toNumber(v.amount);
@@ -72,7 +73,7 @@ export function energyTab(c: Ctx): Tpl {
 
   return html`
     <div class="card">
-      <h2>${t.tabs.energy}</h2>
+      <h2>${t.ui.costs}</h2>
       <div class="tiles">
         ${c.tile("daily_cost_eur", t.cost_today, { decimals: 2 })}
         ${c.tile("energy_cost_eur", t.cost_total, { decimals: 2 })}

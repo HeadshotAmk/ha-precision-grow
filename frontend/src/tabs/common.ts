@@ -1,16 +1,5 @@
 import type { Series } from "../chart";
 
-export const COLORS = {
-  temp: "var(--pg-temp, #e57373)",
-  rh: "var(--pg-rh, #4fc3f7)",
-  vpd: "var(--pg-vpd, #81c784)",
-  weight: "var(--pg-weight, #ba68c8)",
-  dryback: "var(--pg-dryback, #ffb74d)",
-  ec: "var(--pg-ec, #9575cd)",
-  ph: "var(--pg-ph, #4db6ac)",
-  cost: "var(--pg-cost, #ffb74d)",
-};
-
 /** Axis range: last `hours`, but start at the first point when history is shorter. */
 export function chartRange(series: Series[], hours: number): [number, number] {
   const end = Date.now();
