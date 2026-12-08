@@ -30,6 +30,8 @@ from .const import (
     CONF_DEVICE_EXHAUST,
     CONF_DEVICE_HEATER,
     CONF_DEVICE_HUMIDIFIER,
+    CONF_DEVICE_HUMIDIFIER_FAN,
+    CONF_SENSOR_HUMIDIFIER_TANK_EMPTY,
     CONF_DEVICE_LIGHT,
     CONF_DEVICE_PUMP,
     CONF_DIARY_ENABLED,
@@ -165,6 +167,34 @@ _SENSOR_FIELDS: tuple[tuple[str, list[str]], ...] = (
     (CONF_SENSOR_WATER_TEMP, ["sensor"]),
     (CONF_SENSOR_BRIGHTNESS, ["light", "sensor", "number"]),
 )
+
+
+# Device mapping fields (key, allowed domains), shared by setup and options.
+_DEVICE_FIELDS: tuple[tuple[str, list[str]], ...] = (
+    (CONF_DEVICE_HEATER, ["switch", "climate"]),
+    (CONF_DEVICE_COOLER, ["switch", "climate"]),
+    (CONF_DEVICE_HUMIDIFIER, ["switch", "humidifier", "fan"]),
+    (CONF_DEVICE_DEHUMIDIFIER, ["switch", "humidifier", "fan"]),
+    (CONF_DEVICE_HUMIDIFIER_FAN, ["switch", "fan"]),
+    (CONF_SENSOR_HUMIDIFIER_TANK_EMPTY, ["binary_sensor"]),
+    (CONF_DEVICE_PUMP, ["switch"]),
+    (CONF_DEVICE_LIGHT, ["switch", "light"]),
+    (CONF_DEVICE_EXHAUST, ["switch", "fan"]),
+    (CONF_DEVICE_CO2_VALVE, ["switch"]),
+)
+
+
+def _device_schema(current: dict[str, Any] | None = None) -> vol.Schema:
+    """Device mapping form; ``current`` pre-fills mapped entities (options)."""
+    current = current or {}
+    fields: dict[Any, Any] = {}
+    for key, domains in _DEVICE_FIELDS:
+        if current.get(key):
+            marker = vol.Optional(key, description={"suggested_value": current[key]})
+        else:
+            marker = vol.Optional(key)
+        fields[marker] = _entity(domains)
+    return vol.Schema(fields)
 
 
 def _sensor_schema(
@@ -535,19 +565,7 @@ class PrecisionGrowConfigFlow(ConfigFlow, domain=DOMAIN):
             self._data.update(user_input)
             return await self.async_step_power()
 
-        schema = vol.Schema(
-            {
-                vol.Optional(CONF_DEVICE_HEATER): _entity(["switch", "climate"]),
-                vol.Optional(CONF_DEVICE_COOLER): _entity(["switch", "climate"]),
-                vol.Optional(CONF_DEVICE_HUMIDIFIER): _entity(["switch", "humidifier"]),
-                vol.Optional(CONF_DEVICE_DEHUMIDIFIER): _entity(["switch", "humidifier"]),
-                vol.Optional(CONF_DEVICE_PUMP): _entity(["switch"]),
-                vol.Optional(CONF_DEVICE_LIGHT): _entity(["switch", "light"]),
-                vol.Optional(CONF_DEVICE_EXHAUST): _entity(["switch", "fan"]),
-                vol.Optional(CONF_DEVICE_CO2_VALVE): _entity(["switch"]),
-            }
-        )
-        return self.async_show_form(step_id="devices", data_schema=schema)
+        return self.async_show_form(step_id="devices", data_schema=_device_schema())
 
     # ----- Step 5: power meters ----------------------------------------- #
     async def async_step_power(
@@ -636,7 +654,23 @@ class PrecisionGrowOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         return self.async_show_menu(
-            step_id="init", menu_options=["general", "pots", "targets"]
+            step_id="init", menu_options=["general", "devices", "pots", "targets"]
+        )
+
+    # ----- Devices (re-map; e.g. add a heater for the climate automation) - #
+    async def async_step_devices(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Re-map the devices. Fields left empty are unmapped."""
+        if user_input is not None:
+            keys = {key for key, _ in _DEVICE_FIELDS}
+            data = {k: v for k, v in self.config_entry.data.items() if k not in keys}
+            data.update({k: v for k, v in user_input.items() if v not in (None, "")})
+            # Data change reloads the entry (update listener)
+            self.hass.config_entries.async_update_entry(self.config_entry, data=data)
+            return self.async_create_entry(title="", data=dict(self.config_entry.options))
+        return self.async_show_form(
+            step_id="devices", data_schema=_device_schema(dict(self.config_entry.data))
         )
 
     # ----- Pots (multi-pot: name + load cell per pot) --------------------- #

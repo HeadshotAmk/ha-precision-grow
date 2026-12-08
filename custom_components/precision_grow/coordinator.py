@@ -40,6 +40,22 @@ from .const import (
     CONF_DEVICE_EXHAUST,
     CONF_DEVICE_HEATER,
     CONF_DEVICE_HUMIDIFIER,
+    CONF_DEVICE_HUMIDIFIER_FAN,
+    CONF_SENSOR_HUMIDIFIER_TANK_EMPTY,
+    DEFAULT_DEHUM_MIN_PAUSE,
+    DEFAULT_DEHUM_MIN_RUN,
+    DEFAULT_EXHAUST_ON_MIN,
+    DEFAULT_EXHAUST_PERIOD_MIN,
+    DEFAULT_FAN_RUN_ON,
+    DEFAULT_HUM_LOCKOUT,
+    DEFAULT_NIGHT_TEMP_DROP,
+    NUM_DEHUM_MIN_PAUSE,
+    NUM_DEHUM_MIN_RUN,
+    NUM_EXHAUST_ON_MIN,
+    NUM_EXHAUST_PERIOD_MIN,
+    NUM_FAN_RUN_ON,
+    NUM_HUM_LOCKOUT,
+    NUM_NIGHT_TEMP_DROP,
     CONF_DEVICE_PUMP,
     CONF_FLOWER_DAYS,
     CONF_FLOWER_PHOTOPERIOD,
@@ -139,7 +155,7 @@ from .const import (
     resolve_pot_index,
     wilt_weight_key,
 )
-from . import nutrients, panel_data, phase_flow, rootzone, steering
+from . import climate, nutrients, panel_data, phase_flow, rootzone, steering
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -157,6 +173,16 @@ MIN_REFILL_L = 1.0        # own: below 1 L missing the mix is shown for the full
 # Lock reasons a running flush ignores: flushing saturates the pot on purpose;
 # the saucer limit and the runoff target end the flush instead.
 FLUSH_EXEMPT_LOCKS = ("pot_saturated", "substrate_saturated")
+# Climate automation: device slot -> climate.py device name
+CLIMATE_DEVICE_SLOTS = (
+    (climate.HEATER, CONF_DEVICE_HEATER),
+    (climate.COOLER, CONF_DEVICE_COOLER),
+    (climate.HUMIDIFIER, CONF_DEVICE_HUMIDIFIER),
+    (climate.DEHUMIDIFIER, CONF_DEVICE_DEHUMIDIFIER),
+    (climate.EXHAUST, CONF_DEVICE_EXHAUST),
+    (climate.HUMIDIFIER_FAN, CONF_DEVICE_HUMIDIFIER_FAN),
+)
+CLIMATE_SWITCH_GAP_S = 60  # own: at most one command per device and minute
 FLUSH_STATUSES = (
     "idle", "running", "complete", "stopped", "saucer_full", "lights_off", "locked",
     "max_shots",
@@ -189,6 +215,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._auto_off_cancel = None
         self._shot_start: dict[str, Any] | None = None
         self._last_decision: steering.Decision | None = None
+        self._climate_decision: climate.Decision | None = None
+        self._climate_sent: dict[str, datetime] = {}  # entity_id -> last command
 
         # Runtime state (persisted)
         self.state: dict[str, Any] = {
@@ -243,6 +271,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "lights_on_override": None,
             # Automatic irrigation / steering (steering.py)
             "auto_irrigation": False,    # switch "Automatic irrigation", default OFF
+            "climate_automation": False, # switch "Climate automation", default OFF
+            "climate": {},               # climate.py memory (demands, heater boost, duty)
             "veg_first_dryback_pending": False,  # R25: wait for 50 % after transplant
             "steer_day": {},             # steering.DayState as dict
             "pot_state": [{}],           # per pot: w_peak, w_peak_target, w_sat
@@ -905,6 +935,167 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._auto_off_cancel = None
         await self._set_device(entity_id, False)
 
+    # ------------------------------------------------------------------ #
+    # Climate automation (climate.py)
+    # ------------------------------------------------------------------ #
+    async def async_set_climate_automation(self, enabled: bool) -> None:
+        """Switch 'Climate automation': the integration drives the climate devices."""
+        enabled = bool(enabled)
+        if enabled != bool(self.state.get("climate_automation")):
+            self._grow_log_event(
+                "climate", "Climate automation " + ("on" if enabled else "off")
+            )
+        self.state["climate_automation"] = enabled
+        mem = self.state.setdefault("climate", {})
+        mem["mode"] = None  # log the first mode after switching
+        await self.async_save_state()
+        await self.async_request_refresh()
+
+    def climate_water_less(self) -> bool:
+        """CCI low-VPD rule: steering waters less while the automation flags it."""
+        return bool(
+            self.state.get("climate_automation")
+            and (self.state.get("climate") or {}).get("water_less")
+        )
+
+    def _climate_config(self) -> climate.ClimateConfig:
+        drop = self._safety_num(NUM_NIGHT_TEMP_DROP, DEFAULT_NIGHT_TEMP_DROP)
+        return climate.ClimateConfig(
+            dehum_min_run_min=self._safety_num(NUM_DEHUM_MIN_RUN, DEFAULT_DEHUM_MIN_RUN),
+            dehum_min_pause_min=self._safety_num(NUM_DEHUM_MIN_PAUSE, DEFAULT_DEHUM_MIN_PAUSE),
+            hum_lockout_min=self._safety_num(NUM_HUM_LOCKOUT, DEFAULT_HUM_LOCKOUT),
+            fan_run_on_min=self._safety_num(NUM_FAN_RUN_ON, DEFAULT_FAN_RUN_ON),
+            exhaust_on_min=self._safety_num(NUM_EXHAUST_ON_MIN, DEFAULT_EXHAUST_ON_MIN),
+            exhaust_period_min=self._safety_num(NUM_EXHAUST_PERIOD_MIN, DEFAULT_EXHAUST_PERIOD_MIN),
+            night_temp_drop=drop if drop >= 0 else None,
+        )
+
+    def _climate_devices(self) -> tuple[dict[str, climate.Device], dict[str, str]]:
+        """Mapped climate devices: state for climate.py and name -> entity_id."""
+        devices: dict[str, climate.Device] = {}
+        ids: dict[str, str] = {}
+        for name, conf in CLIMATE_DEVICE_SLOTS:
+            entity_id = self.entry.data.get(conf)
+            if not entity_id:
+                continue
+            ids[name] = entity_id
+            st = self.hass.states.get(entity_id)
+            if st is None or st.state in ("unavailable", "unknown"):
+                devices[name] = climate.Device(available=False)
+                continue
+            since = st.last_changed
+            devices[name] = climate.Device(
+                available=True,
+                # switch/fan/humidifier: on/off; climate: hvac mode ("off" = off)
+                on=st.state != "off",
+                since=dt_util.as_local(since) if since else None,
+            )
+        return devices, ids
+
+    def _sensor_updated(self, conf_key: str) -> datetime | None:
+        """Last report time of a mapped sensor (stale check)."""
+        entity_id = self.entry.data.get(conf_key)
+        st = self.hass.states.get(entity_id) if entity_id else None
+        if st is None:
+            return None
+        ts = getattr(st, "last_reported", None) or st.last_updated
+        return dt_util.as_local(ts) if ts else None
+
+    def _compute_climate(
+        self, data: dict[str, Any], growth: steering.GrowthPhase, photoperiod: float
+    ) -> None:
+        """Run climate.decide and expose status, targets and per-device plans."""
+        now = dt_util.now()
+        lights_on_at, lights_off_at = self._light_window(now, photoperiod)
+        night = not (lights_on_at <= now < lights_off_at) or photoperiod <= 0
+        devices, ids = self._climate_devices()
+        stamps = [self._sensor_updated(CONF_SENSOR_TEMP), self._sensor_updated(CONF_SENSOR_HUMIDITY)]
+        sensor_at = None if any(t is None for t in stamps) else min(stamps)
+        tank = self.entry.data.get(CONF_SENSOR_HUMIDIFIER_TANK_EMPTY)
+        tank_st = self.hass.states.get(tank) if tank else None
+        tank_empty = tank_st is not None and tank_st.state == "on"
+        enabled = bool(self.state.get("climate_automation"))
+        decision = climate.decide(
+            now,
+            self.phase_targets(growth.climate_phase),
+            night,
+            data.get("temp"),
+            data.get("humidity"),
+            data.get("vpd"),
+            sensor_at,
+            devices,
+            self.state.get("climate") or {},
+            self._climate_config(),
+            tank_empty,
+        )
+        prev_mode = (self.state.get("climate") or {}).get("mode")
+        if enabled:
+            self.state["climate"] = decision.memory
+            if prev_mode is not None and decision.mode != prev_mode:
+                self._grow_log_event("climate", f"Climate mode: {prev_mode} -> {decision.mode}")
+            elif prev_mode is None:
+                self.state["climate"]["mode"] = decision.mode
+        else:
+            # Off: show what the automation would do, keep no latches/boost
+            self.state["climate"] = {"mode": None}
+        self._climate_decision = decision if enabled else None
+        tg = decision.targets
+        data["climate_automation"] = enabled
+        data["climate_status"] = decision.status if enabled else climate.ST_OFF
+        data["climate_advice"] = decision.status
+        data["climate_mode"] = decision.mode if enabled else None
+        data["climate_alerts"] = decision.alerts if enabled else []
+        data["climate_water_less"] = bool(enabled and decision.water_less)
+        data["climate_targets"] = tg.as_dict()
+        data["climate_temp_target"] = round(tg.heater_target, 1)
+        data["climate_rh_target"] = round((tg.rh[0] + tg.rh[1]) / 2.0, 0)
+        data["climate_humidifier_tank_empty"] = tank_empty if tank else None
+        data["climate_devices"] = {
+            name: {
+                "entity_id": ids[name],
+                "state": (
+                    None if not devices[name].available
+                    else "on" if devices[name].on else "off"
+                ),
+                "desired": (
+                    None if decision.commands.get(name) is None
+                    or decision.commands[name].on is None
+                    else "on" if decision.commands[name].on else "off"
+                ),
+                "reason": decision.commands[name].reason if name in decision.commands else None,
+            }
+            for name in ids
+        }
+
+    async def _async_apply_climate(self, data: dict[str, Any]) -> None:
+        """Switch the devices to the decided state (only on change, rate-limited)."""
+        decision = self._climate_decision
+        if decision is None or not self.state.get("climate_automation") or self._test_running:
+            return
+        now = dt_util.now()
+        _devices, ids = self._climate_devices()
+        for name, cmd in decision.commands.items():
+            entity_id = ids.get(name)
+            if not entity_id or cmd.on is None:
+                continue
+            st = self.hass.states.get(entity_id)
+            if st is None or st.state in ("unavailable", "unknown"):
+                continue  # never switch an unavailable device
+            if (st.state != "off") == cmd.on:
+                continue
+            last = self._climate_sent.get(entity_id)
+            if last is not None and (now - last).total_seconds() < CLIMATE_SWITCH_GAP_S:
+                continue
+            self._climate_sent[entity_id] = now
+            try:
+                # non-blocking: a slow device must not hold up the 30 s update
+                await self.hass.services.async_call(
+                    "homeassistant", "turn_on" if cmd.on else "turn_off",
+                    {"entity_id": entity_id}, blocking=False,
+                )
+            except Exception as err:  # noqa: BLE001 — never break the update loop
+                _LOGGER.warning("Climate automation could not switch %s: %s", entity_id, err)
+
     async def async_set_auto_irrigation(self, enabled: bool) -> None:
         """Switch 'Automatic irrigation': the integration drives the pump."""
         self.state["auto_irrigation"] = bool(enabled)
@@ -1076,7 +1267,17 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ):
             status = data.get(status_key)
             if status in ("high", "low"):
+                if name == "dryback":
+                    # only the measured night value (P3) is judged, never the day
+                    label = "Night dryback (P3)"
                 add("warning", status_key, f"{label} {status}", f"{name}_{status}")
+        for key in data.get("climate_alerts") or []:
+            add(
+                "critical" if key == climate.ST_SENSOR_ERROR else "warning",
+                "climate",
+                f"Climate automation: {key.replace('_', ' ')}",
+                f"climate_{key}",
+            )
         reservoir = data.get("reservoir_status")
         if reservoir == "low":
             add("warning", "reservoir", "Reservoir low", "reservoir_low")
@@ -1380,7 +1581,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         summary = self._rz_summary
         raise_dry = bool(summary is not None and summary.ph_wet and not summary.stale)
         band = rootzone.biased_runoff_band(tg.runoff_min_pct, tg.runoff_max_pct, bias)
-        return steering.apply_rootzone(tg, bias, raise_dry, band)
+        tg = steering.apply_rootzone(tg, bias, raise_dry, band)
+        return steering.apply_climate_water_less(tg, self.climate_water_less())
 
     # ------------------------------------------------------------------ #
     # Pots, root zone and automatic phase
@@ -1483,7 +1685,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> dict[str, Any]:
         """Targets of the new phase for the phase-change push."""
         mode = steering.steering_mode(growth.phase)
-        climate = self.phase_targets(growth.climate_phase)
+        ctg = self.phase_targets(growth.climate_phase)
         first = None
         if growth.phase == PHASE_VEG and self.state.get("veg_first_dryback_pending"):
             first = steering.VEG_FIRST_DRYBACK_PCT
@@ -1502,7 +1704,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mode": mode.label if mode else None,
             "dryback": self.phase_targets(growth.phase).get("dryback_p3"),
             "first_dryback": first,
-            "climate_targets": {k: climate.get(k) for k in ("vpd", "temp_day", "rh")},
+            "climate_targets": {k: ctg.get(k) for k in ("vpd", "temp_day", "rh")},
             "stage": info.stage,
             "dose": info.dose_pct,
             "mix": mix,
@@ -1711,6 +1913,37 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["recommendation"] = recs[0]["key"] if recs else "ok"
         data["recommendations"] = recs
 
+    def _dryback_status(
+        self,
+        data: dict[str, Any],
+        growth: steering.GrowthPhase,
+        photoperiod: float,
+        targets: dict[str, Any],
+    ) -> None:
+        """Night dryback status (R3): neutral during the day without a P3 value.
+
+        The live day dryback (P0-P2) is never compared with the P3 night band;
+        the wilting safety is judged by the steering core (steering_status).
+        """
+        hist = self.state.get("p3_history") or []
+        p3_last = hist[-1].get("dryback") if hist else None
+        if data.get("dryback_pct") is None and p3_last is None:
+            return
+        tg = self.steering_targets(growth)
+        band = (
+            (tg.dryback_min, tg.dryback_max) if tg is not None
+            else targets.get("dryback_p3")
+        )
+        now = dt_util.now()
+        lights_on_at, lights_off_at = self._light_window(now, photoperiod)
+        data["dryback_status"] = steering.night_dryback_status(
+            p3_last,
+            hist[-1].get("date") if hist else None,
+            lights_on_at.date().isoformat(),
+            lights_on_at <= now < lights_off_at,
+            band,
+        )
+
     def effective_targets(self) -> dict[str, Any]:
         """Targets for the panel: climate phase + steering dryback band."""
         growth = self.growth()
@@ -1764,11 +1997,6 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             data["runoff_status"] = steering.band_status(
                 data["runoff_today_pct"], tg.runoff_min_pct, tg.runoff_max_pct
             )
-            if p3_last is not None:
-                # The P3 target applies to the night dryback, not all day (R3)
-                data["dryback_status"] = steering.band_status(
-                    p3_last, tg.dryback_min, tg.dryback_max
-                )
 
         pots = self._pots(weight)
         summary = steering.summarize_pots(pots, pot_ml) if pots else None
@@ -1807,6 +2035,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 tg.first_shot_delay_min / 60.0,
                 photoperiod,
                 day.lead_min,
+                tg.first_shot_delay_min,
             )
             day.planned_last_shot_at = (
                 lights_off_at - timedelta(minutes=day.lead_min)
@@ -2232,6 +2461,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         except Exception as err:  # noqa: BLE001
             raise UpdateFailed(f"Precision Grow update failed: {err}") from err
         await self._async_auto_irrigate(data)
+        await self._async_apply_climate(data)
         # Per-cycle state mutations (energy accumulation, dryback peak/trough,
         # transpiration series, daily diary snapshot) are persisted debounced.
         self._schedule_state_save()
@@ -2305,9 +2535,6 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             data["dryback_pct"] = round(
                 max(0.0, (peak_vwc - vwc) / peak_vwc * 100.0) if peak_vwc > 0 else 0.0, 1
             )
-            data["dryback_status"] = status_in_range(
-                data["dryback_pct"], *targets["dryback_p3"]
-            )
             data["dryback_source"] = "vwc"
             self._update_vwc_rate(vwc, data)
             sub_ec = self._float_state(CONF_SENSOR_SUBSTRATE_EC)
@@ -2349,7 +2576,6 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 dryback = calculate_dryback(weight, peak, trough)
             if data.get("dryback_source") != "vwc":
                 data["dryback_pct"] = round(dryback, 1)
-                data["dryback_status"] = status_in_range(dryback, *targets["dryback_p3"])
                 data["dryback_source"] = "weight"
 
             # Transpiration (g/h) + dryback rate (%/h) from weight time series
@@ -2367,6 +2593,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # --- Steering core (P0-P3 state machine, targets, shot decision) ---
         self._compute_steering(data, weight, photoperiod, growth)
+
+        # --- Dryback status: the P3 band judges only the night dryback ---
+        self._dryback_status(data, growth, photoperiod, targets)
 
         # --- P-phase fallback (time of day) without calibrated weights ---
         if data.get("p_phase") is None:
@@ -2489,6 +2718,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # --- Phase automation pushes (phase change, 12/12, harvest) ---
         self._update_light_meter(data)
         self._phase_notifications(data, growth)
+
+        # --- Climate automation (decision; applied after the update) ---
+        self._compute_climate(data, growth, photoperiod)
 
         # --- Alert aggregation ---
         alert_level, alerts = self._collect_alerts(data)

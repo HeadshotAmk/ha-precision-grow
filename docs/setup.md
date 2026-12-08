@@ -112,6 +112,41 @@ just pick the relevant grow's entities.
 > Use **either** the `flower_switch_reminder` (manual confirm, recommended for regular)
 > **or** the `phase_scheduler` auto-flip — not both.
 
+> Use **either** the switch *Climate automation* **or** the `vpd_climate_control`
+> blueprint — not both. The blueprint stays as a fallback.
+
+### Climate automation (switch *Climate automation*)
+
+Map the devices under Configure → *Devices* (heater, cooler, humidifier, dehumidifier,
+exhaust/carbon filter, humidifier fan, humidifier tank-empty sensor), then turn the switch on.
+Every 30 s the integration decides per device (`climate.py`):
+
+- Target = centre of the phase band, the band is the dead band: a device starts when the
+  value leaves the band and stops at the centre.
+- Temperature first. Too warm → cooler, else exhaust, else only the alert *too warm, no
+  cooling device*. Too cold → heater (never above the band). Never humidify while too warm.
+- Too humid → dehumidifier, else exhaust. Too dry → humidifier (not with an empty tank, not
+  within the lock time after the dehumidifier, never together with the dehumidifier).
+- Day only: temperature and RH in band but air VPD out of band → RH is nudged inside its band.
+- Low VPD that the devices cannot fix (no dehumidifier/exhaust, or they already ran 30 min):
+  the heater target rises by 0.5 °C every 15 min, at most +2 °C and below the band top. With
+  the temperature at the top of the band (or no heater, or the boost at its cap) the status
+  becomes *water less*: while it lasts, the steering core raises the P2 buffer by 1 % and
+  makes P2 shots 10 % smaller (bounded; P1, P3 and the wilting shot are unchanged).
+- Night: the temperature band drops by the phase night drop (CCI pattern, Athena gives no
+  night values: 0 °C until stretch, 6 °C in bulk and ripen; override with *night temperature
+  drop*, −1 = phase default) and RH uses the night band (bulk 55–62 %, ripen 45–55 %, own
+  estimate from CCI). With only a heater the drop happens passively (lights off, exhaust):
+  the heater keeps the lower bound and a warm night is the soft status *cooling down for the
+  night*, never an alert.
+- Exhaust minimum air exchange for odour: on 5 min every 30 min (configurable).
+- Protections: minimum on/off times (2 min; dehumidifier 5 min run / 5 min pause), humidifier
+  lock 15 min after the dehumidifier, tank-empty lock, humidifier fan run-on 5 min.
+  Temperature or RH sensor unavailable or older than 10 min → heater, cooler and humidifier
+  off, exhaust keeps its minimum duty. Unavailable devices are never switched. Commands are
+  sent only when the state differs, at most once per minute and device. The grow log gets an
+  entry only when the mode changes (e.g. *too warm, no cooling device*), not per switch.
+
 ## 9. Dashboard
 
 Install the **Mushroom** and **ApexCharts Card** frontend resources via HACS, then add a

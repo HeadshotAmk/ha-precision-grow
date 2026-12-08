@@ -22,6 +22,11 @@ blueprint:
 
     The logic is re-evaluated every minute and on every status change, so
     delayed switching happens without timers.
+
+    Since 0.10.0 the integration has its own switch "Climate automation"
+    (heater, cooler, humidifier, dehumidifier, exhaust, humidifier fan with
+    the same protections). This blueprint stays as a fallback: do not run
+    both at the same time.
   domain: automation
   author: HeadshotAmk
   input:

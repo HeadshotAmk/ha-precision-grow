@@ -11,7 +11,72 @@ import "../vpd-map";
 import { SERIES } from "./charts";
 import { chartRange } from "./common";
 import { dayPhases } from "./charts";
+import { fill } from "../i18n";
+import { toggle } from "./irrigation";
 import { dliReading, mapStatus, vpdReading } from "./overview";
+
+/** climate_status values the automation cannot fix itself (as climate.PROBLEMS). */
+export const CLIMATE_PROBLEMS = [
+  "sensor_error", "too_warm_no_cooling", "too_cold_no_heater", "too_humid_no_device",
+  "humidifier_tank_empty", "too_dry_no_device", "water_less",
+];
+
+type Band = [number, number];
+
+function bandText(c: Ctx, b: unknown, unit: string, dec = 1): string {
+  return Array.isArray(b) && b.length === 2 ? `${c.number(b[0], dec)}–${c.number(b[1], dec)} ${unit}` : "–";
+}
+
+/** Compact climate automation card: switch, status, targets now (day/night), devices. */
+function climateAutomationCard(c: Ctx): Tpl {
+  const t = c.t;
+  const u = t.ui;
+  const st = c.state("climate_status");
+  if (!st) return nothing;
+  const a = st.attributes as Record<string, any>;
+  const on = st.state !== "off";
+  const status = on ? st.state : (a.advice as string | undefined);
+  const statusText = status ? t.climate_states[status] ?? status : undefined;
+  const tg = (a.targets ?? {}) as Record<string, any>;
+  const devices = (a.devices ?? {}) as Record<string, { state: string | null; desired: string | null; reason: string | null }>;
+  const names = Object.keys(devices);
+  const sev = !on ? undefined : status === "sensor_error" ? "critical"
+    : status && CLIMATE_PROBLEMS.includes(status) ? "warning" : "ok";
+  const tempBand = Array.isArray(tg.temp) ? (tg.temp as Band) : null;
+  const rhBand = Array.isArray(tg.rh) ? (tg.rh as Band) : null;
+  const boost = typeof tg.heater_boost === "number" && tg.heater_boost > 0 ? fill(u.climate_boost, { b: c.number(tg.heater_boost, 1) }) : "";
+  const onOff = (s: string | null) => s === "on" ? u.state_on : s === "off" ? u.state_off : u.climate_unavailable;
+  return html`<section class="card wide">
+    <h2>${u.climate_auto}</h2>
+    <div class="switches">${toggle(c, "climate_automation", u.climate_auto)}</div>
+    <div class="readings steer">
+      ${c.reading({ key: "climate_status", label: u.climate_status,
+        text: on ? statusText : fill(u.climate_off_advice, { s: statusText ?? "–" }), status: sev })}
+      ${c.reading({ key: "climate_temp_target", label: u.climate_temp_now, value: c.num("climate_temp_target"),
+        unit: "°C", band: tempBand, neutral: true, word: tg.night ? u.climate_night_active : undefined,
+        sub: [fill(u.climate_day_night, { d: bandText(c, tg.temp_day, "°C"), n: bandText(c, tg.temp_night, "°C") }), boost]
+          .filter(Boolean).join(" · ") })}
+      ${c.reading({ key: "climate_rh_target", label: u.climate_rh_now, value: c.num("climate_rh_target"),
+        unit: "%", decimals: 0, band: rhBand, neutral: true, word: tg.night ? u.climate_night_active : undefined,
+        sub: fill(u.climate_day_night, { d: bandText(c, tg.rh_day, "%", 0), n: bandText(c, tg.rh_night, "%", 0) }) })}
+    </div>
+    ${names.length ? html`<h3>${u.climate_devices}</h3>
+      <div class="kv">
+        ${names.map((n) => {
+          const d = devices[n];
+          const change = on && d.desired && d.state && d.desired !== d.state ? ` → ${onOff(d.desired)}` : "";
+          const why = d.reason ? ` · ${t.climate_reasons[d.reason] ?? d.reason}` : "";
+          return html`<span>${t.climate_device_names[n] ?? n}</span><b>${onOff(d.state)}${change}${why}</b>`;
+        })}
+      </div>` : html`<p class="muted">${u.climate_no_devices}</p>`}
+    <p class="note">${u.climate_blueprint}</p>
+  </section>`;
+}
+
+export function climateNeedsAttention(c: Ctx): string | null {
+  const st = c.state("climate_status")?.state;
+  return st && CLIMATE_PROBLEMS.includes(st) ? st : null;
+}
 
 export const CLIMATE_HISTORY: Record<string, number> = {
   temperature: 24, humidity: 24, vpd: 24, dli: 24, transpiration_rate: 24,
@@ -64,6 +129,7 @@ export function climateTab(c: Ctx): Tpl {
   const now = Date.now();
   const co2 = c.num("co2");
   return html`
+    ${climateAutomationCard(c)}
     <section class="readings wide">
       ${c.reading({ key: "temperature", label: t.temperature, value: temp, unit: "°C", band: c.band("temp_day") })}
       ${c.reading({ key: "humidity", label: t.humidity, value: rh, unit: "%", decimals: 0, band: c.band("rh") })}

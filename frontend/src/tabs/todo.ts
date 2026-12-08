@@ -5,6 +5,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import "../confirm-button";
 import { pressButton, type Ctx, type Tpl } from "../ctx";
 import { alertText, fill, type Alert } from "../i18n";
+import { climateNeedsAttention } from "./climate";
 
 type Severity = "critical" | "warning" | "info";
 
@@ -92,6 +93,16 @@ export function todos(c: Ctx): Todo[] {
   } else if (rec === "no_runoff") {
     out.push({ severity: "warning", title: fill(u.todo_no_runoff, { days: c.num("days_without_runoff") ?? "" }),
       why: u.todo_no_runoff_why, covers: ["no_runoff"], action: goButton(c, "irrigation", u.details) });
+  }
+  const climate = climateNeedsAttention(c);
+  if (climate) {
+    out.push({
+      severity: climate === "sensor_error" ? "critical" : climate === "water_less" ? "info" : "warning",
+      title: t.climate_states[climate] ?? climate,
+      why: climate === "water_less" ? u.todo_water_less_why : u.todo_climate_why,
+      covers: [`climate_${climate}`],
+      action: goButton(c, "climate", u.go_climate),
+    });
   }
   const tr = c.state("next_training_event");
   const inDays = tr?.attributes.in_days;

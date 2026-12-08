@@ -141,7 +141,9 @@ def test_targets(phase, first, db, runoff, p2):
     assert (t.dryback_min, t.dryback_max) == db
     assert (t.runoff_min_pct, t.runoff_max_pct) == runoff
     assert t.p2_trigger_pct == p2
-    assert t.p1_shot_pct == 3.0 and t.p1_interval_min == 20 and t.first_shot_delay_min == 60
+    assert t.p1_shot_pct == 3.0 and t.p1_interval_min == 20
+    # R5: lights-on + 1 h; generative stretch + 2 h (CCI, inside Athena's 30 min-2 h)
+    assert t.first_shot_delay_min == (120 if phase == "stretch" else 60)
 
 
 @pytest.mark.parametrize("phase", ["clone", "drying", "unknown"])
@@ -414,10 +416,11 @@ def run(now, t, s, d, rate=None):
 
 
 @pytest.mark.parametrize("minutes,dryback,lights_on_db,phase,shot,reason", [
-    (30, 45, 44, "P0", 0.0, "p0"),            # before lights-on + 1 h
-    (61, 45, 44, "P1", 90.0, "p1"),           # first shot at +1 h
+    (30, 45, 44, "P0", 0.0, "p0"),            # before lights-on + 2 h (stretch)
+    (61, 45, 44, "P0", 0.0, "p0"),            # stretch: no first shot at +1 h yet
+    (121, 45, 44, "P1", 90.0, "p1"),          # stretch: first shot at +2 h (CCI)
     (30, 45, 39, "P1", 90.0, "p1"),           # R6: P0 dryback > 5 % -> early start
-    (90, 25, 24, "P0", 0.0, "substrate_wet"),  # R24: wet -> delay
+    (130, 25, 24, "P0", 0.0, "substrate_wet"),  # R24: wet -> delay (after the stretch +2 h)
     (30, 25, 24, "P0", 0.0, "p0"),
     (241, 25, 24, "P1", 90.0, "p1"),          # delay ends at +4 h
 ])
@@ -428,10 +431,39 @@ def test_p0(minutes, dryback, lights_on_db, phase, shot, reason):
     assert d.wet is (reason == "substrate_wet")
 
 
-def test_p0_next_shot_time():
+@pytest.mark.parametrize("phase,delay", [
+    ("veg", 60), ("stretch", 120), ("bulk", 60), ("ripen", 60),
+])
+def test_p0_next_shot_time(phase, delay):
     s = summary(pot(weight_at(45)))
-    d = run(ON + timedelta(minutes=10), targets("stretch"), s, day(lights_on_dryback=45))
-    assert d.next_shot_at == ON + timedelta(minutes=60)
+    d = run(ON + timedelta(minutes=10), targets(phase), s, day(lights_on_dryback=45))
+    assert d.next_shot_at == ON + timedelta(minutes=delay)
+
+
+@pytest.mark.parametrize("phase,minutes,lights_on_db,p1", [
+    ("bulk", 61, 44, True),      # +1 h outside stretch
+    ("stretch", 61, 44, False),  # stretch waits until +2 h
+    ("stretch", 61, 39, True),   # R6 early start (P0 dryback > 5 %) still applies in stretch
+    ("stretch", 30, 39, True),
+])
+def test_first_shot_delay_per_phase(phase, minutes, lights_on_db, p1):
+    s = summary(pot(weight_at(45)))
+    d = run(ON + timedelta(minutes=minutes), targets(phase), s, day(lights_on_dryback=lights_on_db))
+    assert (d.phase == "P1") is p1
+
+
+def test_stretch_wilting_shot_before_first_shot_delay():
+    """The emergency shot is never held back by the later stretch start."""
+    t = targets("stretch")
+    s = summary(pot(weight_at(t.wilting_dryback + 1)))
+    d = run(ON + timedelta(minutes=20), t, s, day(lights_on_dryback=40))
+    assert d.wilting and d.kind == "emergency" and d.shot_ml > 0
+
+
+def test_last_shot_lead_respects_first_shot_delay():
+    # without rates the 3 h fallback stays; the cap follows the first-shot delay
+    assert st.plan_last_shot_lead(90, 0.1, 1.0, 0.0, 12.0, 2.0, 3.0, None, 120) == 60
+    assert st.plan_last_shot_lead(90, 0.1, 1.0, 0.0, 12.0, 1.0, 3.0, None) == 120
 
 
 @pytest.mark.parametrize("dryback,phase,done", [(30, "P0", False), (50, "P1", True)])
@@ -552,3 +584,25 @@ def test_day_state_roundtrip_and_new_day():
     assert nd.phase == "P0" and nd.p1_shots == 0
     assert nd.last_shot_at == d.last_shot_at and nd.lead_min == 120
     assert st.DayState.from_dict(None) == st.DayState()
+
+
+# --------------------------------------------------------------------------- #
+# Dryback status: the P3 band judges only the night dryback (dmi-e5d.11)
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("p3,date,light,expected", [
+    (None, None, True, "day"),              # P1/P2 without a night value: neutral, no alert
+    (None, None, False, "waiting"),         # first night still running
+    (22.0, "2026-12-08", True, "low"),      # measured at today's first shot: judged
+    (45.0, "2026-12-08", True, "optimal"),
+    (55.0, "2026-12-08", False, "high"),
+    (22.0, "2026-12-07", True, "low"),      # P0 of the next day: yesterday's value counts
+    (22.0, "2026-12-05", True, "day"),      # stale value is not judged
+    (22.0, "bad", True, "day"),
+])
+def test_night_dryback_status(p3, date, light, expected):
+    assert st.night_dryback_status(p3, date, "2026-12-08", light, (40.0, 50.0)) == expected
+
+
+def test_night_dryback_status_without_band():
+    assert st.night_dryback_status(22.0, "2026-12-08", "2026-12-08", True, None) == "day"
+    assert st.night_dryback_status(22.0, "2026-12-08", "2026-12-08", False, (0.0, 0.0)) == "waiting"

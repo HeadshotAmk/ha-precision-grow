@@ -27,6 +27,13 @@ export interface ReadingOpts {
   sub?: string;
   missing?: Missing | null;
   tab?: string;
+  /**
+   * Neutral reading: the band is only shown for orientation and does not judge
+   * the value (e.g. the live day dryback against the P3 night target). The
+   * status word is ``word``; the colour comes only from an explicit ``status``.
+   */
+  neutral?: boolean;
+  word?: string;
 }
 
 /** in / above / below a target band (null without value or band). */
@@ -180,11 +187,12 @@ export class Ctx {
         ${m.hint ? html`<span class="rsub">${m.hint}</span>` : nothing}
       </button>`;
     }
-    const pos = bandPos(o.value, o.band);
-    const status = o.status ?? (pos === "in" ? "ok" : pos ? "warning" : undefined);
-    const word = status === "critical"
+    const judged = bandPos(o.value, o.band);
+    const pos = o.neutral ? null : judged;
+    const status = o.neutral ? o.status : o.status ?? (pos === "in" ? "ok" : pos ? "warning" : undefined);
+    const word = o.word ?? (status === "critical"
       ? (pos === "below" ? t.ui.below : pos === "above" ? t.ui.above : "")
-      : pos === "in" ? t.ui.in_band : pos === "above" ? t.ui.above : pos === "below" ? t.ui.below : "";
+      : pos === "in" ? t.ui.in_band : pos === "above" ? t.ui.above : pos === "below" ? t.ui.below : "");
     const unit = o.unit ?? (o.key ? this.unitOf(o.key) : "");
     const valueText = o.text ?? this.number(o.value as number, dec);
     let scale: Tpl = nothing;

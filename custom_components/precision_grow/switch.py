@@ -1,4 +1,5 @@
-"""Switch entities for Precision Grow (irrigation kill switch, automatic irrigation)."""
+"""Switch entities for Precision Grow (irrigation kill switch, automatic irrigation,
+climate automation)."""
 from __future__ import annotations
 
 from homeassistant.components.switch import SwitchEntity
@@ -18,6 +19,7 @@ async def async_setup_entry(
     async_add_entities([
         IrrigationEnabledSwitch(entry.runtime_data),
         AutoIrrigationSwitch(entry.runtime_data),
+        ClimateAutomationSwitch(entry.runtime_data),
     ])
 
 
@@ -64,3 +66,27 @@ class AutoIrrigationSwitch(PrecisionGrowEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         await self.coordinator.async_set_auto_irrigation(False)
+
+
+class ClimateAutomationSwitch(PrecisionGrowEntity, SwitchEntity):
+    """Climate automation: the integration drives heater, humidifier & co (default OFF).
+
+    Do not run it together with the VPD climate control blueprint.
+    """
+
+    _attr_translation_key = "climate_automation"
+    _attr_icon = "mdi:thermostat-auto"
+
+    def __init__(self, coordinator: PrecisionGrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_climate_automation"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.state.get("climate_automation", False))
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.coordinator.async_set_climate_automation(True)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.coordinator.async_set_climate_automation(False)

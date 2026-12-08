@@ -121,7 +121,9 @@
           "device_pump": "Irrigation pump",
           "device_light": "Light",
           "device_exhaust": "Exhaust fan",
-          "device_co2_valve": "CO2 valve"
+          "device_co2_valve": "CO2 valve",
+          "device_humidifier_fan": "Humidifier fan (run-on after the humidifier)",
+          "sensor_humidifier_tank_empty": "Humidifier tank empty (binary sensor, on = empty)"
         }
       },
       "power": {
@@ -158,10 +160,27 @@
           "pot4_weight": "Pot 4 load cell"
         }
       },
+      "devices": {
+        "title": "Device mapping (all optional)",
+        "description": "Devices for the climate automation and irrigation. Fields left empty are unmapped.",
+        "data": {
+          "device_heater": "Heater",
+          "device_cooler": "Cooler",
+          "device_humidifier": "Humidifier",
+          "device_dehumidifier": "Dehumidifier",
+          "device_humidifier_fan": "Humidifier fan (run-on after the humidifier)",
+          "sensor_humidifier_tank_empty": "Humidifier tank empty (binary sensor, on = empty)",
+          "device_pump": "Irrigation pump",
+          "device_light": "Light",
+          "device_exhaust": "Exhaust fan / carbon filter",
+          "device_co2_valve": "CO2 valve"
+        }
+      },
       "init": {
         "title": "Precision Grow options",
         "menu_options": {
           "general": "General settings",
+          "devices": "Devices (heater, humidifier, exhaust …)",
           "pots": "Pots and load cells",
           "targets": "Edit phase targets"
         }
@@ -310,9 +329,12 @@
       "vpd_status": { "name": "VPD status", "state": { "optimal": "Optimal", "high": "Too high", "low": "Too low" } },
       "dli": { "name": "DLI" },
       "dli_status": { "name": "DLI status", "state": { "optimal": "Optimal", "high": "Too high", "low": "Too low" } },
+      "climate_status": { "name": "Climate automation status", "state": { "off": "Off", "ok": "OK", "heating": "Heating", "cooling": "Cooling", "venting": "Venting", "dehumidifying": "Dehumidifying", "humidifying": "Humidifying", "night_cooling": "Cooling down for the night", "too_warm_no_cooling": "Too warm, no cooling device", "too_cold_no_heater": "Too cold, no heater", "too_humid_no_device": "Too humid, no device", "too_dry_no_device": "Too dry, no humidifier", "humidifier_tank_empty": "Humidifier tank empty", "water_less": "VPD low: water less", "sensor_error": "Sensor error" } },
+      "climate_temp_target": { "name": "Climate temperature target" },
+      "climate_rh_target": { "name": "Climate humidity target" },
       "co2_status": { "name": "CO2 status", "state": { "optimal": "Optimal", "high": "Too high", "low": "Too low" } },
       "dryback_pct": { "name": "Dryback" },
-      "dryback_status": { "name": "Dryback status", "state": { "optimal": "Optimal", "high": "Too dry", "low": "Too wet" } },
+      "dryback_status": { "name": "Dryback status", "state": { "optimal": "Optimal", "high": "Too dry", "low": "Too wet", "day": "Day (judged at night)", "waiting": "Waiting for night value" } },
       "dryback_rate": { "name": "Dryback rate" },
       "transpiration_rate": { "name": "Transpiration rate" },
       "p_phase": { "name": "P phase", "state": { "P0": "P0 until first shot", "P1": "P1 ramp", "P2": "P2 hold", "P3": "P3 dryback" } },
@@ -365,6 +387,7 @@
       "irrigation_locked": { "name": "Irrigation locked" }
     },
     "switch": {
+      "climate_automation": { "name": "Climate automation" },
       "irrigation_enabled": { "name": "Irrigation enabled" },
       "auto_irrigation": { "name": "Automatic irrigation" }
     },
@@ -377,6 +400,13 @@
       "compare_b": { "name": "Compare B" }
     },
     "number": {
+      "night_temp_drop": { "name": "Night temperature drop (-1 = phase default)" },
+      "exhaust_on_min": { "name": "Exhaust minimum run per cycle" },
+      "exhaust_period_min": { "name": "Exhaust minimum cycle (0 = off)" },
+      "dehumidifier_min_run_min": { "name": "Dehumidifier minimum run time" },
+      "dehumidifier_min_pause_min": { "name": "Dehumidifier minimum pause" },
+      "humidifier_lockout_min": { "name": "Humidifier lock after dehumidifier" },
+      "humidifier_fan_run_on_min": { "name": "Humidifier fan run-on" },
       "tap_water_ec": { "name": "Tap water EC" },
       "tap_hardness_dh": { "name": "Tap water hardness" },
       "final_flush_days": { "name": "Final flush days" },

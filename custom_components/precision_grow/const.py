@@ -67,6 +67,9 @@ CONF_DEVICE_PUMP: Final = "device_pump"
 CONF_DEVICE_LIGHT: Final = "device_light"
 CONF_DEVICE_EXHAUST: Final = "device_exhaust"
 CONF_DEVICE_CO2_VALVE: Final = "device_co2_valve"
+CONF_DEVICE_HUMIDIFIER_FAN: Final = "device_humidifier_fan"  # fan with run-on after the humidifier
+# Humidifier tank float switch (binary, on = empty): blocks the humidifier
+CONF_SENSOR_HUMIDIFIER_TANK_EMPTY: Final = "sensor_humidifier_tank_empty"
 
 # Step 5 — power
 CONF_POWER_ENTITIES: Final = "power_entities"
@@ -126,6 +129,22 @@ NUM_DRIPPER_FLOW: Final = "dripper_flow_ml_min"  # flow per pot (mL/min), user-c
 DEFAULT_DRIPPER_FLOW: Final = 67                 # 2 drippers x 2 L/h; replaced by the learned flow (steering.learn_flow)
 DRAIN_SETTLE_SECONDS: Final = 180                # wait for drip-through before reading weight
 DEFAULT_FLOWER_POSTPONE: Final = 7
+
+# Climate automation (climate.py); the switch state lives in the coordinator state
+NUM_NIGHT_TEMP_DROP: Final = "night_temp_drop"           # °C, -1 = phase default
+NUM_EXHAUST_ON_MIN: Final = "exhaust_on_min"             # minimum air exchange: on X min ...
+NUM_EXHAUST_PERIOD_MIN: Final = "exhaust_period_min"     # ... every Y min (0 = off)
+NUM_DEHUM_MIN_RUN: Final = "dehumidifier_min_run_min"
+NUM_DEHUM_MIN_PAUSE: Final = "dehumidifier_min_pause_min"
+NUM_HUM_LOCKOUT: Final = "humidifier_lockout_min"        # humidifier lock after the dehumidifier
+NUM_FAN_RUN_ON: Final = "humidifier_fan_run_on_min"
+DEFAULT_NIGHT_TEMP_DROP: Final = -1.0
+DEFAULT_EXHAUST_ON_MIN: Final = 5.0
+DEFAULT_EXHAUST_PERIOD_MIN: Final = 30.0
+DEFAULT_DEHUM_MIN_RUN: Final = 5.0
+DEFAULT_DEHUM_MIN_PAUSE: Final = 5.0
+DEFAULT_HUM_LOCKOUT: Final = 15.0
+DEFAULT_FAN_RUN_ON: Final = 5.0
 
 # Nutrient calculator (nutrients.py): tap water, final flush, flush programme
 NUM_TAP_WATER_EC: Final = "tap_water_ec"            # tap water EC (mS/cm)
@@ -223,8 +242,12 @@ PHASE_BRIGHTNESS: Final = {
 
 # --------------------------------------------------------------------------- #
 # Phase targets (Athena-based, editable via options flow)
-#   temp_day/night (°C), rh (%), vpd (kPa), ppfd (µmol/m²/s), dryback_p3 (%),
-#   co2 (ppm, None = not rated)
+#   temp_day (°C), temp_night_offset (°C, added at night), rh / rh_night (%),
+#   vpd (kPa), ppfd (µmol/m²/s), dryback_p3 (%), co2 (ppm, None = not rated)
+# Night values: Athena gives none. The night temperature drop and the night
+# RH bands follow the CCI pattern (cooler and drier nights from bulk on); the
+# drop happens passively (lights off + exhaust), the climate automation only
+# keeps the lower bound with the heater (climate.py).
 # Climate: Athena S. 33 (narrow = optimal); dryback_p3 = relative P3 dryback
 # band (Athena S. 39/S. 40). Steering details live in steering.py.
 # --------------------------------------------------------------------------- #
@@ -233,7 +256,8 @@ PHASE_TARGETS: Final = {
     # table; own decision), no CO2 target, small manual shots (not steered).
     PHASE_SEEDLING: {
         "temp_day": (23.0, 26.0),
-        "temp_night_offset": 0.0,
+        "temp_night_offset": 0.0,  # CCI pattern: no night drop before bulk
+        "rh_night": (65.0, 75.0),  # night = day band
         "rh": (65.0, 75.0),
         "vpd": (0.8, 1.0),
         "ppfd": (100, 150),
@@ -242,7 +266,8 @@ PHASE_TARGETS: Final = {
     },
     PHASE_CLONE: {
         "temp_day": (23.0, 26.0),
-        "temp_night_offset": 0.0,
+        "temp_night_offset": 0.0,  # CCI pattern: no night drop before bulk
+        "rh_night": (65.0, 75.0),  # night = day band
         "rh": (65.0, 75.0),
         "vpd": (0.8, 1.0),  # Athena S. 116: 0.8 kPa, S. 84: 0.8-1.0 (R30 wider band = ok)
         "ppfd": (100, 150),
@@ -251,7 +276,8 @@ PHASE_TARGETS: Final = {
     },
     PHASE_VEG: {
         "temp_day": (22.2, 27.7),
-        "temp_night_offset": -2.0,
+        "temp_night_offset": 0.0,  # CCI pattern: no night drop before bulk
+        "rh_night": (58.0, 75.0),  # night = day band
         "rh": (58.0, 75.0),
         "vpd": (0.8, 1.0),
         "ppfd": (300, 600),
@@ -263,7 +289,8 @@ PHASE_TARGETS: Final = {
     },
     PHASE_STRETCH: {
         "temp_day": (25.5, 27.7),
-        "temp_night_offset": -2.0,
+        "temp_night_offset": 0.0,  # CCI pattern: no night drop before bulk
+        "rh_night": (60.0, 72.0),  # night = day band
         "rh": (60.0, 72.0),
         "vpd": (1.0, 1.2),
         "ppfd": (600, 1000),
@@ -272,7 +299,8 @@ PHASE_TARGETS: Final = {
     },
     PHASE_BULK: {
         "temp_day": (23.8, 26.6),
-        "temp_night_offset": -2.0,
+        "temp_night_offset": -6.0,  # CCI 76/65 F, 70/60 F: night 6-7 C cooler (passive, lights off)
+        "rh_night": (55.0, 62.0),  # own estimate from CCI (bulk 62/55, finish 55/40 % day/night)
         "rh": (60.0, 70.0),
         "vpd": (1.0, 1.2),
         "ppfd": (850, 1200),
@@ -281,7 +309,8 @@ PHASE_TARGETS: Final = {
     },
     PHASE_RIPEN: {
         "temp_day": (18.3, 22.2),
-        "temp_night_offset": -2.0,
+        "temp_night_offset": -6.0,  # CCI 76/65 F, 70/60 F: night 6-7 C cooler (passive, lights off)
+        "rh_night": (45.0, 55.0),  # own estimate from CCI (bulk 62/55, finish 55/40 % day/night)
         "rh": (50.0, 60.0),
         "vpd": (1.2, 1.4),
         "ppfd": (600, 900),
@@ -290,7 +319,8 @@ PHASE_TARGETS: Final = {
     },
     PHASE_DRYING: {
         "temp_day": (15.0, 18.0),
-        "temp_night_offset": 0.0,
+        "temp_night_offset": 0.0,  # drying: constant climate day and night
+        "rh_night": (55.0, 60.0),  # drying: constant climate day and night
         "rh": (55.0, 60.0),
         "vpd": (1.2, 1.2),
         "ppfd": (0, 0),

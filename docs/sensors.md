@@ -19,16 +19,19 @@ device name + entity name (examples below use the `grow1` prefix).
 |---|---|---|
 | `vpd` | kPa | room VPD |
 | `lvpd` | kPa | leaf VPD (leaf = air − offset) |
-| `vpd_status` | enum | optimal / high / low (vs phase target) |
+| `vpd_status` | enum | optimal / high / low (air VPD vs phase target; leaf VPD is informational) |
 | `dli` | mol/m²/d | attributes: `target_min`, `target_max`, `percent_of_target` |
 | `dli_status` | enum | optimal / high / low |
 | `co2_status` | enum | optimal / high / low |
+| `climate_status` | enum | climate automation: off / ok / heating / cooling / venting / dehumidifying / humidifying / night_cooling (warm at night, passive drop, no alert) / too_warm_no_cooling / too_cold_no_heater / too_humid_no_device / too_dry_no_device / humidifier_tank_empty / water_less / sensor_error. Attributes: `advice` (what it would do while off), `targets` (active and day/night bands, heater target and boost), `devices` (per device: state, desired, reason), `problems`, `water_less` |
+| `climate_temp_target` | °C | heater target now (band centre, + up to 2 °C on low VPD); attributes day/night bands, `night_drop` |
+| `climate_rh_target` | % | centre of the active RH band; attributes day/night bands |
 
 ### Substrate / irrigation
 | Entity | Unit | Notes |
 |---|---|---|
 | `dryback_pct` | % | relative: (W_peak − W) / (W_peak − W_dry), W_peak = weight after the last shot (needs FC + dry weight; else vs daily peak/trough) |
-| `dryback_status` | enum | last night's P3 dryback vs target: optimal / high (too dry) / low (too wet) |
+| `dryback_status` | enum | the P3 band judges only the night dryback (measured right before the first shot): optimal / high (too dry) / low (too wet). Without a night value of the last or current light day: `day` (lights on) or `waiting` (night); the live day dryback never raises an alert |
 | `dryback_rate` | %/h | from the weight time series |
 | `transpiration_rate` | g/h | smoothed weight loss during the photoperiod |
 | `weight` | g | load cell |
@@ -126,10 +129,17 @@ Safety: `max_shot_seconds` and `max_daily_runtime_min` (empty = derived from pot
 flow), `max_shots_per_day`, `max_saturation_pct` (vs full saturation), `dripper_flow_ml_min`
 (default until the flow is learned), `wilt_weight_g` (minimum pot weight, 0 = off; pots 2–4:
 `wilt_weight_g_pot{n}`).
+Climate automation: `night_temp_drop` (°C, −1 = phase default: 0 until stretch, 6 in bulk and
+ripen), `exhaust_on_min` / `exhaust_period_min` (minimum air exchange, default 5 of 30 min,
+0 = off), `dehumidifier_min_run_min` / `dehumidifier_min_pause_min` (5/5),
+`humidifier_lockout_min` (15, humidifier lock after the dehumidifier), `humidifier_fan_run_on_min` (5).
 
 ## Switches
 `irrigation_enabled` (kill switch), `auto_irrigation` (*Automatic irrigation*, default off,
-kept across restarts: the integration drives the pump).
+kept across restarts: the integration drives the pump), `climate_automation` (*Climate
+automation*, default off, kept across restarts: the integration drives heater, cooler,
+humidifier, dehumidifier, exhaust and humidifier fan; do not run the `vpd_climate_control`
+blueprint at the same time).
 Inputs (forms): `runoff_ec_input`, `runoff_ph_input`, `runoff_volume_input`,
 `runoff_ppm_input`, `runoff_pot_input` (pot 1–4), `harvest_wet_input`, `harvest_dry_input`, `harvest_extra_input`.
 

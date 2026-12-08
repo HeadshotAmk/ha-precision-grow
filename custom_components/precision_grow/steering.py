@@ -21,7 +21,7 @@ percent, rates in percent per hour, times in minutes unless named otherwise.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, fields, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import math
 from statistics import median
 from typing import Any
@@ -66,6 +66,10 @@ RUNOFF_GEN_PCT = (1.0, 7.0)    # Athena S. 40: generative 1-7 % of substrate vol
 # Day phases P0-P3
 # --------------------------------------------------------------------------- #
 FIRST_SHOT_DELAY_MIN = 60      # R5, Athena S. 36/S. 39: first shot lights-on + 1 h (30 min-2 h)
+# CCI (overwatering page): generative stretch weeks 1-3 first irrigation 2 h
+# after lights-on; still inside Athena's 30 min-2 h range (R5). The P0 early
+# start (R6) and the wilting emergency shot stay unchanged.
+STRETCH_FIRST_SHOT_DELAY_MIN = 120
 P0_EARLY_START_PCT = 5.0       # R6, Athena S. 39: P0 extra dryback 1-5 %; above 5 % start P1 early
 P1_SHOT_PCT = 3.0              # plan decision (Athena S. 36: 2-6 % of substrate), small for Air-Pots
 P1_SHOT_RANGE_PCT = (2.0, 6.0) # Athena S. 36
@@ -277,8 +281,14 @@ def targets_for(
         runoff_min_pct=runoff[0],
         runoff_max_pct=runoff[1],
         p2_trigger_pct=VEG_P2_TRIGGER_PCT if phase == PHASE_VEG else P2_TRIGGER_PCT,
+        first_shot_delay_min=first_shot_delay(phase),
         first_dryback=first,
     )
+
+
+def first_shot_delay(phase: str) -> int:
+    """Minutes from lights-on to the first shot (R5; stretch +2 h, CCI)."""
+    return STRETCH_FIRST_SHOT_DELAY_MIN if phase == PHASE_STRETCH else FIRST_SHOT_DELAY_MIN
 
 
 def apply_rootzone(
@@ -310,6 +320,29 @@ def apply_rootzone(
         changes["dryback_min"] = targets.dryback_max
         changes["dryback_raised"] = True
     return replace(targets, **changes)
+
+
+# Climate feedback (climate.py, CCI low-VPD rule): air stays too humid and
+# the climate devices cannot fix it -> water a little less. Bounded and only
+# applied while the climate automation reports the condition.
+CLIMATE_WATER_LESS_P2_TRIGGER_PCT = 1.0  # own: P2 buffer +1 % (later P2 shots)
+CLIMATE_WATER_LESS_SHOT_FACTOR = 0.9     # own: P2 shots -10 %
+
+
+def apply_climate_water_less(targets: Targets, active: bool) -> Targets:
+    """Bias the P2 shots toward "water less" while the climate flag is set.
+
+    Caps: the P2 buffer grows by at most 1 %, the P2 shot shrinks by at most
+    10 % (never below the bias floor 0.5). Veg waiting for the first dryback
+    is left alone; P1, P3 and the wilting emergency shot are not touched.
+    """
+    if not active or targets.first_dryback:
+        return targets
+    return replace(
+        targets,
+        p2_trigger_pct=round(targets.p2_trigger_pct + CLIMATE_WATER_LESS_P2_TRIGGER_PCT, 2),
+        p2_shot_factor=round(max(0.5, targets.p2_shot_factor * CLIMATE_WATER_LESS_SHOT_FACTOR), 2),
+    )
 
 
 # =========================================================================== #
@@ -510,6 +543,7 @@ def plan_last_shot_lead(
     p0_h: float,
     photoperiod_h: float,
     prev_lead_min: float | None = None,
+    first_shot_delay_min: float = FIRST_SHOT_DELAY_MIN,
 ) -> int:
     """Minutes between the last shot and lights-off (R16, adjusted per R17).
 
@@ -518,7 +552,7 @@ def plan_last_shot_lead(
     result moves at most +-15 min against the previous day and stays within
     the light period (minus the P0 delay).
     """
-    max_lead = max(0.0, photoperiod_h * 60.0 - FIRST_SHOT_DELAY_MIN)
+    max_lead = max(0.0, photoperiod_h * 60.0 - first_shot_delay_min)
     if day_rate is None or day_rate <= 0 or night_rate is None:
         raw = float(LAST_SHOT_FALLBACK_LEAD_MIN)
     else:
@@ -550,6 +584,39 @@ def band_status(value: float | None, lo: float, hi: float) -> str | None:
     if value > hi:
         return "high"
     return "optimal"
+
+
+DRYBACK_STATUS_DAY = "day"          # lights on: the P3 band does not judge the live day dryback
+DRYBACK_STATUS_WAITING = "waiting"  # no night value (P3) measured yet
+
+
+def night_dryback_status(
+    p3_value: float | None,
+    p3_date: str | None,
+    lights_on_key: str,
+    light: bool,
+    band: tuple[float, float] | list[float] | None,
+) -> str:
+    """Dryback status: the P3 band only judges the night dryback (R3).
+
+    The P3 value is measured right before the first shot after lights-on.
+    It counts while it belongs to the current light day or the one before
+    (during P0 of the next day the last measurement is still yesterday's).
+    Without such a value the status is neutral: ``day`` while the lights
+    are on, ``waiting`` at night. The live day dryback (P0-P2) is never
+    compared with the night target, so it never raises a dryback alert.
+    Wilting (R23) is judged separately by the steering core.
+    """
+    fresh = False
+    if p3_value is not None and p3_date:
+        try:
+            key = date.fromisoformat(lights_on_key)
+            fresh = date.fromisoformat(str(p3_date)) in (key, key - timedelta(days=1))
+        except ValueError:
+            fresh = False
+    if fresh and band is not None and float(band[1]) > 0:
+        return band_status(p3_value, float(band[0]), float(band[1])) or DRYBACK_STATUS_WAITING
+    return DRYBACK_STATUS_DAY if light else DRYBACK_STATUS_WAITING
 
 
 # =========================================================================== #
