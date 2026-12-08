@@ -73,8 +73,9 @@ Alternatively set **PPFD manual**. Priority: real PAR sensor → estimate → ma
 - **Start phase:** *seed* starts in **seedling**, *clone* in **clone** (both 14 days by
   default, `phase_days` in the options). Plants entered older than that start in veg.
   Seedling: clone-like climate (VPD 0.8–1.0), P3 dryback 30–35 %, no automatic shots,
-  nutrient calculator at 35 % of the veg recipe (own estimate).
-- **Seedling/clone → veg** switches automatically after the phase days and arms the 50 %
+  nutrient calculator CalMag only (no Micro/Bloom). Seedling → veg is manual: a push
+  from day 14 asks whether the seedling is rooted (usually after 14–21 days).
+- **Clone → veg** switches automatically after the phase days; both (also seedling → veg) arm the 50 %
   first dryback after potting up. Undo: `precision_grow.set_phase` with the old phase
   (the phase days then start again).
 - **Flower phases** stretch → bulk → ripen follow the flower day automatically.
@@ -171,7 +172,7 @@ What happens automatically (water levers first, the feed EC is never changed):
 Set once in the *Nutrients* tab: **tap water EC** (measure it, default 0.5) and, if known,
 the **tap hardness** in °dH (0 = unknown). Everything else is automatic:
 
-- **Stage:** seedling = veg recipe at 35 % (own estimate), clone = veg recipe at 50 %, veg = veg recipe, flower = bloom recipe, the last
+- **Stage:** seedling = CalMag only, clone = veg recipe at 50 %, veg = veg recipe, flower = bloom recipe, the last
   *final flush days* (default 7, 0 = off) = no Micro/Bloom, CalMag only, feed EC 0–1 mS.
 - **Doses** (Ironhead, mL/L): veg Micro 1.59 / Bloom 2.38 / CalMag 0.40, bloom 1.06 / 2.64 /
   0.40. CalMag by hardness: < 5 °dH full, 5–10 °dH half, > 10 °dH none.

@@ -113,6 +113,7 @@ from .const import (
     PHASE_DEFAULT_DAYS,
     PHASE_DRYING,
     PHASE_RIPEN,
+    PHASE_SEEDLING,
     PHASE_STRETCH,
     PHASE_TARGETS,
     PHASE_VEG,
@@ -1181,9 +1182,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return int(overrides.get(phase, PHASE_DEFAULT_DAYS.get(phase, 0)) or 0)
 
     def _phase_switch_info(self) -> tuple[bool, str | None, str | None]:
-        """Remaining manual phase-switch reminders: harvest due and drying done.
+        """Remaining manual phase-switch reminders: seedling rooted, harvest due, drying done.
 
-        seedling/clone -> veg and stretch -> bulk -> ripen switch automatically
+        clone -> veg and stretch -> bulk -> ripen switch automatically
         (phase_flow.auto_transition, steering.follow_phase); veg -> flower uses
         the flower-switch flow. Returns (due, next_phase, reason).
         """
@@ -1192,6 +1193,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         target = self._phase_days(phase)
         flower_day = self._flower_day()
         flower_total = int(self._opt(CONF_FLOWER_DAYS, 63) or 63)
+        if phase == PHASE_SEEDLING and target and day >= target:
+            return True, PHASE_VEG, f"Seedling rooted? Switch to veg possible (day {day}/{target})"
         if phase == PHASE_RIPEN and flower_day is not None and flower_day >= flower_total:
             return True, PHASE_DRYING, f"Harvest due (flower day {flower_day}/{flower_total})"
         if phase == PHASE_DRYING and target and day >= target:
@@ -1408,7 +1411,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self.entry.data.get(CONF_PLANT_TYPE) == "auto"
 
     def _auto_advance_phase(self) -> None:
-        """seedling/clone -> veg after the phase days, autoflower veg -> flower after veg days."""
+        """clone -> veg after the phase days, autoflower veg -> flower after veg days."""
         stored = self.phase
         nxt = phase_flow.auto_transition(
             stored,
@@ -1542,6 +1545,17 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._save_soon()
         elif self.state.get("short_day_notified"):
             self.state["short_day_notified"] = False
+            self._schedule_state_save()
+
+        if data.get("phase_switch_due") and self.phase == PHASE_SEEDLING:
+            if not self.state.get("seedling_notified"):
+                title, msg = phase_flow.seedling_ready_message(
+                    lang, grow, self._day_in_phase(), self._phase_days(PHASE_SEEDLING))
+                self._notify(msg, title=title, notification_id=f"pg_seedling_{eid}")
+                self.state["seedling_notified"] = True
+                self._save_soon()
+        elif self.state.get("seedling_notified") and self.phase != PHASE_SEEDLING:
+            self.state["seedling_notified"] = False
             self._schedule_state_save()
 
         if data.get("phase_switch_due") and data.get("phase_switch_to") == PHASE_DRYING:

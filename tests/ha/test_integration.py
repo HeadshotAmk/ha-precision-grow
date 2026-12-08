@@ -522,7 +522,7 @@ async def test_new_grow_start_phase(hass, tmp_path, propagation, age, expected):
     assert calls == []  # the start phase is not a change
 
 
-async def test_seedling_to_veg_pushes_once(hass, freezer, tmp_path):
+async def test_seedling_ready_push_then_manual_switch(hass, freezer, tmp_path):
     freezer.move_to(datetime(2026, 12, 8, 11, 0, tzinfo=dt_util.UTC))
     hass.config.language = "de"
     entry = _phase_entry(tmp_path, 13, propagation="seed", veg_days=60)
@@ -530,14 +530,22 @@ async def test_seedling_to_veg_pushes_once(hass, freezer, tmp_path):
     assert c.phase == "seedling" and calls == []
     await _tick(hass, freezer, 24 * 3600)
     await _tick(hass, freezer, 30)
-    assert c.phase == "veg"
-    assert c.state["veg_first_dryback_pending"] is True
+    assert c.phase == "seedling"  # never switches on its own
+    stage = [x for x in hass.states.async_all("sensor")
+             if "final_flush" in (x.attributes.get("options") or [])]
+    assert stage and stage[0].state == "seedling"  # enum option must exist
     assert len(calls) == 1, [x.data for x in calls._items()]
-    assert "Sämling → Wachstum" in calls[0].data["title"]
-    assert "set_phase" in calls[0].data["message"]
+    assert "Sämling durchgewurzelt" in calls[0].data["title"]
     for _ in range(4):
         await _tick(hass, freezer, 30)
     assert len(calls) == 1
+    await hass.services.async_call(DOMAIN, "advance_phase", {}, blocking=True)
+    await hass.async_block_till_done()
+    await _tick(hass, freezer, 30)
+    assert c.phase == "veg"
+    assert c.state["veg_first_dryback_pending"] is True
+    assert len(calls) == 2 and "Sämling → Wachstum" in calls[1].data["title"]
+    assert "set_phase" not in calls[1].data["message"]  # manual change: no undo hint
 
 
 async def test_flower_switch_possible_push_and_postpone(hass, freezer, tmp_path):

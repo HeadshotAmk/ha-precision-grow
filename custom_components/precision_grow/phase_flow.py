@@ -1,7 +1,8 @@
 """Phase automation for Precision Grow: pure functions, no Home Assistant imports.
 
 * start phase of a new grow (seed -> seedling, clone -> clone)
-* automatic transitions: seedling/clone -> veg after the phase days, autoflower
+* automatic transitions: clone -> veg after the phase days (seedling -> veg is
+  manual with a push), autoflower
   veg -> flower after the veg days (regular plants: never on time alone, the
   user confirms the 12/12 switch)
 * 12/12 detection from the configured or measured photoperiod
@@ -70,11 +71,12 @@ def auto_transition(
 ) -> str | None:
     """Automatic phase change due now, or None.
 
-    seedling/clone -> veg once ``day_in_phase`` reaches ``phase_days``;
+    clone -> veg once ``day_in_phase`` reaches ``phase_days`` (seedling -> veg
+    stays manual, only a push from day 14);
     autoflower veg -> stretch once the grow day reaches ``veg_days``. Regular
     plants never switch veg -> flower automatically (12/12 is the user's call).
     """
-    if phase in START_PHASES and phase_days > 0 and day_in_phase >= phase_days:
+    if phase == PHASE_CLONE and phase_days > 0 and day_in_phase >= phase_days:
         return PHASE_VEG
     if phase == PHASE_VEG and autoflower and veg_days > 0 and day_total >= veg_days:
         return PHASE_STRETCH
@@ -174,8 +176,8 @@ MODE_LABELS = {
     "de": {"vegetative": "vegetativ", "generative": "generativ", "mixed": "gemischt"},
 }
 STAGE_LABELS = {
-    "en": {"veg": "veg recipe", "bloom": "bloom recipe", "final_flush": "final flush"},
-    "de": {"veg": "Wachstumsrezept", "bloom": "Blüterezept", "final_flush": "Endspülung"},
+    "en": {"veg": "veg recipe", "bloom": "bloom recipe", "final_flush": "final flush", "seedling": "CalMag only"},
+    "de": {"veg": "Wachstumsrezept", "bloom": "Blüterezept", "final_flush": "Endspülung", "seedling": "nur CalMag"},
 }
 
 _T = {
@@ -200,6 +202,9 @@ _T = {
         "short_title": "{grow}: 12/12 detected – flowering started?",
         "short": "Photoperiod {hours} h while in veg. If flowering started, confirm "
                  "with \"Switch to 12/12\" (the phase does not change on its own).",
+        "seedling_title": "{grow}: seedling rooted? Switch to veg possible",
+        "seedling": "Seedling day {day}/{days}: after 14-21 days the seedling is usually rooted "
+                    "through. Switch to veg by hand (\"Advance phase\") when it is ready.",
         "harvest_title": "{grow}: harvest due",
         "harvest": "Flower day {day}/{total}: harvest due. Set the phase to drying after the harvest.",
     },
@@ -224,6 +229,10 @@ _T = {
         "short_title": "{grow}: 12/12 erkannt – Blüte gestartet?",
         "short": "Lichtdauer {hours} h in der Wachstumsphase. Wenn die Blüte gestartet ist, "
                  "mit „Auf 12/12 umstellen“ bestätigen (die Phase wechselt nicht von selbst).",
+        "seedling_title": "{grow}: Sämling durchgewurzelt? Wechsel auf Wachstum möglich",
+        "seedling": "Sämlingstag {day}/{days}: nach 14–21 Tagen ist der Sämling meist "
+                    "durchgewurzelt. Von Hand auf Wachstum umstellen (Schalter „Advance phase“), "
+                    "wenn er so weit ist.",
         "harvest_title": "{grow}: Ernte fällig",
         "harvest": "Blütetag {day}/{total}: Ernte fällig. Nach der Ernte die Phase auf Trocknung stellen.",
     },
@@ -315,6 +324,11 @@ def flower_switch_message(lang: str, grow: str, day: int, veg_days: int) -> tupl
     t = _T[lang]
     return (t["flower_title"].format(grow=grow),
             t["flower"].format(day=day, veg_days=veg_days))
+
+
+def seedling_ready_message(lang: str, grow: str, day: int, days: int) -> tuple[str, str]:
+    t = _T[lang]
+    return (t["seedling_title"].format(grow=grow), t["seedling"].format(day=day, days=days))
 
 
 def short_day_message(lang: str, grow: str, hours: float) -> tuple[str, str]:
