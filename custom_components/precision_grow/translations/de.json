@@ -252,7 +252,7 @@
       "mix_calmag_ml": { "name": "Mischung CalMag" },
       "mix_expected_ec": { "name": "Mischung erwartete EC" },
       "mix_target_ec": { "name": "Mischung Ziel-EC" },
-      "nutrient_stage": { "name": "Düngerstufe", "state": { "veg": "Wachstum", "bloom": "Blüte", "final_flush": "Endspülung" } },
+      "nutrient_stage": { "name": "Düngerstufe", "state": { "veg": "Wachstum", "bloom": "Blüte", "final_flush": "Endspülung", "seedling": "Sämling (nur CalMag)" } },
       "ec_per_ml_learned": { "name": "EC je mL/L (gelernt)" },
       "flush_status": { "name": "Spülung Status", "state": { "idle": "Inaktiv", "running": "Läuft", "complete": "Fertig", "stopped": "Gestoppt", "saucer_full": "Untersetzer voll", "lights_off": "Beendet: Licht aus", "locked": "Beendet: Bewässerung gesperrt", "max_shots": "Beendet: Shot-Limit" } },
       "substrate_ec_estimate": { "name": "Substrat-EC Schätzung" },

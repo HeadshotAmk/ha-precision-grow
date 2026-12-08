@@ -38,7 +38,9 @@ FLOWER_PHASES = (PHASE_STRETCH, PHASE_BULK, PHASE_RIPEN)
 STAGE_VEG = "veg"
 STAGE_BLOOM = "bloom"
 STAGE_FINAL_FLUSH = "final_flush"
-STAGES = (STAGE_VEG, STAGE_BLOOM, STAGE_FINAL_FLUSH)
+STAGE_SEEDLING = "seedling"  # CalMag only, no Micro/Bloom (Dominic 2026-12-08)
+STAGES = (STAGE_VEG, STAGE_BLOOM, STAGE_FINAL_FLUSH, STAGE_SEEDLING)
+CALMAG_ONLY_STAGES = (STAGE_FINAL_FLUSH, STAGE_SEEDLING)
 
 # --------------------------------------------------------------------------- #
 # Recipes [HtG] in mL per US gallon, converted to mL/L at use (spec 1b)
@@ -49,7 +51,6 @@ RECIPES_ML_PER_GAL: dict[str, dict[str, float]] = {
     STAGE_BLOOM: {"micro": 4.0, "bloom": 10.0, "calmag": 1.5},
 }
 CLONE_DOSE_PCT = 0.5            # task decision: clones get the veg recipe at 50 %
-SEEDLING_DOSE_PCT = 0.35        # own estimate (25-50 % range): seedlings get the veg recipe at 35 %
 DEFAULT_FINAL_FLUSH_DAYS = 7    # own default: last 7 days of flower
 FINAL_FLUSH_TARGET_EC = (0.0, 1.0)  # Athena: final flush feed EC 0-1 mS
 
@@ -112,8 +113,8 @@ def _item(key: str, text: str, **params: Any) -> dict[str, Any]:
 # Recipes and stage
 # =========================================================================== #
 def recipe_ml_per_l(stage: str) -> dict[str, float]:
-    """Unrounded mL/L of the stage (final flush: CalMag of the bloom recipe only)."""
-    if stage == STAGE_FINAL_FLUSH:
+    """Unrounded mL/L of the stage (final flush and seedling: CalMag only)."""
+    if stage in CALMAG_ONLY_STAGES:
         calmag = RECIPES_ML_PER_GAL[STAGE_BLOOM]["calmag"] / US_GALLON_L
         return {"micro": 0.0, "bloom": 0.0, "calmag": calmag}
     gal = RECIPES_ML_PER_GAL[stage]
@@ -124,7 +125,7 @@ def recipe_ml_per_l(stage: str) -> dict[str, float]:
 class StageInfo:
     """Nutrient stage of the grow: recipe and default dose."""
 
-    stage: str | None      # veg / bloom / final_flush, None = no feed (drying)
+    stage: str | None      # veg / bloom / final_flush / seedling, None = no feed (drying)
     dose_pct: float        # default dose (clone 50 %)
     days_to_final_flush: int | None = None
 
@@ -137,11 +138,11 @@ def nutrient_stage(
 ) -> StageInfo:
     """Stage from phase and flower day.
 
-    seedling -> veg at 35 %; clone -> veg at 50 %; veg -> veg; stretch/bulk/ripen -> bloom; the last
+    seedling -> CalMag only (no Micro/Bloom); clone -> veg at 50 %; veg -> veg; stretch/bulk/ripen -> bloom; the last
     ``final_flush_days`` of flower (0 = off) -> final_flush; drying -> None.
     """
     if phase == PHASE_SEEDLING:
-        return StageInfo(STAGE_VEG, SEEDLING_DOSE_PCT)
+        return StageInfo(STAGE_SEEDLING, 0.0)
     if phase == PHASE_CLONE:
         return StageInfo(STAGE_VEG, CLONE_DOSE_PCT)
     if phase == PHASE_VEG:
@@ -287,6 +288,10 @@ def calculate_mix(
         target_band = FINAL_FLUSH_TARGET_EC
         notes.append(_item("final_flush", "Final flush: no Micro/Bloom, CalMag by tap hardness "
                            "only; feed EC 0-1 mS (Athena)"))
+    elif stage == STAGE_SEEDLING:
+        dose = 0.0
+        calmag_pct = 1.0
+        notes.append(_item("seedling", "Seedling: no Micro/Bloom yet, CalMag by tap hardness only"))
     elif target_ec is not None:
         calmag_pct = 1.0
         calmag_ec = rec["calmag"] * factor * ec_per
@@ -319,7 +324,7 @@ def calculate_mix(
         warnings.append(_item("final_flush_ec_high",
                               f"Expected EC {expected:.2f} above the final flush band 0-1 mS",
                               expected_ec=expected))
-    if target_ec is None or stage == STAGE_FINAL_FLUSH:
+    if target_ec is None or stage in CALMAG_ONLY_STAGES:
         target = expected
     else:
         target = round(float(target_ec), 2)
@@ -446,8 +451,8 @@ def recommend_feed_ec(
     """
     if stage.stage is None:
         return {"target_ec": None, "reason": "no_feed", "base_ec": None, "step": 0.0}
-    if stage.stage == STAGE_FINAL_FLUSH:
-        return {"target_ec": recipe_target, "reason": "final_flush", "base_ec": None, "step": 0.0}
+    if stage.stage in CALMAG_ONLY_STAGES:
+        return {"target_ec": recipe_target, "reason": stage.stage, "base_ec": None, "step": 0.0}
     last_ec = _f((last_fill or {}).get("ec"))
     same_stage = bool(
         last_fill

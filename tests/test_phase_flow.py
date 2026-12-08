@@ -56,11 +56,19 @@ def test_seedling_steering_mode_vegetative_not_steered():
     assert st.targets_for("seedling", (30.0, 35.0)) is None  # no automatic shots
 
 
-def test_seedling_nutrient_stage_low_dose():
+def test_seedling_nutrient_stage_calmag_only():
     info = nu.nutrient_stage("seedling", None, 63)
-    assert info.stage == nu.STAGE_VEG
-    assert 0.25 <= info.dose_pct <= 0.5
-    assert info.dose_pct < nu.nutrient_stage("clone", None, 63).dose_pct
+    assert info.stage == nu.STAGE_SEEDLING and info.dose_pct == 0.0
+    rec = nu.recipe_ml_per_l(nu.STAGE_SEEDLING)
+    assert rec["micro"] == 0.0 and rec["bloom"] == 0.0 and rec["calmag"] > 0
+    mix = nu.calculate_mix(10.0, nu.STAGE_SEEDLING, 0.5, target_ec=1.5)
+    assert mix["micro_ml"] == 0.0 and mix["bloom_ml"] == 0.0 and mix["calmag_ml"] > 0
+    assert any(n["key"] == "seedling" for n in mix["notes"])
+
+
+def test_seedling_ready_message():
+    title, msg = pf.seedling_ready_message("de", "Zelt", 14, 14)
+    assert "Sämling durchgewurzelt" in title and "14/14" in msg
 
 
 # ------------------------------------------------------------ start phase #
@@ -89,7 +97,8 @@ def test_next_phase(phase, expected):
 # ------------------------------------------------------------ transitions #
 @pytest.mark.parametrize("phase,dip,pdays,auto,total,veg,expected", [
     ("seedling", 13, 14, False, 13, 28, None),
-    ("seedling", 14, 14, False, 14, 28, "veg"),
+    ("seedling", 14, 14, False, 14, 28, None),    # seedling -> veg stays manual
+    ("seedling", 30, 14, False, 30, 28, None),
     ("clone", 14, 14, False, 40, 28, "veg"),
     ("clone", 5, 0, False, 40, 28, None),          # no duration: never automatic
     ("veg", 40, 0, False, 40, 28, None),           # regular: never on time alone

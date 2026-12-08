@@ -252,7 +252,7 @@
       "mix_calmag_ml": { "name": "Mix CalMag" },
       "mix_expected_ec": { "name": "Mix expected EC" },
       "mix_target_ec": { "name": "Mix target EC" },
-      "nutrient_stage": { "name": "Nutrient stage", "state": { "veg": "Veg", "bloom": "Bloom", "final_flush": "Final flush" } },
+      "nutrient_stage": { "name": "Nutrient stage", "state": { "veg": "Veg", "bloom": "Bloom", "final_flush": "Final flush", "seedling": "Seedling (CalMag only)" } },
       "ec_per_ml_learned": { "name": "EC per mL/L (learned)" },
       "flush_status": { "name": "Flush status", "state": { "idle": "Idle", "running": "Running", "complete": "Complete", "stopped": "Stopped", "saucer_full": "Saucer full", "lights_off": "Ended: lights off", "locked": "Ended: irrigation locked", "max_shots": "Ended: shot limit" } },
       "substrate_ec_estimate": { "name": "Substrate EC estimate" },
