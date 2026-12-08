@@ -2042,6 +2042,13 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ).isoformat()
             for i in range(self.pot_count()):
                 self._pot_state(i)["w_peak_target"] = None
+        elif light and day.key == key:
+            # Light window changed during the day (flower switch, new lights-on)
+            moved = steering.replanned_last_shot(
+                day.planned_last_shot_at, day.lead_min, lights_off_at
+            )
+            if moved is not None:
+                day.planned_last_shot_at = moved
         elif not light and day.key == key and day.lights_off_dryback is None:
             # Lights-off: close the day (day rate from the last shot)
             day.lights_off_dryback = summary.control_dryback
