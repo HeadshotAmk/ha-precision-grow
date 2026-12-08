@@ -149,7 +149,29 @@ What happens automatically (water levers first, the feed EC is never changed):
   EC (± 0.2 at the next refill); runoff pH outside 5.8–6.2 (veg) / 5.9–6.3 (flower)
   suggests the feed pH (± 0.2).
 
-## 12. Phases and transplant
+## 12. Nutrient calculator and flush (Ironhead, GH Micro + Bloom + CalMag)
+
+Set once in the *Nutrients* tab: **tap water EC** (measure it, default 0.5) and, if known,
+the **tap hardness** in °dH (0 = unknown). Everything else is automatic:
+
+- **Stage:** clone = veg recipe at 50 %, veg = veg recipe, flower = bloom recipe, the last
+  *final flush days* (default 7, 0 = off) = no Micro/Bloom, CalMag only, feed EC 0–1 mS.
+- **Doses** (Ironhead, mL/L): veg Micro 1.59 / Bloom 2.38 / CalMag 0.40, bloom 1.06 / 2.64 /
+  0.40. CalMag by hardness: < 5 °dH full, 5–10 °dH half, > 10 °dH none.
+- **Expected EC** = tap EC + about 0.40 mS per mL/L product. Log the doses with every
+  `log_tank_fill`: the integration learns the real value per mL/L from the measured tank EC.
+- **Target EC** for the next refill: the last tank EC is held; it moves by ± 0.2 only when
+  the root zone recommends it *and* the last two runoff logs agree. The mix sensors show the
+  doses for the refill volume (tank volume minus reservoir level, else the full tank).
+- Mixing order: CalMag → Micro → Bloom → stir → measure EC → pH last (5.8–6.2) → EC again.
+- **Flush:** recommended when the runoff/feed EC ratio is far above the band or the runoff
+  pH is outside 5.3–6.8 on two logs. *Start flush* (lights-on only, load cell needed) runs
+  shots of the maximum size about every 10 min until each pot had 25 % of its substrate
+  volume as runoff (750 mL at 3 L) or the saucer limit is reached. Empty the saucers first.
+  Mix the flush solution shown in the panel (feed EC − 0.5, CalMag stays in, pH 6.0–6.5).
+  All pump safety gates stay active; only the anti-drown (saturation) lock is ignored.
+
+## 13. Phases and transplant
 
 The flower phase follows the flower day automatically (stretch W1–4, bulk from W5,
 finish the last 14 days). Picking a phase in the select overrides this until the next

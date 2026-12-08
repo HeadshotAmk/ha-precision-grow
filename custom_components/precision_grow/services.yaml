@@ -415,3 +415,75 @@ mute_alerts:
           max: 1440
           step: 5
           unit_of_measurement: min
+
+calculate_mix:
+  name: Calculate nutrient mix
+  description: >-
+    Ironhead mix (GH Micro + Bloom + CalMag) for a tank volume: doses in mL,
+    expected EC from tap water plus products, mixing order and warnings.
+    Returns the result (response only).
+  fields:
+    entry_id:
+      name: Grow
+      description: Config entry ID of the grow (optional, otherwise the first grow).
+      required: false
+      selector:
+        text:
+    volume_l:
+      name: Volume
+      description: Litres to mix. Default = refill volume (tank volume minus reservoir level).
+      required: false
+      example: 20
+      selector:
+        number:
+          min: 0.1
+          max: 1000
+          step: 0.5
+          unit_of_measurement: L
+          mode: box
+    target_ec:
+      name: Target EC
+      description: >-
+        Dose Micro + Bloom to this feed EC (50-120 % of the recipe). Default =
+        the recommended target EC of the grow.
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 5
+          step: 0.05
+          unit_of_measurement: mS/cm
+          mode: box
+    stage:
+      name: Stage
+      description: Recipe (default = stage of the grow).
+      required: false
+      selector:
+        select:
+          options:
+            - veg
+            - bloom
+            - final_flush
+
+start_flush:
+  name: Start flush
+  description: >-
+    Run flush shots (max shot size, about every 10 min, lights-on only) until
+    the runoff per pot reaches 25 % of the substrate volume or the saucer
+    limit. All pump safety gates stay active. Empty the saucers first.
+  fields:
+    entry_id:
+      name: Grow
+      required: false
+      selector:
+        text:
+
+stop_flush:
+  name: Stop flush
+  description: Stop a running flush.
+  fields:
+    entry_id:
+      name: Grow
+      required: false
+      selector:
+        text:

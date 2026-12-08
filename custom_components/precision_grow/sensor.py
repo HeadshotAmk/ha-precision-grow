@@ -718,7 +718,7 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=[
             "ok", "log_runoff", "log_fresh_runoff", "no_runoff", "root_zone_wet",
-            "feed_ec_lower", "feed_ec_higher", "feed_ph_lower", "feed_ph_higher",
+            "feed_ec_lower", "feed_ec_higher", "feed_ph_lower", "feed_ph_higher", "flush",
         ],
         icon="mdi:lightbulb-on-outline",
         value_fn=lambda d: d.get("recommendation"),
@@ -738,6 +738,122 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         attrs_fn=lambda c: {
             "last_fill": (c.data or {}).get("last_tank_fill"),
             "fills": (c.state.get("tank_log") or [])[-10:],
+        },
+    ),
+)
+
+
+def _mix(c: PrecisionGrowCoordinator) -> dict[str, Any]:
+    return (c.data or {}).get("mix") or {}
+
+
+def _mix_attrs(c: PrecisionGrowCoordinator) -> dict[str, Any]:
+    """Shared attributes of the mix sensors (refill volume, order, warnings)."""
+    m = _mix(c)
+    if not m:
+        return {}
+    return {
+        "volume_l": m.get("volume_l"),
+        "volume_source": m.get("volume_source"),
+        "stage": m.get("stage"),
+        "dose_pct": m.get("dose_pct"),
+        "recipe_ml_per_l": m.get("recipe_ml_per_l"),
+        "tap_ec": m.get("tap_ec"),
+        "calmag_factor": m.get("calmag_factor"),
+        # items: {"key", "params", "text"} (key/params translated in the panel)
+        "order": m.get("order") or [],
+        "warnings": m.get("warnings") or [],
+        "notes": m.get("notes") or [],
+    }
+
+
+def _ml_sensor(key: str, field: str, icon: str) -> PGSensorDescription:
+    return PGSensorDescription(
+        key=key,
+        translation_key=key,
+        native_unit_of_measurement="mL",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        icon=icon,
+        value_fn=lambda d, f=field: (d.get("mix") or {}).get(f),
+        attrs_fn=_mix_attrs,
+    )
+
+
+# --- Nutrient calculator and flush (nutrients.py) ---
+NUTRIENT_SENSORS: tuple[PGSensorDescription, ...] = (
+    _ml_sensor("mix_micro_ml", "micro_ml", "mdi:flask-outline"),
+    _ml_sensor("mix_bloom_ml", "bloom_ml", "mdi:flask"),
+    _ml_sensor("mix_calmag_ml", "calmag_ml", "mdi:flask-empty-outline"),
+    PGSensorDescription(
+        key="mix_expected_ec",
+        translation_key="mix_expected_ec",
+        native_unit_of_measurement="mS/cm",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        icon="mdi:flash-triangle-outline",
+        value_fn=lambda d: (d.get("mix") or {}).get("expected_ec"),
+        attrs_fn=lambda c: {
+            "ec_per_mlpl": _mix(c).get("ec_per_mlpl"),
+            "expected_add_ec": _mix(c).get("expected_add_ec"),
+            "target_band": _mix(c).get("target_band"),
+        },
+    ),
+    PGSensorDescription(
+        key="mix_target_ec",
+        translation_key="mix_target_ec",
+        native_unit_of_measurement="mS/cm",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        icon="mdi:target",
+        value_fn=lambda d: (d.get("mix") or {}).get("target_ec"),
+        attrs_fn=lambda c: {
+            "reason": ((c.data or {}).get("feed_ec_target") or {}).get("reason"),
+            "base_ec": ((c.data or {}).get("feed_ec_target") or {}).get("base_ec"),
+            "step": ((c.data or {}).get("feed_ec_target") or {}).get("step"),
+            "recipe_ec": (c.data or {}).get("recipe_target_ec"),
+            "target_band": _mix(c).get("target_band"),
+        },
+    ),
+    PGSensorDescription(
+        key="nutrient_stage",
+        translation_key="nutrient_stage",
+        device_class=SensorDeviceClass.ENUM,
+        options=["veg", "bloom", "final_flush"],
+        icon="mdi:sprout-outline",
+        value_fn=lambda d: d.get("nutrient_stage"),
+        attrs_fn=lambda c: {
+            "dose_pct": round(float((c.data or {}).get("nutrient_dose_default") or 0) * 100),
+            "days_to_final_flush": (c.data or {}).get("days_to_final_flush"),
+            "final_flush_days": c.final_flush_days(),
+        },
+    ),
+    PGSensorDescription(
+        key="ec_per_ml_learned",
+        translation_key="ec_per_ml_learned",
+        native_unit_of_measurement="mS/cm per mL/L",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=3,
+        icon="mdi:school-outline",
+        value_fn=lambda d: d.get("ec_per_mlpl"),
+        attrs_fn=lambda c: {
+            "samples": (c.data or {}).get("ec_per_mlpl_samples"),
+            "default": 0.40,
+        },
+    ),
+    PGSensorDescription(
+        key="flush_status",
+        translation_key="flush_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=[
+            "idle", "running", "complete", "stopped", "saucer_full", "lights_off",
+            "locked", "max_shots",
+        ],
+        icon="mdi:water-sync",
+        value_fn=lambda d: (d.get("flush") or {}).get("status") or "idle",
+        attrs_fn=lambda c: {
+            **{k: v for k, v in ((c.data or {}).get("flush") or {}).items() if k != "status"},
+            "recipe": (c.data or {}).get("flush_recipe"),
         },
     ),
 )
@@ -792,7 +908,7 @@ async def async_setup_entry(
     """Sensoren einrichten."""
     coordinator = entry.runtime_data
     entities: list[SensorEntity] = [
-        PrecisionGrowSensor(coordinator, desc) for desc in SENSORS
+        PrecisionGrowSensor(coordinator, desc) for desc in (*SENSORS, *NUTRIENT_SENSORS)
     ]
     # Per-pot sensors only with more than one pot (pot 1 = the "weight" sensor)
     if coordinator.pot_count() > 1:

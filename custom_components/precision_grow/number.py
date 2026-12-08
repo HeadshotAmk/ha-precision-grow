@@ -51,6 +51,14 @@ from .const import (
     NUM_PPFD_AT_FULL,
     NUM_PPFD_MANUAL,
     NUM_PPFD_REF_DISTANCE,
+    DEFAULT_FINAL_FLUSH_DAYS,
+    DEFAULT_SAUCER_VOLUME,
+    DEFAULT_TAP_HARDNESS,
+    DEFAULT_TAP_WATER_EC,
+    NUM_FINAL_FLUSH_DAYS,
+    NUM_SAUCER_VOLUME,
+    NUM_TAP_HARDNESS,
+    NUM_TAP_WATER_EC,
 )
 from .coordinator import PrecisionGrowCoordinator
 from .entity import PrecisionGrowEntity
@@ -271,6 +279,42 @@ SAFETY_NUMBERS: tuple[PGNumberDescription, ...] = (
     ),
 )
 
+# Nutrient calculator and flush (nutrients.py)
+NUTRIENT_NUMBERS: tuple[PGNumberDescription, ...] = (
+    PGNumberDescription(
+        key=NUM_TAP_WATER_EC,
+        translation_key="tap_water_ec",
+        native_min_value=0, native_max_value=1.5, native_step=0.01,
+        native_unit_of_measurement="mS/cm", mode=NumberMode.BOX,
+        icon="mdi:water-opacity",
+        default_fn=lambda c: c._safety_num(NUM_TAP_WATER_EC, DEFAULT_TAP_WATER_EC),
+    ),
+    PGNumberDescription(
+        key=NUM_TAP_HARDNESS,
+        translation_key="tap_hardness_dh",
+        native_min_value=0, native_max_value=30, native_step=0.1,
+        native_unit_of_measurement="°dH", mode=NumberMode.BOX,
+        icon="mdi:water-check-outline",
+        default_fn=lambda c: c._safety_num(NUM_TAP_HARDNESS, DEFAULT_TAP_HARDNESS),
+    ),
+    PGNumberDescription(
+        key=NUM_FINAL_FLUSH_DAYS,
+        translation_key="final_flush_days",
+        native_min_value=0, native_max_value=14, native_step=1,
+        native_unit_of_measurement="d", mode=NumberMode.BOX,
+        icon="mdi:calendar-end",
+        default_fn=lambda c: c._safety_num(NUM_FINAL_FLUSH_DAYS, DEFAULT_FINAL_FLUSH_DAYS),
+    ),
+    PGNumberDescription(
+        key=NUM_SAUCER_VOLUME,
+        translation_key="saucer_volume_ml",
+        native_min_value=0, native_max_value=5000, native_step=50,
+        native_unit_of_measurement="mL", mode=NumberMode.BOX,
+        icon="mdi:bowl-outline",
+        default_fn=lambda c: c._safety_num(NUM_SAUCER_VOLUME, DEFAULT_SAUCER_VOLUME),
+    ),
+)
+
 PPFD_NUMBERS: tuple[PGNumberDescription, ...] = (
     PGNumberDescription(
         key=NUM_PPFD_AT_FULL,
@@ -315,7 +359,7 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     entities: list[NumberEntity] = [
         PrecisionGrowNumber(coordinator, desc)
-        for desc in (*NUMBERS, *INPUT_NUMBERS, *PPFD_NUMBERS, *SAFETY_NUMBERS)
+        for desc in (*NUMBERS, *INPUT_NUMBERS, *PPFD_NUMBERS, *SAFETY_NUMBERS, *NUTRIENT_NUMBERS)
     ]
     # Pots 2-4: own wilting weight (R23); pot 1 keeps the "wilt_weight_g" entity
     names = coordinator.pot_names()

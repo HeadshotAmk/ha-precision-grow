@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import PrecisionGrowConfigEntry
@@ -48,6 +49,8 @@ async def async_setup_entry(
             ConfirmFlowerSwitchButton(coordinator),
             PostponeFlowerSwitchButton(coordinator),
             TransplantedButton(coordinator),
+            StartFlushButton(coordinator),
+            StopFlushButton(coordinator),
         ]
     )
 
@@ -334,3 +337,34 @@ class TransplantedButton(PrecisionGrowEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         await self.coordinator.async_mark_transplanted()
+
+
+class StartFlushButton(PrecisionGrowEntity, ButtonEntity):
+    """Start the flush programme (flush shots until 25 % runoff per pot)."""
+
+    _attr_translation_key = "start_flush"
+    _attr_icon = "mdi:water-sync"
+
+    def __init__(self, coordinator: PrecisionGrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_start_flush"
+
+    async def async_press(self) -> None:
+        try:
+            await self.coordinator.async_start_flush()
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+
+
+class StopFlushButton(PrecisionGrowEntity, ButtonEntity):
+    """Stop a running flush."""
+
+    _attr_translation_key = "stop_flush"
+    _attr_icon = "mdi:stop-circle-outline"
+
+    def __init__(self, coordinator: PrecisionGrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_stop_flush"
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_stop_flush()

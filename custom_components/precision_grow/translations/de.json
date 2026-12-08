@@ -247,6 +247,14 @@
   },
   "entity": {
     "sensor": {
+      "mix_micro_ml": { "name": "Mischung Micro" },
+      "mix_bloom_ml": { "name": "Mischung Bloom" },
+      "mix_calmag_ml": { "name": "Mischung CalMag" },
+      "mix_expected_ec": { "name": "Mischung erwartete EC" },
+      "mix_target_ec": { "name": "Mischung Ziel-EC" },
+      "nutrient_stage": { "name": "Düngerstufe", "state": { "veg": "Wachstum", "bloom": "Blüte", "final_flush": "Endspülung" } },
+      "ec_per_ml_learned": { "name": "EC je mL/L (gelernt)" },
+      "flush_status": { "name": "Spülung Status", "state": { "idle": "Inaktiv", "running": "Läuft", "complete": "Fertig", "stopped": "Gestoppt", "saucer_full": "Untersetzer voll", "lights_off": "Beendet: Licht aus", "locked": "Beendet: Bewässerung gesperrt", "max_shots": "Beendet: Shot-Limit" } },
       "substrate_ec_estimate": { "name": "Substrat-EC Schätzung" },
       "ec_ratio": { "name": "Verhältnis Abfluss-/Feed-EC" },
       "ec_ratio_status": {
@@ -285,7 +293,8 @@
           "feed_ec_lower": "Feed-EC beim nächsten Nachfüllen um 0,2 senken",
           "feed_ec_higher": "Feed-EC beim nächsten Nachfüllen um 0,2 erhöhen",
           "feed_ph_lower": "Feed-pH um 0,2 senken",
-          "feed_ph_higher": "Feed-pH um 0,2 erhöhen"
+          "feed_ph_higher": "Feed-pH um 0,2 erhöhen",
+          "flush": "Spülen empfohlen (2 Abfluss-Logs)"
         }
       },
       "feed_ec": { "name": "Feed-EC (letzte Tankfüllung)" },
@@ -350,6 +359,7 @@
       "cost_per_gram": { "name": "Cost per gram" }
     },
     "binary_sensor": {
+      "flush_recommended": { "name": "Spülung empfohlen" },
       "flower_switch_due": { "name": "Flower switch due" },
       "phase_switch_due": { "name": "Phase switch due" },
       "irrigation_locked": { "name": "Irrigation locked" }
@@ -367,6 +377,10 @@
       "compare_b": { "name": "Compare B" }
     },
     "number": {
+      "tap_water_ec": { "name": "Leitungswasser-EC" },
+      "tap_hardness_dh": { "name": "Wasserhärte Leitungswasser" },
+      "final_flush_days": { "name": "Tage Endspülung" },
+      "saucer_volume_ml": { "name": "Untersetzer-Volumen" },
       "wilt_weight_pot": { "name": "{pot} Welkegewicht (g)" },
       "runoff_pot_input": { "name": "Abfluss Topf (Eingabe)" },
       "photoperiod": { "name": "Photoperiod (veg)" },
@@ -395,6 +409,8 @@
       "wilt_weight": { "name": "Welkegewicht (g)" }
     },
     "button": {
+      "start_flush": { "name": "Spülung starten" },
+      "stop_flush": { "name": "Spülung stoppen" },
       "transplanted": { "name": "Umgetopft" },
       "advance_phase": { "name": "Advance phase" },
       "reset_dryback": { "name": "Reset dryback" },
