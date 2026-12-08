@@ -351,3 +351,121 @@ async def test_pump_already_on_at_setup_arms_watchdog(hass, freezer, tmp_path):
 def _entity(hass, entry, key):
     reg = er.async_get(hass)
     return reg.async_get_entity_id("switch", DOMAIN, f"{entry.entry_id}_{key}")
+
+
+# ---------------------------------------------------------- nutrients/flush #
+
+def _uid_entity(hass, entry, platform, key):
+    reg = er.async_get(hass)
+    return reg.async_get_entity_id(platform, DOMAIN, f"{entry.entry_id}_{key}")
+
+
+async def test_nutrient_entities_and_calculate_mix(hass: HomeAssistant, tmp_path):
+    _states(hass)
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="Mix Grow",
+                            data=_base_data(media_path=str(tmp_path),
+                                            nutrient_preset="ironhead_gh_coco"))
+    await _setup(hass, entry)
+    c = entry.runtime_data
+    for platform, key in (
+        ("sensor", "mix_micro_ml"), ("sensor", "mix_bloom_ml"), ("sensor", "mix_calmag_ml"),
+        ("sensor", "mix_expected_ec"), ("sensor", "mix_target_ec"), ("sensor", "nutrient_stage"),
+        ("sensor", "ec_per_ml_learned"), ("sensor", "flush_status"),
+        ("binary_sensor", "flush_recommended"),
+        ("number", "tap_water_ec"), ("number", "tap_hardness_dh"),
+        ("number", "final_flush_days"), ("number", "saucer_volume_ml"),
+        ("button", "start_flush"), ("button", "stop_flush"),
+    ):
+        eid = _uid_entity(hass, entry, platform, key)
+        assert eid is not None, key
+        assert hass.states.get(eid) is not None, eid
+    # veg grow (day 30), no reservoir sensor: mix for the full 20 L tank
+    assert hass.states.get(_uid_entity(hass, entry, "sensor", "nutrient_stage")).state == "veg"
+    micro = hass.states.get(_uid_entity(hass, entry, "sensor", "mix_micro_ml"))
+    assert float(micro.state) == pytest.approx(20 * 6 / 3.785, abs=0.1)
+    assert micro.attributes["volume_l"] == 20 and micro.attributes["volume_source"] == "tank"
+    # Ironhead: target EC of the runoff analysis comes from the calculator
+    assert c.nutrient_target_ec() == pytest.approx(c.recipe_target_ec())
+    # set the tap EC via the number entity
+    await hass.services.async_call(
+        "number", "set_value",
+        {"entity_id": _uid_entity(hass, entry, "number", "tap_water_ec"), "value": 0.3},
+        blocking=True,
+    )
+    resp = await hass.services.async_call(
+        DOMAIN, "calculate_mix", {"volume_l": 20, "stage": "bloom"},
+        blocking=True, return_response=True,
+    )
+    assert (resp["micro_ml"], resp["bloom_ml"], resp["calmag_ml"]) == (21.1, 52.8, 7.9)
+    assert resp["tap_ec"] == 0.3 and resp["order"][0]["key"] == "calmag"
+    resp = await hass.services.async_call(
+        DOMAIN, "calculate_mix", {"volume_l": 10, "target_ec": 1.5},
+        blocking=True, return_response=True,
+    )
+    assert resp["target_ec"] == 1.5 and resp["target_reason"] == "input"
+    # tank fill stores the calculator context (EC learning)
+    await hass.services.async_call(
+        DOMAIN, "log_tank_fill",
+        {"volume_l": 10, "ec": 2.0, "ph": 5.9, "micro_ml": 15.9, "bloom_ml": 23.8,
+         "calmag_ml": 4.0}, blocking=True,
+    )
+    fill = c.state["tank_log"][-1]
+    assert fill["tap_ec"] == 0.3 and fill["stage"] == "veg"
+    await c.async_refresh()
+    assert c.data["ec_per_mlpl_samples"] == 1
+
+
+async def test_flush_start_stop(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 9, 0, tzinfo=dt_util.UTC))  # 10:00 Berlin, lights on
+    entry = await _irrigation_entry(hass, tmp_path, with_tank=True)
+    c = await _start(hass, entry)
+    hass.states.async_set(WEIGHT, "2000")
+    await c.async_refresh()
+    assert not c.data["irrigation_locked"]
+    await hass.services.async_call(
+        "button", "press", {"entity_id": _uid_entity(hass, entry, "button", "start_flush")},
+        blocking=True,
+    )
+    assert c.flush_active() and c.state["flush"]["target_ml"] == 750
+    status = _uid_entity(hass, entry, "sensor", "flush_status")
+    # next update queues a flush shot even with automatic irrigation off
+    assert not c.state["auto_irrigation"]
+    # saturated pot (above W_sat = FC + 3 %): anti-drown would lock, a flush ignores it
+    hass.states.async_set(WEIGHT, "2100")
+    await _tick(hass, freezer, 30)
+    assert "pot_saturated" in c.data["irrigation_lock_reasons"]
+    assert not c.data["irrigation_locked"]
+    assert hass.states.get(PUMP).state == "on"
+    assert c._auto_shot["kind"] == "flush"
+    assert c._auto_shot["seconds"] <= c.max_shot_seconds() - 2
+    assert hass.states.get(status).state == "running"
+    # shot ends by its own timer; the saturated pot does not block a flush
+    for _ in range(int(c.max_shot_seconds()) + 5):
+        await _tick(hass, freezer, 1)
+        if hass.states.get(PUMP).state == "off":
+            break
+    assert hass.states.get(PUMP).state == "off"
+    assert c.state["irrigation_forced_off"] == 0
+    # drain settles: weight unchanged -> whole shot counted as runoff
+    await _tick(hass, freezer, 181)
+    fl = c.state["flush"]
+    assert fl["shots"] == 1 and fl["runoff_ml"][0] > 0
+    # stop via service
+    await hass.services.async_call(DOMAIN, "stop_flush", {}, blocking=True)
+    assert not c.flush_active() and c.state["flush"]["status"] == "stopped"
+    await c.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(status).state == "stopped"
+    # flush logged in the grow log
+    today = dt_util.now().date().isoformat()
+    assert any(e["type"] == "flush" for e in c.state["diary"][today]["events"])
+
+
+async def test_flush_refused_lights_off(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 2, 0, tzinfo=dt_util.UTC))  # 03:00 Berlin, dark
+    entry = await _irrigation_entry(hass, tmp_path)
+    await _start(hass, entry)
+    from homeassistant.exceptions import ServiceValidationError
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "start_flush", {}, blocking=True)
+    assert not entry.runtime_data.flush_active()

@@ -127,6 +127,18 @@ DEFAULT_DRIPPER_FLOW: Final = 67                 # 2 drippers x 2 L/h; replaced 
 DRAIN_SETTLE_SECONDS: Final = 180                # wait for drip-through before reading weight
 DEFAULT_FLOWER_POSTPONE: Final = 7
 
+# Nutrient calculator (nutrients.py): tap water, final flush, flush programme
+NUM_TAP_WATER_EC: Final = "tap_water_ec"            # tap water EC (mS/cm)
+NUM_TAP_HARDNESS: Final = "tap_hardness_dh"         # tap hardness (°dH), 0 = unknown
+NUM_FINAL_FLUSH_DAYS: Final = "final_flush_days"    # last N flower days without Micro/Bloom, 0 = off
+NUM_SAUCER_VOLUME: Final = "saucer_volume_ml"       # runoff saucer capacity per pot (flush limit)
+DEFAULT_TAP_WATER_EC: Final = 0.5
+DEFAULT_TAP_HARDNESS: Final = 0.0
+DEFAULT_FINAL_FLUSH_DAYS: Final = 7
+DEFAULT_SAUCER_VOLUME: Final = 1000.0
+# Presets whose feed EC comes from the dose calculator instead of ec_by_week
+CALCULATOR_PRESETS: Final = ("ironhead_gh_coco",)
+
 # PPFD model (number settings)
 NUM_PPFD_AT_FULL: Final = "ppfd_at_full"        # PPFD at 100% brightness (reference)
 NUM_LIGHT_DISTANCE: Final = "light_distance"    # current light->canopy distance (cm)
@@ -368,6 +380,8 @@ NUTRIENT_PROFILES: Final = {
             PHASE_BULK: 6.0,
             PHASE_RIPEN: 6.2,
         },
+        # Not source-backed (Ironhead gives doses, no EC): unused, the target
+        # EC of this preset comes from the calculator (nutrients.py, tap + doses)
         "ec_by_week": {
             1: 1.0, 2: 1.4, 3: 1.8, 4: 2.2, 5: 2.6,
             6: 2.8, 7: 2.8, 8: 2.4, 9: 1.2,
@@ -622,8 +636,12 @@ def determine_p_phase(
     return "P2"
 
 
-def next_training_event(flower_day: int, flower_days_total: int) -> dict | None:
+def next_training_event(
+    flower_day: int, flower_days_total: int, flush_days: int = 7
+) -> dict | None:
     """Next training/harvest event from the current flower day.
+
+    ``flush_days`` = final flush length (0 = no flush event).
 
     Returns {"event": key, "in_days": n, "day": target_flower_day} or None.
     """
@@ -631,7 +649,8 @@ def next_training_event(flower_day: int, flower_days_total: int) -> dict | None:
     for key, lo, _hi in TRAINING_EVENTS:
         candidates.append((key, lo))
     if flower_days_total > 0:
-        candidates.append(("flush", max(1, flower_days_total - 7)))
+        if flush_days > 0:
+            candidates.append(("flush", max(1, flower_days_total - flush_days + 1)))
         candidates.append(("harvest_check", flower_days_total))
 
     upcoming = [(k, d) for k, d in candidates if d >= flower_day]

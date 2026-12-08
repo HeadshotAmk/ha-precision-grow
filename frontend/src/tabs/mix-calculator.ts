@@ -1,0 +1,120 @@
+// Nutrient calculator card: litres in, Micro/Bloom/CalMag doses out (service
+// precision_grow.calculate_mix with a response). Light DOM so the panel styles apply.
+
+import { LitElement, html, nothing } from "lit";
+import { fill, type Strings } from "../i18n";
+import type { HomeAssistant } from "../types";
+
+export interface MixItem { key: string; text: string; params?: Record<string, any> }
+
+export interface MixResult {
+  stage: string;
+  volume_l: number;
+  volume_source?: string;
+  target_ec: number;
+  target_reason?: string;
+  target_band?: [number, number] | null;
+  expected_ec: number;
+  dose_pct: number;
+  micro_ml: number;
+  bloom_ml: number;
+  calmag_ml: number;
+  ec_per_mlpl?: number;
+  order: MixItem[];
+  warnings: MixItem[];
+  notes: MixItem[];
+}
+
+export function itemText(t: Strings, it: MixItem): string {
+  const tpl = t.mix_items[it.key];
+  return tpl ? fill(tpl, it.params ?? {}) : it.text;
+}
+
+export class PgMixCalculator extends LitElement {
+  static properties = {
+    hass: { attribute: false },
+    t: { attribute: false },
+    entryId: { type: String, attribute: "entry-id" },
+    initial: { attribute: false },
+    lang: { type: String },
+    _result: { state: true },
+    _busy: { state: true },
+    _error: { state: true },
+  };
+
+  hass!: HomeAssistant;
+  t!: Strings;
+  entryId = "";
+  lang = "en";
+  initial: MixResult | null = null;
+  private _result: MixResult | null = null;
+  private _busy = false;
+  private _error = "";
+
+  createRenderRoot() {
+    return this;
+  }
+
+  private _n(v: number | null | undefined, d = 1): string {
+    return v == null ? "–" : v.toLocaleString(this.lang, { maximumFractionDigits: d });
+  }
+
+  private async _calc(ev: Event): Promise<void> {
+    ev.preventDefault();
+    const form = ev.target as HTMLFormElement;
+    const raw = (new FormData(form).get("volume_l") ?? "").toString().replace(",", ".");
+    const vol = parseFloat(raw);
+    if (!isFinite(vol) || vol <= 0) return;
+    this._busy = true;
+    this._error = "";
+    try {
+      const res = await this.hass.callWS<{ response: MixResult }>({
+        type: "call_service",
+        domain: "precision_grow",
+        service: "calculate_mix",
+        service_data: { entry_id: this.entryId, volume_l: vol },
+        return_response: true,
+      });
+      this._result = res.response;
+    } catch (err: any) {
+      this._error = err?.message ?? String(err);
+    } finally {
+      this._busy = false;
+    }
+  }
+
+  render() {
+    const t = this.t;
+    const r = this._result ?? this.initial;
+    if (!r) return html`<p class="muted">${t.no_data}</p>`;
+    const reason = r.target_reason ? t.mix_reasons[r.target_reason] ?? r.target_reason : "";
+    return html`
+      <form @submit=${this._calc}>
+        <label>${t.mix_volume}<input name="volume_l" inputmode="decimal" required
+          pattern="[0-9]+([.,][0-9]+)?" .value=${String(this.initial?.volume_l ?? "")}></label>
+        <button type="submit" ?disabled=${this._busy}>${t.mix_calculate}</button>
+      </form>
+      ${this._error ? html`<div class="alert critical">${this._error}</div>` : nothing}
+      <div class="kv">
+        <span>${t.mix_stage}</span><b>${t.mix_stages[r.stage] ?? r.stage} · ${r.dose_pct} %</b>
+        <span>${t.target_ec}</span><b>${this._n(r.target_ec, 2)} mS/cm${reason ? ` (${reason})` : ""}</b>
+        <span>${t.mix_volume}</span><b>${this._n(r.volume_l)} L</b>
+      </div>
+      <div class="tiles">
+        <div class="tile static"><span class="tlabel">CalMag</span><span class="tval">${this._n(r.calmag_ml)} mL</span></div>
+        <div class="tile static"><span class="tlabel">Micro</span><span class="tval">${this._n(r.micro_ml)} mL</span></div>
+        <div class="tile static"><span class="tlabel">Bloom</span><span class="tval">${this._n(r.bloom_ml)} mL</span></div>
+        <div class="tile static"><span class="tlabel">${t.mix_expected_ec}</span>
+          <span class="tval">${this._n(r.expected_ec, 2)}</span>
+          <span class="tsub">${t.mix_estimate} (${this._n(r.ec_per_mlpl, 2)} mS/mL/L)</span></div>
+      </div>
+      ${r.warnings.map((w) => html`<div class="alert warning">${itemText(t, w)}</div>`)}
+      <h3>${t.mix_order}</h3>
+      <ol>${r.order.map((o) => html`<li>${itemText(t, o)}</li>`)}</ol>
+      ${r.notes.map((n) => html`<p class="muted">${itemText(t, n)}</p>`)}`;
+  }
+}
+
+if (!customElements.get("pg-mix-calculator")) {
+  customElements.define("pg-mix-calculator", PgMixCalculator);
+}

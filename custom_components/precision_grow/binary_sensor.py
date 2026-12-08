@@ -23,6 +23,7 @@ async def async_setup_entry(
             FlowerSwitchDueBinarySensor(entry.runtime_data),
             PhaseSwitchDueBinarySensor(entry.runtime_data),
             IrrigationLockedBinarySensor(entry.runtime_data),
+            FlushRecommendedBinarySensor(entry.runtime_data),
         ]
     )
 
@@ -97,4 +98,30 @@ class FlowerSwitchDueBinarySensor(PrecisionGrowEntity, BinarySensorEntity):
         return {
             "veg_days_effective": data.get("veg_days_effective"),
             "day_total": data.get("day_total"),
+        }
+
+
+class FlushRecommendedBinarySensor(PrecisionGrowEntity, BinarySensorEntity):
+    """On when the last 2 runoff log sessions call for a flush (nutrients.flush_needed)."""
+
+    _attr_translation_key = "flush_recommended"
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_icon = "mdi:water-alert-outline"
+
+    def __init__(self, coordinator: PrecisionGrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_flush_recommended"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(((self.coordinator.data or {}).get("flush_needed") or {}).get("needed"))
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        data = self.coordinator.data or {}
+        need = data.get("flush_needed") or {}
+        return {
+            "reason": need.get("reason"),
+            "sessions": need.get("sessions"),
+            "recipe": data.get("flush_recipe"),
         }

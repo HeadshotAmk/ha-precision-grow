@@ -247,6 +247,14 @@
   },
   "entity": {
     "sensor": {
+      "mix_micro_ml": { "name": "Mix Micro" },
+      "mix_bloom_ml": { "name": "Mix Bloom" },
+      "mix_calmag_ml": { "name": "Mix CalMag" },
+      "mix_expected_ec": { "name": "Mix expected EC" },
+      "mix_target_ec": { "name": "Mix target EC" },
+      "nutrient_stage": { "name": "Nutrient stage", "state": { "veg": "Veg", "bloom": "Bloom", "final_flush": "Final flush" } },
+      "ec_per_ml_learned": { "name": "EC per mL/L (learned)" },
+      "flush_status": { "name": "Flush status", "state": { "idle": "Idle", "running": "Running", "complete": "Complete", "stopped": "Stopped", "saucer_full": "Saucer full", "lights_off": "Ended: lights off", "locked": "Ended: irrigation locked", "max_shots": "Ended: shot limit" } },
       "substrate_ec_estimate": { "name": "Substrate EC estimate" },
       "ec_ratio": { "name": "Runoff/feed EC ratio" },
       "ec_ratio_status": {
@@ -285,7 +293,8 @@
           "feed_ec_lower": "Feed EC lower by 0.2 at the next refill",
           "feed_ec_higher": "Feed EC higher by 0.2 at the next refill",
           "feed_ph_lower": "Feed pH lower by 0.2",
-          "feed_ph_higher": "Feed pH higher by 0.2"
+          "feed_ph_higher": "Feed pH higher by 0.2",
+          "flush": "Flush recommended (2 runoff logs)"
         }
       },
       "feed_ec": { "name": "Feed EC (last tank fill)" },
@@ -350,6 +359,7 @@
       "cost_per_gram": { "name": "Cost per gram" }
     },
     "binary_sensor": {
+      "flush_recommended": { "name": "Flush recommended" },
       "flower_switch_due": { "name": "Flower switch due" },
       "phase_switch_due": { "name": "Phase switch due" },
       "irrigation_locked": { "name": "Irrigation locked" }
@@ -367,6 +377,10 @@
       "compare_b": { "name": "Compare B" }
     },
     "number": {
+      "tap_water_ec": { "name": "Tap water EC" },
+      "tap_hardness_dh": { "name": "Tap water hardness" },
+      "final_flush_days": { "name": "Final flush days" },
+      "saucer_volume_ml": { "name": "Saucer volume" },
       "wilt_weight_pot": { "name": "{pot} wilting weight (g)" },
       "runoff_pot_input": { "name": "Runoff pot (input)" },
       "photoperiod": { "name": "Photoperiod (veg)" },
@@ -395,6 +409,8 @@
       "wilt_weight": { "name": "Wilting weight (g)" }
     },
     "button": {
+      "start_flush": { "name": "Start flush" },
+      "stop_flush": { "name": "Stop flush" },
       "transplanted": { "name": "Transplanted" },
       "advance_phase": { "name": "Advance phase" },
       "reset_dryback": { "name": "Reset dryback" },

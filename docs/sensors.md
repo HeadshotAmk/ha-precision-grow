@@ -54,8 +54,18 @@ device name + entity name (examples below use the `grow1` prefix).
 | `runoff_ph_status` | enum | ok / too_wet (any pot below 0) |
 | `days_without_runoff` | d | completed days in a row with runoff < 0.5 % (alert from 2) |
 | `steering_bias` | enum | vegetative / generative / neutral; attrs: `level` (−2…+2), `reason`, `climate_ok`, `p2_trigger_pct`, `p2_shot_factor`, `dryback_raised` |
-| `rootzone_recommendation` | enum | ok · log_runoff · log_fresh_runoff · no_runoff · root_zone_wet · feed_ec_lower · feed_ec_higher · feed_ph_lower · feed_ph_higher; attrs `text`, `all` |
+| `rootzone_recommendation` | enum | ok · log_runoff · log_fresh_runoff · no_runoff · root_zone_wet · feed_ec_lower · feed_ec_higher · feed_ph_lower · feed_ph_higher · flush; attrs `text`, `all` |
 | `feed_ec` | mS/cm | EC of the last tank fill; attrs: last fill, last 10 fills |
+
+### Nutrient calculator and flush
+| Entity | Unit | Notes |
+|---|---|---|
+| `mix_micro_ml` / `mix_bloom_ml` / `mix_calmag_ml` | mL | doses for the refill volume; attrs `volume_l`, `stage`, `dose_pct`, `recipe_ml_per_l`, `order`, `warnings`, `notes` |
+| `mix_expected_ec` | mS/cm | tap EC + product EC (estimate) |
+| `mix_target_ec` | mS/cm | target for the next refill; attr `reason` (hold · raise · lower · wait_second_log · recipe · final_flush) |
+| `nutrient_stage` | enum | veg · bloom · final_flush; attrs `dose_pct`, `days_to_final_flush` |
+| `ec_per_ml_learned` | mS/cm per mL/L | learned from tank fills with doses (default 0.40); attr `samples` |
+| `flush_status` | enum | idle · running · complete · stopped · saucer_full · lights_off · locked · max_shots; attrs runoff per pot, shots, flush recipe |
 
 ### Reservoir
 | Entity | Unit | Notes |
@@ -98,6 +108,7 @@ device name + entity name (examples below use the `grow1` prefix).
 | Entity | Notes |
 |---|---|
 | `flower_switch_due` | on when a regular plant reached veg time and awaits the 12/12 confirm |
+| `flush_recommended` | on when the last 2 runoff logs call for a flush; attrs `reason`, `recipe` |
 
 ## Select
 | Entity | Notes |
@@ -109,6 +120,8 @@ device name + entity name (examples below use the `grow1` prefix).
 Settings: `photoperiod`, `flower_photoperiod`, `leaf_offset`, `power_price`,
 `container_size`, `tank_volume`, `flower_postpone_days`,
 `ppfd_at_full`, `ppfd_ref_distance`, `light_distance`, `ppfd_manual`.
+Nutrients: `tap_water_ec`, `tap_hardness_dh` (0 = unknown), `final_flush_days` (0 = off),
+`saucer_volume_ml` (runoff limit per pot during a flush).
 Safety: `max_shot_seconds` and `max_daily_runtime_min` (empty = derived from pot size and
 flow), `max_shots_per_day`, `max_saturation_pct` (vs full saturation), `dripper_flow_ml_min`
 (default until the flow is learned), `wilt_weight_g` (minimum pot weight, 0 = off; pots 2–4:
@@ -125,7 +138,7 @@ Inputs (forms): `runoff_ec_input`, `runoff_ph_input`, `runoff_volume_input`,
 `calibrate_reservoir_empty`, `calibrate_reservoir_full`, `submit_runoff`,
 `submit_harvest`, `export_csv`, `save_diary`, `test_setup`, `test_pump`, `archive_grow`,
 `compare_grows`, `confirm_flower_switch`, `postpone_flower_switch`, `transplanted`
-(veg waits for the first 50 % dryback).
+(veg waits for the first 50 % dryback), `start_flush`, `stop_flush`.
 
 ## Text
 `diary_comment`, `diary_image` (path/URL for the day's photo).
@@ -134,5 +147,7 @@ Inputs (forms): `runoff_ec_input`, `runoff_ph_input`, `runoff_volume_input`,
 `precision_grow.log_runoff` (per pot: `pot`, `volume_ml`, `ec`, `ph`, `fresh`),
 `log_tank_fill` (`volume_l`, `ec`, `ph`, optional doses), `set_phase`, `advance_phase`, `set_harvest`,
 `add_diary_entry`, `export_csv`, `archive_grow`, `test_setup`, `test_pump`,
-`confirm_flower_switch`, `postpone_flower_switch`. All accept an optional `entry_id`
+`confirm_flower_switch`, `postpone_flower_switch`, `start_flush`, `stop_flush`,
+`calculate_mix` (`volume_l`, optional `target_ec`, `stage`; returns the mix, response only).
+All accept an optional `entry_id`
 (otherwise they apply to all configured grows). See `services.yaml` for fields.

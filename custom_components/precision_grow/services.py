@@ -1,9 +1,14 @@
-"""Services for Precision Grow: log_runoff, log_tank_fill, advance_phase, set_phase, set_harvest."""
+"""Services for Precision Grow: logs, phases, harvest, nutrient calculator and flush."""
 from __future__ import annotations
 
 import voluptuous as vol
 
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
@@ -24,6 +29,9 @@ SERVICE_CONFIRM_FLOWER = "confirm_flower_switch"
 SERVICE_POSTPONE_FLOWER = "postpone_flower_switch"
 SERVICE_ADD_EXTRA_COST = "add_extra_cost"
 SERVICE_MUTE_ALERTS = "mute_alerts"
+SERVICE_CALCULATE_MIX = "calculate_mix"
+SERVICE_START_FLUSH = "start_flush"
+SERVICE_STOP_FLUSH = "stop_flush"
 
 ATTR_ENTRY_ID = "entry_id"
 
@@ -119,6 +127,15 @@ _MUTE_SCHEMA = vol.Schema(
         vol.Optional("minutes", default=60): vol.All(
             vol.Coerce(int), vol.Range(min=1, max=1440)
         ),
+    }
+)
+
+_MIX_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_ENTRY_ID): cv.string,
+        vol.Optional("volume_l"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=10000)),
+        vol.Optional("target_ec"): vol.All(vol.Coerce(float), vol.Range(min=0, max=10)),
+        vol.Optional("stage"): vol.In(["veg", "bloom", "final_flush"]),
     }
 )
 
@@ -224,6 +241,34 @@ async def async_setup_services(hass: HomeAssistant) -> None:
                 image=call.data.get("image") or None,
             )
 
+    async def _calculate_mix(call: ServiceCall) -> ServiceResponse:
+        coords = _coordinators(hass, call.data.get(ATTR_ENTRY_ID))
+        try:
+            return coords[0].calculate_mix(
+                volume_l=call.data.get("volume_l"),
+                target_ec=call.data.get("target_ec"),
+                stage=call.data.get("stage"),
+            )
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+
+    async def _start_flush(call: ServiceCall) -> None:
+        for c in _coordinators(hass, call.data.get(ATTR_ENTRY_ID)):
+            try:
+                await c.async_start_flush()
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
+    async def _stop_flush(call: ServiceCall) -> None:
+        for c in _coordinators(hass, call.data.get(ATTR_ENTRY_ID)):
+            await c.async_stop_flush()
+
+    hass.services.async_register(
+        DOMAIN, SERVICE_CALCULATE_MIX, _calculate_mix, _MIX_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    hass.services.async_register(DOMAIN, SERVICE_START_FLUSH, _start_flush, _EXPORT_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_STOP_FLUSH, _stop_flush, _EXPORT_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_LOG_RUNOFF, _log_runoff, _RUNOFF_SCHEMA)
     hass.services.async_register(
         DOMAIN, SERVICE_LOG_TANK_FILL, _log_tank_fill, _TANK_FILL_SCHEMA
@@ -302,6 +347,9 @@ _ALL_SERVICES = (
     SERVICE_POSTPONE_FLOWER,
     SERVICE_ADD_EXTRA_COST,
     SERVICE_MUTE_ALERTS,
+    SERVICE_CALCULATE_MIX,
+    SERVICE_START_FLUSH,
+    SERVICE_STOP_FLUSH,
 )
 
 

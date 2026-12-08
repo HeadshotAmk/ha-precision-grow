@@ -71,6 +71,15 @@ from .const import (
     CONF_STRAIN,
     CONF_TANK_VOLUME_L,
     CONF_VEG_DAYS,
+    CALCULATOR_PRESETS,
+    DEFAULT_FINAL_FLUSH_DAYS,
+    DEFAULT_SAUCER_VOLUME,
+    DEFAULT_TAP_HARDNESS,
+    DEFAULT_TAP_WATER_EC,
+    NUM_FINAL_FLUSH_DAYS,
+    NUM_SAUCER_VOLUME,
+    NUM_TAP_HARDNESS,
+    NUM_TAP_WATER_EC,
     DEFAULT_FLOWER_PHOTOPERIOD,
     DEFAULT_FLOWER_POSTPONE,
     DEFAULT_VEG_DAYS,
@@ -130,7 +139,7 @@ from .const import (
     resolve_pot_index,
     wilt_weight_key,
 )
-from . import rootzone, steering
+from . import nutrients, rootzone, steering
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -144,6 +153,14 @@ RUNOFF_HISTORY_MAX = 60   # own: keep 60 days of daily runoff % (trend, days wit
 TANK_LOG_MAX = 200        # own: keep the last 200 tank fills
 GROW_LOG_EVENTS_MAX = 20  # own: at most 20 log events per diary day
 FRESH_TRANSITION_MIN = 30  # own: rate samples only right after lights-on/-off (not after restarts)
+MIN_REFILL_L = 1.0        # own: below 1 L missing the mix is shown for the full tank
+# Lock reasons a running flush ignores: flushing saturates the pot on purpose;
+# the saucer limit and the runoff target end the flush instead.
+FLUSH_EXEMPT_LOCKS = ("pot_saturated", "substrate_saturated")
+FLUSH_STATUSES = (
+    "idle", "running", "complete", "stopped", "saucer_full", "lights_off", "locked",
+    "max_shots",
+)
 
 
 class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -240,6 +257,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "rootzone": {"bias": 0, "day": None, "reason": None, "phase": None, "climate_ok": None},
             "climate_day": {"key": None, "ok": 0, "total": 0},
             "phase_override": None,      # derived phase when the user overrode the flower phase
+            # Flush programme (nutrients.flush_step): runoff per pot from shot - weight gain
+            "flush": {"active": False, "status": "idle"},
         }
 
     # ------------------------------------------------------------------ #
@@ -291,6 +310,19 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def nutrient_profile(self) -> dict[str, Any]:
         preset = self.entry.data.get(CONF_NUTRIENT_PRESET, "lucas_coco")
         return NUTRIENT_PROFILES.get(preset, NUTRIENT_PROFILES["lucas_coco"])
+
+    def nutrient_target_ec(self) -> float:
+        """Target feed EC for the runoff analysis.
+
+        Calculator presets (Ironhead): recipe EC = tap EC + expected product EC
+        of the stage. Other presets: their ``ec_by_week`` table.
+        """
+        if self.uses_calculator():
+            val = self.recipe_target_ec()
+            if val is not None:
+                return val
+        week = min(12, max(1, (self._day_total() // 7) + 1))
+        return self.nutrient_profile["ec_by_week"].get(week, 2.0)
 
     @property
     def phase(self) -> str:
@@ -651,6 +683,16 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
             pot_drains.append(r_i["drain_ml"] if r_i else None)
         pending["pot_drains"] = pot_drains
+        fl = self._flush_state()
+        if pending.get("kind") == "flush" and fl.get("active"):
+            # Runoff estimate per pot: applied volume - weight gain after settling
+            acc = list(fl.get("runoff_ml") or [])
+            while len(acc) < len(pot_drains):
+                acc.append(0.0)
+            for i, drain in enumerate(pot_drains):
+                if drain is not None:
+                    acc[i] = round(float(acc[i] or 0) + float(drain), 1)
+            fl["runoff_ml"] = acc
         if res is not None:
             res["ts"] = dt_util.now().isoformat()
             self.state["last_drain"] = res
@@ -857,7 +899,12 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         shot, self._pending_shot = self._pending_shot, None
         if not shot or not self._guard_ready:
             return
-        if not self.state.get("auto_irrigation") or data.get("irrigation_locked"):
+        flush = shot.get("kind") == "flush"
+        if flush and not self.flush_active():
+            return
+        # A flush started by the user runs its shots also with the automatic
+        # irrigation switch off; every other safety gate below still applies.
+        if (not flush and not self.state.get("auto_irrigation")) or data.get("irrigation_locked"):
             return
         pump = self.entry.data.get(CONF_DEVICE_PUMP)
         if (
@@ -886,6 +933,13 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._auto_off_cancel = async_call_later(
             self.hass, secs, functools.partial(self._auto_shot_off, pump)
         )
+        if flush:
+            fl = self._flush_state()
+            fl["shots"] = int(fl.get("shots", 0)) + 1
+            fl["last_shot_at"] = dt_util.now().isoformat()
+            fl["applied_ml"] = round(
+                float(fl.get("applied_ml", 0) or 0) + secs / 60.0 * self.flow_ml_min(), 1
+            )
 
     async def _pump_force_off(self, entity_id: str, _now: Any = None) -> None:
         """Hard cap: max shot duration exceeded -> force the pump off."""
@@ -1618,7 +1672,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                         self._pot_state(i)["w_peak_target"] = w
             if decision.first_dryback_done:
                 self.state["veg_first_dryback_pending"] = False
-            if decision.shot_ml > 0:
+            if decision.shot_ml > 0 and not self.flush_active():
                 self._pending_shot = {"ml": decision.shot_ml, "kind": decision.kind}
             self._last_decision = decision
         elif not light:
@@ -1649,6 +1703,229 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["dryback_rates"] = {
             k: steering.mean_rate(rates.get(k)) for k in ("day", "night", "p0")
         }
+
+    # ------------------------------------------------------------------ #
+    # Nutrient calculator, feed EC and flush (nutrients.py)
+    # ------------------------------------------------------------------ #
+    def tap_ec(self) -> float:
+        return self._safety_num(NUM_TAP_WATER_EC, DEFAULT_TAP_WATER_EC)
+
+    def tap_hardness(self) -> float | None:
+        """Tap hardness in °dH; 0 means unknown (None)."""
+        val = self._safety_num(NUM_TAP_HARDNESS, DEFAULT_TAP_HARDNESS)
+        return val if val > 0 else None
+
+    def final_flush_days(self) -> int:
+        return int(self._safety_num(NUM_FINAL_FLUSH_DAYS, DEFAULT_FINAL_FLUSH_DAYS))
+
+    def saucer_ml(self) -> float:
+        return self._safety_num(NUM_SAUCER_VOLUME, DEFAULT_SAUCER_VOLUME)
+
+    def nutrient_stage(self) -> nutrients.StageInfo:
+        """Calculator stage from the (stored) phase and the flower day."""
+        return nutrients.nutrient_stage(
+            self.phase,
+            self._flower_day(),
+            int(self._opt(CONF_FLOWER_DAYS, 63) or 63),
+            self.final_flush_days(),
+        )
+
+    def ec_per_mlpl(self) -> tuple[float, int]:
+        """EC per mL/L product, learned from tank fills with doses."""
+        return nutrients.learn_ec_per_mlpl(self.state.get("tank_log") or [], self.tap_ec())
+
+    def recipe_target_ec(self, stage: nutrients.StageInfo | None = None) -> float | None:
+        """Feed EC of the recipe for the stage: tap EC + expected product EC."""
+        stage = stage or self.nutrient_stage()
+        return nutrients.recipe_ec(
+            stage.stage, self.tap_ec(), self.tap_hardness(), stage.dose_pct or 1.0,
+            self.ec_per_mlpl()[0],
+        )
+
+    def uses_calculator(self) -> bool:
+        return self.entry.data.get(CONF_NUTRIENT_PRESET) in CALCULATOR_PRESETS
+
+    def refill_volume(self, data: dict[str, Any] | None = None) -> tuple[float, str]:
+        """Refill volume: tank volume - current reservoir litres, else the full tank."""
+        tank = float(self._opt(CONF_TANK_VOLUME_L, DEFAULT_TANK_VOLUME_L) or DEFAULT_TANK_VOLUME_L)
+        liters = (data if data is not None else (self.data or {})).get("reservoir_liters")
+        if liters is not None:
+            refill = round(max(0.0, tank - float(liters)), 1)
+            if refill >= MIN_REFILL_L:
+                return refill, "refill"
+        return round(tank, 1), "tank"
+
+    def calculate_mix(
+        self,
+        volume_l: float | None = None,
+        target_ec: float | None = None,
+        stage: str | None = None,
+    ) -> dict[str, Any]:
+        """Mix for the panel/service: stage, target EC and volume default to the current values."""
+        info = self.nutrient_stage()
+        if stage is not None and stage != info.stage:
+            info = nutrients.StageInfo(stage, 1.0)
+        if info.stage is None:
+            raise ValueError("No feed in this phase (drying)")
+        source = "input"
+        if volume_l is None:
+            volume_l, source = self.refill_volume()
+        ec_per, samples = self.ec_per_mlpl()
+        reason = "input"
+        if target_ec is None and stage is None:
+            fe = (self.data or {}).get("feed_ec_target") or {}
+            target_ec, reason = fe.get("target_ec"), fe.get("reason") or "recipe"
+            if reason in ("recipe", "final_flush"):
+                target_ec = None  # recipe dose, no target mode
+        elif target_ec is None:
+            reason = "recipe"
+        mix = nutrients.calculate_mix(
+            volume_l, info.stage, self.tap_ec(), self.tap_hardness(),
+            dose_pct=info.dose_pct or 1.0, target_ec=target_ec, ec_per_mlpl=ec_per,
+        )
+        mix.update({
+            "target_reason": reason, "volume_source": source, "ec_samples": samples,
+        })
+        return mix
+
+    def _compute_nutrients(self, data: dict[str, Any], growth: steering.GrowthPhase) -> None:
+        """Calculator sensors, feed EC target, flush recommendation (after the root zone)."""
+        info = self.nutrient_stage()
+        ec_per, samples = self.ec_per_mlpl()
+        logs = self.state.get("runoff_log") or []
+        fills = self.state.get("tank_log") or []
+        band = data.get("ec_ratio_band")
+        recipe = self.recipe_target_ec(info)
+        data["nutrient_stage"] = info.stage
+        data["nutrient_dose_default"] = info.dose_pct
+        data["days_to_final_flush"] = info.days_to_final_flush
+        data["ec_per_mlpl"] = ec_per
+        data["ec_per_mlpl_samples"] = samples
+        data["recipe_target_ec"] = recipe
+        recs = data.get("recommendations") or []
+        fe = nutrients.recommend_feed_ec(
+            [r["key"] for r in recs], logs, band, fills[-1] if fills else None, info, recipe,
+        )
+        data["feed_ec_target"] = fe
+        need = nutrients.flush_needed(logs, band)
+        data["flush_needed"] = need
+        if need["needed"] and not any(r["key"] == "flush" for r in recs):
+            recs.insert(0, {
+                "key": "flush", "params": {"reason": need["reason"]},
+                "text": "Flush recommended: " + (
+                    "runoff EC ratio far above the band on 2 logs"
+                    if need["reason"] == "ec_ratio_high"
+                    else "runoff pH outside 5.3-6.8 on 2 logs"),
+            })
+            data["recommendations"] = recs
+            data["recommendation"] = "flush"
+        if info.stage is None:
+            data["mix"] = None
+        else:
+            vol, source = self.refill_volume(data)
+            target = fe.get("target_ec") if fe.get("reason") not in ("recipe", "final_flush") else None
+            mix = nutrients.calculate_mix(
+                vol, info.stage, self.tap_ec(), self.tap_hardness(),
+                dose_pct=info.dose_pct or 1.0, target_ec=target, ec_per_mlpl=ec_per,
+            )
+            mix.update({"target_reason": fe.get("reason"), "volume_source": source,
+                        "ec_samples": samples})
+            data["mix"] = mix
+        feed = data.get("feed_ec") if data.get("feed_ec") is not None else fe.get("target_ec")
+        data["flush_recipe"] = nutrients.flush_recipe(
+            feed, self.tap_ec(), self.tap_hardness(),
+            info.stage or nutrients.STAGE_BLOOM, self.refill_volume(data)[0], ec_per,
+            self.pot_ml(),
+        )
+
+    def _flush_state(self) -> dict[str, Any]:
+        return self.state.setdefault("flush", {"active": False, "status": "idle"})
+
+    def flush_active(self) -> bool:
+        return bool(self._flush_state().get("active"))
+
+    async def async_start_flush(self) -> None:
+        """Start the flush programme (lights-on only, needs pump and load cell)."""
+        if not self.entry.data.get(CONF_DEVICE_PUMP):
+            raise ValueError("No pump mapped")
+        if not self.entry.data.get(CONF_SENSOR_WEIGHT):
+            raise ValueError("Flush needs a pot load cell (runoff = shot - weight gain)")
+        now = dt_util.now()
+        on_at, off_at = self._light_window(now)
+        if not on_at <= now < off_at:
+            raise ValueError("Flush only during lights-on")
+        if (self.data or {}).get("irrigation_locked"):
+            raise ValueError("Irrigation is locked: " + ", ".join(
+                (self.data or {}).get("irrigation_lock_reasons") or []))
+        recipe = (self.data or {}).get("flush_recipe") or {}
+        self.state["flush"] = {
+            "active": True,
+            "status": "running",
+            "started_at": now.isoformat(),
+            "ended_at": None,
+            "shots": 0,
+            "applied_ml": 0.0,
+            "last_shot_at": None,
+            "runoff_ml": [0.0] * self.pot_count(),
+            "target_ml": nutrients.flush_target_ml(self.pot_ml()),
+            "saucer_ml": self.saucer_ml(),
+            "target_ec": recipe.get("target_ec"),
+        }
+        self._grow_log_event("flush", "Flush started (target "
+                             f"{self.state['flush']['target_ml']:.0f} mL runoff per pot)")
+        await self.async_save_state()
+        await self.async_request_refresh()
+
+    async def async_stop_flush(self, status: str = "stopped") -> None:
+        """End the flush (user stop or an end condition) and log it."""
+        fl = self._flush_state()
+        if not fl.get("active"):
+            return
+        fl.update(active=False, status=status, ended_at=dt_util.now().isoformat())
+        if self._pending_shot and self._pending_shot.get("kind") == "flush":
+            self._pending_shot = None
+        if self._auto_shot is not None and self._auto_shot.get("kind") == "flush":
+            pump = self.entry.data.get(CONF_DEVICE_PUMP)
+            if self._auto_off_cancel is not None:
+                self._auto_off_cancel()
+                self._auto_off_cancel = None
+            if pump:
+                await self._set_device(pump, False)
+        runoff = ", ".join(f"{float(v or 0):.0f}" for v in fl.get("runoff_ml") or [])
+        self._grow_log_event(
+            "flush", f"Flush ended ({status}): {int(fl.get('shots', 0))} shots, "
+            f"runoff per pot {runoff} mL",
+        )
+        await self.async_save_state()
+        await self.async_request_refresh()
+
+    async def _async_flush_step(self, data: dict[str, Any]) -> None:
+        """One flush control step: queue a flush shot or end the flush."""
+        fl = self._flush_state()
+        if not fl.get("active"):
+            return
+        now = dt_util.now()
+        on_at, off_at = self._light_window(now)
+        pump = self.entry.data.get(CONF_DEVICE_PUMP)
+        pump_st = self.hass.states.get(pump) if pump else None
+        busy = (
+            self._auto_shot is not None
+            or self._drain_pending is not None
+            or self._test_running
+            or pump_st is None
+            or pump_st.state != "off"
+        )
+        step = nutrients.flush_step(
+            now, on_at <= now < off_at, bool(data.get("irrigation_locked")), busy,
+            list(fl.get("runoff_ml") or []), float(fl.get("target_ml") or 0),
+            float(fl.get("saucer_ml") or 0), fl.get("last_shot_at"), int(fl.get("shots", 0)),
+        )
+        if step.action == "done":
+            await self.async_stop_flush(step.reason)
+        elif step.action == "shot":
+            self._pending_shot = {
+                "ml": steering.pct_to_ml(steering.MAX_SHOT_PCT, self.pot_ml()), "kind": "flush",
+            }
 
     def _light_status(self, photoperiod: float) -> dict[str, Any]:
         """Light on/off, elapsed %, remaining time, on/off time."""
@@ -1949,6 +2226,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 else:
                     data["reservoir_status"] = "ok"
 
+        # --- Nutrient calculator, feed EC target, flush recommendation ---
+        self._compute_nutrients(data, growth)
+
         # --- Nutrients (live) ---
         data["ec"] = ec
         data["ph"] = ph
@@ -1975,7 +2255,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["flower_day"] = flower_day
         if flower_day is not None:
             flower_days_total = int(self._opt(CONF_FLOWER_DAYS, 63) or 63)
-            evt = next_training_event(flower_day, flower_days_total)
+            evt = next_training_event(
+                flower_day, flower_days_total, self.final_flush_days()
+            )
             if evt:
                 data["next_training_event"] = evt["event"]
                 data["next_training_in_days"] = evt["in_days"]
@@ -1995,8 +2277,12 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # --- Irrigation safety layer ---
         self._reset_irrigation_day()
         lock_reasons = self._irrigation_lock_reasons(data)
+        blocking = lock_reasons
+        if self.flush_active():
+            # A flush saturates the pot on purpose (saucer limit ends it instead)
+            blocking = [r for r in lock_reasons if r not in FLUSH_EXEMPT_LOCKS]
         data["irrigation_enabled"] = bool(self.state.get("irrigation_enabled", True))
-        data["irrigation_locked"] = bool(lock_reasons)
+        data["irrigation_locked"] = bool(blocking)
         data["irrigation_lock_reasons"] = lock_reasons
         data["irrigation_shots_today"] = int(self.state.get("irrigation_shots", 0))
         last_drain = self.state.get("last_drain") or {}
@@ -2015,6 +2301,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["irrigation_forced_off_today"] = int(
             self.state.get("irrigation_forced_off", 0)
         )
+
+        # --- Flush programme (replaces the normal plan while active) ---
+        await self._async_flush_step(data)
+        data["flush"] = dict(self._flush_state())
 
         # --- Alert aggregation ---
         alert_level, alerts = self._collect_alerts(data)
@@ -2232,8 +2522,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         sensor_ec, sensor_ph = self._float_state(CONF_SENSOR_EC), self._float_state(CONF_SENSOR_PH)
         input_ec = float(fill["ec"]) if fill else (sensor_ec or 0.0)
         input_ph = float(fill.get("ph") or 0.0) if fill else (sensor_ph or 0.0)
-        week = min(12, max(1, (self._day_total() // 7) + 1))
-        target_ec = self.nutrient_profile["ec_by_week"].get(week, 2.0)
+        target_ec = self.nutrient_target_ec()
 
         analysis = analyze_runoff(
             runoff_ec, input_ec, target_ec, runoff_ph, input_ph
@@ -2265,6 +2554,14 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "drain_today_ml": round(self._pot_drain_day_ml(index - 1), 1),
             **analysis,
         }
+        if entry["recommendation"] == "flush":
+            # One flush rule (nutrients.flush_needed, 2 log sessions): a single
+            # high log only asks for a lower EC.
+            growth = self.growth()
+            band = rootzone.ratio_band(growth.phase, growth.flower_week)
+            need = nutrients.flush_needed([*self.state["runoff_log"], entry], band)
+            if not need["needed"]:
+                entry["recommendation"] = "reduce_ec"
         self.state["runoff_log"].append(entry)
         parts = [f"Runoff {entry['pot_name']}:"]
         if volume_ml:
@@ -2299,6 +2596,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "bloom_ml": bloom_ml,
             "calmag_ml": calmag_ml,
             "note": note,
+            # Context for the calculator: EC learning and "hold" of the same stage
+            "tap_ec": round(self.tap_ec(), 2),
+            "stage": self.nutrient_stage().stage,
+            "dose_default": self.nutrient_stage().dose_pct,
         }
         log = self.state.setdefault("tank_log", [])
         log.append(entry)
