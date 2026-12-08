@@ -1,6 +1,8 @@
 log_runoff:
   name: Log runoff
-  description: Save a runoff measurement and compute a nutrient recommendation.
+  description: >-
+    Save the runoff of one pot (saucer volume, EC, pH). The root zone
+    estimate, EC ratio and pH delta use it together with the last tank fill.
   fields:
     entry_id:
       name: Grow
@@ -8,32 +10,16 @@ log_runoff:
       required: false
       selector:
         text:
-    runoff_ec:
-      name: Runoff EC
-      description: Measured EC in the runoff (mS/cm).
-      required: true
-      example: 2.4
+    pot:
+      name: Pot
+      description: Pot index (1-4) or pot name. Default pot 1.
+      required: false
+      example: 1
       selector:
-        number:
-          min: 0
-          max: 10
-          step: 0.1
-          unit_of_measurement: mS/cm
-          mode: box
-    runoff_ph:
-      name: Runoff pH
-      description: Measured pH in the runoff.
-      required: true
-      example: 6.2
-      selector:
-        number:
-          min: 3
-          max: 9
-          step: 0.1
-          mode: box
+        text:
     volume_ml:
       name: Runoff volume
-      description: Collected volume (mL).
+      description: Collected volume in the saucer (mL).
       required: false
       selector:
         number:
@@ -41,6 +27,59 @@ log_runoff:
           max: 5000
           step: 10
           unit_of_measurement: mL
+          mode: box
+    ec:
+      name: Runoff EC
+      description: Measured EC in the runoff (mS/cm). Replaces runoff_ec.
+      required: false
+      example: 2.4
+      selector:
+        number:
+          min: 0
+          max: 20
+          step: 0.1
+          unit_of_measurement: mS/cm
+          mode: box
+    ph:
+      name: Runoff pH
+      description: Measured pH in the runoff. Replaces runoff_ph.
+      required: false
+      example: 6.2
+      selector:
+        number:
+          min: 3
+          max: 9
+          step: 0.1
+          mode: box
+    fresh:
+      name: Fresh runoff
+      description: >-
+        Collected right after P2. Off (default) = the runoff stood in the
+        saucer for days; its EC counts as aged and is not used to raise the EC.
+      required: false
+      default: false
+      selector:
+        boolean:
+    runoff_ec:
+      name: Runoff EC (old field)
+      description: Same as ec (kept for existing automations).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 20
+          step: 0.1
+          unit_of_measurement: mS/cm
+          mode: box
+    runoff_ph:
+      name: Runoff pH (old field)
+      description: Same as ph (kept for existing automations).
+      required: false
+      selector:
+        number:
+          min: 3
+          max: 9
+          step: 0.1
           mode: box
     ppm:
       name: PPM
@@ -58,7 +97,92 @@ log_runoff:
       required: false
       selector:
         text:
-
+log_tank_fill:
+  name: Log tank fill
+  description: >-
+    Save a tank refill (volume, EC, pH, optional doses). It is the feed for
+    the runoff EC ratio and pH delta of the following runoff logs.
+  fields:
+    entry_id:
+      name: Grow
+      description: Config entry ID of the grow (optional, otherwise all).
+      required: false
+      selector:
+        text:
+    volume_l:
+      name: Volume
+      description: Tank volume after the refill (L).
+      required: true
+      example: 10
+      selector:
+        number:
+          min: 0
+          max: 1000
+          step: 0.5
+          unit_of_measurement: L
+          mode: box
+    ec:
+      name: EC
+      description: Measured EC of the mixed tank (mS/cm).
+      required: true
+      example: 1.9
+      selector:
+        number:
+          min: 0
+          max: 20
+          step: 0.1
+          unit_of_measurement: mS/cm
+          mode: box
+    ph:
+      name: pH
+      description: Measured pH of the mixed tank.
+      required: true
+      example: 5.9
+      selector:
+        number:
+          min: 3
+          max: 9
+          step: 0.1
+          mode: box
+    micro_ml:
+      name: Micro dose
+      description: Optional dose used (mL).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 1000
+          step: 0.5
+          unit_of_measurement: mL
+          mode: box
+    bloom_ml:
+      name: Bloom dose
+      description: Optional dose used (mL).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 1000
+          step: 0.5
+          unit_of_measurement: mL
+          mode: box
+    calmag_ml:
+      name: CalMag dose
+      description: Optional dose used (mL).
+      required: false
+      selector:
+        number:
+          min: 0
+          max: 1000
+          step: 0.5
+          unit_of_measurement: mL
+          mode: box
+    note:
+      name: Note
+      description: Free-text note.
+      required: false
+      selector:
+        text:
 advance_phase:
   name: Advance phase
   description: Move to the next growth phase.

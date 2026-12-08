@@ -32,6 +32,9 @@ from .const import (
     INPUT_HARVEST_WET,
     INPUT_RUNOFF_EC,
     INPUT_RUNOFF_PH,
+    INPUT_RUNOFF_POT,
+    MAX_POTS,
+    wilt_weight_key,
     INPUT_RUNOFF_PPM,
     INPUT_RUNOFF_VOLUME,
     DEFAULT_DRIPPER_FLOW,
@@ -185,6 +188,14 @@ INPUT_NUMBERS: tuple[PGNumberDescription, ...] = (
         default_fn=lambda c: _staged(c, INPUT_RUNOFF_PPM),
     ),
     PGNumberDescription(
+        key=INPUT_RUNOFF_POT,
+        translation_key="runoff_pot_input",
+        native_min_value=1, native_max_value=MAX_POTS, native_step=1,
+        mode=NumberMode.BOX,
+        icon="mdi:numeric",
+        default_fn=lambda c: float(c.state.get("numbers", {}).get(INPUT_RUNOFF_POT, 1) or 1),
+    ),
+    PGNumberDescription(
         key=INPUT_HARVEST_WET,
         translation_key="harvest_wet_input",
         native_min_value=0, native_max_value=100000, native_step=1,
@@ -302,10 +313,26 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(
+    entities: list[NumberEntity] = [
         PrecisionGrowNumber(coordinator, desc)
         for desc in (*NUMBERS, *INPUT_NUMBERS, *PPFD_NUMBERS, *SAFETY_NUMBERS)
-    )
+    ]
+    # Pots 2-4: own wilting weight (R23); pot 1 keeps the "wilt_weight_g" entity
+    names = coordinator.pot_names()
+    for index in range(2, coordinator.pot_count() + 1):
+        key = wilt_weight_key(index)
+        desc = PGNumberDescription(
+            key=key,
+            translation_key="wilt_weight_pot",
+            native_min_value=0, native_max_value=50000, native_step=10,
+            native_unit_of_measurement="g", mode=NumberMode.BOX,
+            icon="mdi:flower-pollen-outline",
+            default_fn=lambda c, k=key: _staged(c, k),
+        )
+        entities.append(PrecisionGrowNumber(
+            coordinator, desc, placeholders={"pot": names[index - 1]}
+        ))
+    async_add_entities(entities)
 
 
 class PrecisionGrowNumber(PrecisionGrowEntity, NumberEntity):
@@ -317,10 +344,13 @@ class PrecisionGrowNumber(PrecisionGrowEntity, NumberEntity):
         self,
         coordinator: PrecisionGrowCoordinator,
         description: PGNumberDescription,
+        placeholders: dict[str, str] | None = None,
     ) -> None:
         super().__init__(coordinator)
         self.entity_description = description
         self._attr_unique_id = f"{coordinator.entry.entry_id}_{description.key}"
+        if placeholders:
+            self._attr_translation_placeholders = placeholders
 
     @property
     def native_value(self) -> float:

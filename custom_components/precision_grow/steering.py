@@ -101,6 +101,13 @@ FLOW_MIN_RUNTIME_S = 5.0         # own: ignore very short pump runs
 MAX_SHOT_SECONDS_MARGIN = 1.25   # own: watchdog default = 6 % shot time x 1.25
 DAILY_WATER_CAP_PCT = 100.0      # own: default daily runtime cap = one substrate volume per day
 
+# --------------------------------------------------------------------------- #
+# Root zone feedback (rootzone.py decides the bias, applied here; R13/R17/R19)
+# --------------------------------------------------------------------------- #
+BIAS_P2_TRIGGER_STEP_PCT = 0.5   # own (R17 small steps): P2 buffer -0.5 % per vegetative step
+BIAS_P2_SHOT_STEP = 0.10         # own: P2 shot +-10 % of the measured dryback per step
+P2_TRIGGER_MIN_PCT = 1.0         # own: the P2 buffer never drops below 1 %
+
 
 # =========================================================================== #
 # Growth phase and steering mode
@@ -122,20 +129,26 @@ class GrowthPhase:
 
 
 def growth_phase(
-    base_phase: str, flower_day: int | None, flower_days: int | None
+    base_phase: str,
+    flower_day: int | None,
+    flower_days: int | None,
+    override: bool = False,
 ) -> GrowthPhase:
     """Derive the steering phase from the flower day (plan decision).
 
     ``base_phase`` is the stored (user/reminder driven) phase. Outside of
     flowering, or without a flower day, it is used as is. In flowering:
     stretch W1-4, bulk from W5, finish (ripen) for the last 14 days before
-    ``flower_days``; the climate already uses bulk from W4.
+    ``flower_days``; the climate already uses bulk from W4. ``override``
+    (user picked a flower phase by hand) keeps ``base_phase``.
     """
     week = flower_week(flower_day)
     if base_phase not in FLOWER_PHASES or week is None:
         return GrowthPhase(base_phase, base_phase, week)
     total = int(flower_days or 0)
-    if total > 0 and flower_day > total - FINISH_DAYS:
+    if override:
+        phase = base_phase
+    elif total > 0 and flower_day > total - FINISH_DAYS:
         phase = PHASE_RIPEN
     elif week <= STRETCH_LAST_WEEK:
         phase = PHASE_STRETCH
@@ -145,6 +158,24 @@ def growth_phase(
     if phase == PHASE_STRETCH and week >= CLIMATE_BULK_FROM_WEEK:
         climate = PHASE_BULK
     return GrowthPhase(phase, climate, week)
+
+
+def follow_phase(
+    stored: str, derived: str, override_anchor: str | None
+) -> tuple[str, str | None]:
+    """Automatic phase: the stored phase follows the derived one (plan decision).
+
+    ``override_anchor`` is the derived phase at the moment the user picked a
+    phase by hand. The override holds while the derived phase is unchanged
+    and ends at the next phase boundary. Only flower phases are automated
+    (veg -> flower is the flower switch, ripen -> drying the harvest).
+    Returns ``(phase to store, override anchor to keep)``.
+    """
+    if stored not in FLOWER_PHASES or derived not in FLOWER_PHASES:
+        return stored, None
+    if override_anchor is not None and derived == override_anchor:
+        return stored, override_anchor
+    return derived, None
 
 
 @dataclass(frozen=True)
@@ -190,6 +221,9 @@ class Targets:
     first_shot_delay_min: int = FIRST_SHOT_DELAY_MIN
     p2_trigger_pct: float = P2_TRIGGER_PCT
     first_dryback: bool = False  # veg: waiting for the first 50 % after transplant
+    p2_shot_factor: float = 1.0  # root zone bias: P2 shot = dryback x factor
+    bias: int = 0                # root zone bias (+ vegetative, - generative)
+    dryback_raised: bool = False # R19: dryback target at the upper bound (runoff pH < feed pH)
 
     @property
     def peak_above_fc(self) -> bool:
@@ -244,6 +278,37 @@ def targets_for(
         p2_trigger_pct=VEG_P2_TRIGGER_PCT if phase == PHASE_VEG else P2_TRIGGER_PCT,
         first_dryback=first,
     )
+
+
+def apply_rootzone(
+    targets: Targets,
+    bias: int,
+    raise_dryback: bool = False,
+    runoff_band: tuple[float, float] | None = None,
+) -> Targets:
+    """Apply the root zone feedback to the phase targets (R13/R19).
+
+    ``bias`` > 0 (vegetative, EC too high): smaller P2 buffer (more frequent
+    P2), larger P2 shots; < 0 (generative): larger buffer, smaller shots.
+    ``runoff_band`` is the biased runoff target (rootzone.biased_runoff_band).
+    ``raise_dryback`` (runoff pH below feed pH) moves the P3 target to the
+    upper bound. Nothing changes while veg waits for the first dryback.
+    """
+    if targets.first_dryback:
+        return targets
+    bias = int(bias or 0)
+    changes: dict[str, Any] = {"bias": bias}
+    if bias:
+        changes["p2_trigger_pct"] = max(
+            P2_TRIGGER_MIN_PCT, targets.p2_trigger_pct - bias * BIAS_P2_TRIGGER_STEP_PCT
+        )
+        changes["p2_shot_factor"] = round(max(0.5, 1.0 + bias * BIAS_P2_SHOT_STEP), 2)
+    if runoff_band is not None:
+        changes["runoff_min_pct"], changes["runoff_max_pct"] = runoff_band
+    if raise_dryback:
+        changes["dryback_min"] = targets.dryback_max
+        changes["dryback_raised"] = True
+    return replace(targets, **changes)
 
 
 # =========================================================================== #
@@ -404,11 +469,11 @@ def p2_shot_due(targets: Targets, summary: PotSummary) -> bool:
     return summary.hold_dryback >= targets.p2_trigger_pct
 
 
-def p2_shot_ml(since_shot_ml: float, substrate_ml: float) -> float:
-    """P2 shot = measured dryback since the last shot, clamped 1-6 % (CCI S. 27)."""
+def p2_shot_ml(since_shot_ml: float, substrate_ml: float, factor: float = 1.0) -> float:
+    """P2 shot = measured dryback since the last shot (x root zone factor), 1-6 % (CCI S. 27)."""
     lo = pct_to_ml(P2_SHOT_MIN_PCT, substrate_ml)
     hi = pct_to_ml(MAX_SHOT_PCT, substrate_ml)
-    return round(max(lo, min(hi, since_shot_ml)), 1)
+    return round(max(lo, min(hi, since_shot_ml * factor)), 1)
 
 
 # =========================================================================== #
@@ -741,7 +806,8 @@ def decide(
             return Decision("P2", reason="saturated")
         if since_last < MIN_SHOT_GAP_MIN:
             return Decision("P2", reason="p2_interval", next_shot_at=gap_end)
-        return Decision("P2", p2_shot_ml(summary.since_shot_ml, substrate_ml), kind="p2",
+        return Decision("P2", p2_shot_ml(summary.since_shot_ml, substrate_ml,
+                                         targets.p2_shot_factor), kind="p2",
                         reason="p2", next_shot_at=now)
 
     # --- P3 while the lights are still on: no shots ---------------------- #

@@ -139,11 +139,30 @@
     }
   },
   "options": {
+    "error": {
+      "duplicate_pot_sensor": "Jeder Topf braucht eine eigene Wägezelle.",
+      "duplicate_pot_name": "Topfnamen müssen eindeutig sein."
+    },
     "step": {
+      "pots": {
+        "title": "Töpfe",
+        "description": "Bis zu 4 Töpfe, je mit Name und Wägezelle. Topf 1 ist der Gewichtssensor des Grows. Reihenfolge bestehender Töpfe beibehalten: Kalibrierung und Logs gehören zur Topfposition. Nach dem Hinzufügen eines Topfs Feldkapazität und Trockengewicht neu kalibrieren (die Buttons kalibrieren alle Töpfe).",
+        "data": {
+          "pot1_name": "Name Topf 1",
+          "pot1_weight": "Wägezelle Topf 1",
+          "pot2_name": "Name Topf 2",
+          "pot2_weight": "Wägezelle Topf 2",
+          "pot3_name": "Name Topf 3",
+          "pot3_weight": "Wägezelle Topf 3",
+          "pot4_name": "Name Topf 4",
+          "pot4_weight": "Wägezelle Topf 4"
+        }
+      },
       "init": {
         "title": "Precision Grow options",
         "menu_options": {
           "general": "General settings",
+          "pots": "Töpfe und Wägezellen",
           "targets": "Edit phase targets"
         }
       },
@@ -228,6 +247,51 @@
   },
   "entity": {
     "sensor": {
+      "substrate_ec_estimate": { "name": "Substrat-EC Schätzung" },
+      "ec_ratio": { "name": "Verhältnis Abfluss-/Feed-EC" },
+      "ec_ratio_status": {
+        "name": "Status EC-Verhältnis",
+        "state": {
+          "optimal": "Im Ziel",
+          "high": "Hoch",
+          "low": "Niedrig"
+        }
+      },
+      "runoff_ph_delta": { "name": "pH-Differenz Abfluss" },
+      "runoff_ph_status": {
+        "name": "Status Abfluss-pH",
+        "state": {
+          "ok": "OK",
+          "too_wet": "Wurzelzone zu nass"
+        }
+      },
+      "days_without_runoff": { "name": "Tage ohne Abfluss" },
+      "steering_bias": {
+        "name": "Steuerungs-Tendenz",
+        "state": {
+          "vegetative": "Vegetativ (EC senken)",
+          "generative": "Generativ (EC stapeln)",
+          "neutral": "Neutral"
+        }
+      },
+      "rootzone_recommendation": {
+        "name": "Empfehlung Wurzelzone",
+        "state": {
+          "ok": "Nichts zu tun",
+          "log_runoff": "Abfluss pro Topf beim nächsten Nachfüllen loggen",
+          "log_fresh_runoff": "Frischen Abfluss direkt nach P2 sammeln",
+          "no_runoff": "Seit 2+ Tagen kein Abfluss: Shots erhöht",
+          "root_zone_wet": "Wurzelzone zu nass: Dryback-Ziel erhöht",
+          "feed_ec_lower": "Feed-EC beim nächsten Nachfüllen um 0,2 senken",
+          "feed_ec_higher": "Feed-EC beim nächsten Nachfüllen um 0,2 erhöhen",
+          "feed_ph_lower": "Feed-pH um 0,2 senken",
+          "feed_ph_higher": "Feed-pH um 0,2 erhöhen"
+        }
+      },
+      "feed_ec": { "name": "Feed-EC (letzte Tankfüllung)" },
+      "pot_weight": { "name": "{pot} Gewicht" },
+      "pot_dryback": { "name": "{pot} Dryback" },
+      "pot_runoff_today": { "name": "{pot} Abfluss heute" },
       "temperature": { "name": "Temperature" },
       "humidity": { "name": "Humidity" },
       "co2": { "name": "CO2" },
@@ -303,6 +367,8 @@
       "compare_b": { "name": "Compare B" }
     },
     "number": {
+      "wilt_weight_pot": { "name": "{pot} Welkegewicht (g)" },
+      "runoff_pot_input": { "name": "Abfluss Topf (Eingabe)" },
       "photoperiod": { "name": "Photoperiod (veg)" },
       "flower_photoperiod": { "name": "Photoperiod (flower)" },
       "leaf_offset": { "name": "Leaf temperature offset" },
@@ -329,6 +395,7 @@
       "wilt_weight": { "name": "Welkegewicht (g)" }
     },
     "button": {
+      "transplanted": { "name": "Umgetopft" },
       "advance_phase": { "name": "Advance phase" },
       "reset_dryback": { "name": "Reset dryback" },
       "calibrate_field_capacity": { "name": "Calibrate Field Capacity" },

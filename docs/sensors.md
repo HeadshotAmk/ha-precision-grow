@@ -42,6 +42,20 @@ device name + entity name (examples below use the `grow1` prefix).
 | `next_shot` | timestamp | next planned shot |
 | `last_shot_planned` | timestamp | planned last shot, from the measured dryback rates |
 | `flow_learned` | mL/min | flow per pot in use (learned from shots after 3 samples, else the setting) |
+| `pot{n}_weight` / `pot{n}_dryback` / `pot{n}_runoff_today` | g / % / % | per pot, only with more than one pot; the weight sensor holds the pot calibration as attributes |
+
+### Root zone (from the tank and runoff logs)
+| Entity | Unit | Notes |
+|---|---|---|
+| `substrate_ec_estimate` | mS/cm | runoff EC of the last log, median pot (lower bound); attrs: `aged`, `trend` (rising/falling/stable from the daily runoff), `athena_reference_band` (reference only), per-pot details |
+| `ec_ratio` | — | runoff EC / feed EC (median pot); attrs: target band of the phase/week, feed EC |
+| `ec_ratio_status` | enum | optimal / high / low |
+| `runoff_ph_delta` | — | runoff pH − feed pH, median pot; attr `worst_pot_delta` |
+| `runoff_ph_status` | enum | ok / too_wet (any pot below 0) |
+| `days_without_runoff` | d | completed days in a row with runoff < 0.5 % (alert from 2) |
+| `steering_bias` | enum | vegetative / generative / neutral; attrs: `level` (−2…+2), `reason`, `climate_ok`, `p2_trigger_pct`, `p2_shot_factor`, `dryback_raised` |
+| `rootzone_recommendation` | enum | ok · log_runoff · log_fresh_runoff · no_runoff · root_zone_wet · feed_ec_lower · feed_ec_higher · feed_ph_lower · feed_ph_higher; attrs `text`, `all` |
+| `feed_ec` | mS/cm | EC of the last tank fill; attrs: last fill, last 10 fills |
 
 ### Reservoir
 | Entity | Unit | Notes |
@@ -88,7 +102,7 @@ device name + entity name (examples below use the `grow1` prefix).
 ## Select
 | Entity | Notes |
 |---|---|
-| `phase` | set the growth phase |
+| `phase` | set the growth phase; in flower the phase follows the flower day, a manual pick holds until the next phase boundary |
 | `compare_a` / `compare_b` | pick grows for the A/B comparison |
 
 ## Numbers
@@ -97,25 +111,28 @@ Settings: `photoperiod`, `flower_photoperiod`, `leaf_offset`, `power_price`,
 `ppfd_at_full`, `ppfd_ref_distance`, `light_distance`, `ppfd_manual`.
 Safety: `max_shot_seconds` and `max_daily_runtime_min` (empty = derived from pot size and
 flow), `max_shots_per_day`, `max_saturation_pct` (vs full saturation), `dripper_flow_ml_min`
-(default until the flow is learned), `wilt_weight_g` (minimum pot weight, 0 = off).
+(default until the flow is learned), `wilt_weight_g` (minimum pot weight, 0 = off; pots 2–4:
+`wilt_weight_g_pot{n}`).
 
 ## Switches
 `irrigation_enabled` (kill switch), `auto_irrigation` (*Automatic irrigation*, default off,
 kept across restarts: the integration drives the pump).
 Inputs (forms): `runoff_ec_input`, `runoff_ph_input`, `runoff_volume_input`,
-`runoff_ppm_input`, `harvest_wet_input`, `harvest_dry_input`, `harvest_extra_input`.
+`runoff_ppm_input`, `runoff_pot_input` (pot 1–4), `harvest_wet_input`, `harvest_dry_input`, `harvest_extra_input`.
 
 ## Buttons
 `advance_phase`, `reset_dryback`, `calibrate_field_capacity`, `calibrate_dry_weight`,
 `calibrate_reservoir_empty`, `calibrate_reservoir_full`, `submit_runoff`,
 `submit_harvest`, `export_csv`, `save_diary`, `test_setup`, `test_pump`, `archive_grow`,
-`compare_grows`, `confirm_flower_switch`, `postpone_flower_switch`.
+`compare_grows`, `confirm_flower_switch`, `postpone_flower_switch`, `transplanted`
+(veg waits for the first 50 % dryback).
 
 ## Text
 `diary_comment`, `diary_image` (path/URL for the day's photo).
 
 ## Services
-`precision_grow.log_runoff`, `set_phase`, `advance_phase`, `set_harvest`,
+`precision_grow.log_runoff` (per pot: `pot`, `volume_ml`, `ec`, `ph`, `fresh`),
+`log_tank_fill` (`volume_l`, `ec`, `ph`, optional doses), `set_phase`, `advance_phase`, `set_harvest`,
 `add_diary_entry`, `export_csv`, `archive_grow`, `test_setup`, `test_pump`,
 `confirm_flower_switch`, `postpone_flower_switch`. All accept an optional `entry_id`
 (otherwise they apply to all configured grows). See `services.yaml` for fields.

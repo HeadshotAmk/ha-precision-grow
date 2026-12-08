@@ -184,6 +184,8 @@ const EN = {
     irrigation_locked: "Irrigation locked ({reasons})",
     wilting: "Wilting risk: emergency shot",
     substrate_wet: "Substrate still wet: P1 delayed",
+    no_runoff: "No runoff for {days} days",
+    root_zone_wet: "Runoff pH below feed pH: root zone too wet",
     steering_needs_calibration: "Automatic irrigation needs calibration",
     flower_switch_due: "12/12 flower switch due",
     phase_switch_due: "Phase switch due: {phase} → {to}",
@@ -376,6 +378,8 @@ const DE: typeof EN = {
     irrigation_locked: "Bewässerung gesperrt ({reasons})",
     wilting: "Welkegefahr: Notshot",
     substrate_wet: "Substrat noch nass: P1 verschoben",
+    no_runoff: "Seit {days} Tagen kein Abfluss",
+    root_zone_wet: "Abfluss-pH unter Feed-pH: Wurzelzone zu nass",
     steering_needs_calibration: "Automatik braucht Kalibrierung",
     flower_switch_due: "Umstellung auf 12/12 fällig",
     phase_switch_due: "Phasenwechsel fällig: {phase} → {to}",
@@ -415,5 +419,6 @@ export function alertText(t: Strings, a: Alert): string {
     reasons: (p.reasons ?? []).map((r: string) => t.lock_reasons[r] ?? r).join(", "),
     phase: t.phases[p.phase] ?? p.phase ?? "",
     to: p.to ? t.phases[p.to] ?? p.to : "–",
+    days: p.days != null ? String(p.days) : "",
   });
 }
