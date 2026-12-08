@@ -188,6 +188,7 @@
       "general": {
         "title": "General settings",
         "data": {
+          "plant_count": "Number of plants",
           "photoperiod_hours": "Photoperiod (h)",
           "leaf_offset": "Leaf temperature offset (°C)",
           "power_price": "Power price (€/kWh)",

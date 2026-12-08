@@ -35,6 +35,7 @@ export interface Grow {
   calibration?: Record<string, number | null>;
   saturation_weight?: number | null;
   pots?: PotInfo[];
+  runoff_slots?: { index: number; name: string }[];
   history?: GrowHistory;
   dryback_rates?: Record<string, number | null>;
 }

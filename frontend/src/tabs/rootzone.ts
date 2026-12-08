@@ -97,7 +97,8 @@ function lastRunoff(c: Ctx): Tpl {
 
 function logForm(c: Ctx): Tpl {
   const t = c.t;
-  const pots = c.grow.pots ?? [];
+  const slots = c.grow.runoff_slots?.length ? c.grow.runoff_slots
+    : (c.grow.pots ?? []).map((p) => ({ index: p.index, name: p.name }));
   const submit = onSubmit(async (form) => {
     const v = formValues(form);
     const ec = toNumber(v.runoff_ec);
@@ -113,8 +114,8 @@ function logForm(c: Ctx): Tpl {
     return c.service("log_runoff", data);
   });
   return html`<form @submit=${submit}>
-    ${pots.length > 1 ? html`<label>${t.ui.pot}<select class="input" name="pot">
-      ${pots.map((p) => html`<option value=${p.index}>${p.name}</option>`)}</select></label>` : nothing}
+    ${slots.length > 1 ? html`<label>${t.ui.pot}<select class="input" name="pot">
+      ${slots.map((p) => html`<option value=${p.index}>${p.name}</option>`)}</select></label>` : nothing}
     <label>${t.runoff_ec}<input name="runoff_ec" inputmode="decimal" required pattern="[0-9]+([.,][0-9]+)?"></label>
     <label>${t.runoff_ph}<input name="runoff_ph" inputmode="decimal" required pattern="[0-9]+([.,][0-9]+)?"></label>
     <label>${t.volume_ml}<input name="volume_ml" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?"></label>

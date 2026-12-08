@@ -34,6 +34,7 @@ from .const import (
     INPUT_RUNOFF_PH,
     INPUT_RUNOFF_POT,
     MAX_POTS,
+    MAX_RUNOFF_SLOTS,
     wilt_weight_key,
     INPUT_RUNOFF_PPM,
     INPUT_RUNOFF_VOLUME,
@@ -212,7 +213,7 @@ INPUT_NUMBERS: tuple[PGNumberDescription, ...] = (
     PGNumberDescription(
         key=INPUT_RUNOFF_POT,
         translation_key="runoff_pot_input",
-        native_min_value=1, native_max_value=MAX_POTS, native_step=1,
+        native_min_value=1, native_max_value=MAX_RUNOFF_SLOTS, native_step=1,
         mode=NumberMode.BOX,
         icon="mdi:numeric",
         default_fn=lambda c: float(c.state.get("numbers", {}).get(INPUT_RUNOFF_POT, 1) or 1),
