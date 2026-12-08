@@ -20,7 +20,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from . import PrecisionGrowConfigEntry
+from . import PrecisionGrowConfigEntry, climate
 from .const import PHASES
 from .coordinator import PrecisionGrowCoordinator
 from .entity import PrecisionGrowEntity
@@ -136,6 +136,51 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         icon="mdi:molecule-co2",
         value_fn=lambda d: d.get("co2_status"),
     ),
+    # --- Climate automation (climate.py) ---
+    PGSensorDescription(
+        key="climate_status",
+        translation_key="climate_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=list(climate.STATUSES),
+        icon="mdi:thermostat-auto",
+        value_fn=lambda d: d.get("climate_status"),
+        attrs_fn=lambda c: {
+            "automation": (c.data or {}).get("climate_automation"),
+            "advice": (c.data or {}).get("climate_advice"),
+            "mode": (c.data or {}).get("climate_mode"),
+            "problems": (c.data or {}).get("climate_alerts"),
+            "water_less": (c.data or {}).get("climate_water_less"),
+            "humidifier_tank_empty": (c.data or {}).get("climate_humidifier_tank_empty"),
+            "targets": (c.data or {}).get("climate_targets"),
+            "devices": (c.data or {}).get("climate_devices"),
+        },
+    ),
+    PGSensorDescription(
+        key="climate_temp_target",
+        translation_key="climate_temp_target",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        device_class=SensorDeviceClass.TEMPERATURE,
+        suggested_display_precision=1,
+        icon="mdi:thermometer-auto",
+        value_fn=lambda d: d.get("climate_temp_target"),
+        attrs_fn=lambda c: {
+            k: ((c.data or {}).get("climate_targets") or {}).get(k)
+            for k in ("night", "temp", "temp_day", "temp_night", "night_drop", "heater_boost")
+        },
+    ),
+    PGSensorDescription(
+        key="climate_rh_target",
+        translation_key="climate_rh_target",
+        native_unit_of_measurement="%",
+        device_class=SensorDeviceClass.HUMIDITY,
+        suggested_display_precision=0,
+        icon="mdi:water-percent",
+        value_fn=lambda d: d.get("climate_rh_target"),
+        attrs_fn=lambda c: {
+            k: ((c.data or {}).get("climate_targets") or {}).get(k)
+            for k in ("night", "rh", "rh_day", "rh_night", "vpd")
+        },
+    ),
     # --- Substrate / irrigation ---
     PGSensorDescription(
         key="dryback_pct",
@@ -150,7 +195,8 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         key="dryback_status",
         translation_key="dryback_status",
         device_class=SensorDeviceClass.ENUM,
-        options=["optimal", "high", "low"],
+        # day / waiting: neutral, the P3 band only judges the night dryback
+        options=["optimal", "high", "low", "day", "waiting"],
         icon="mdi:water-check",
         value_fn=lambda d: d.get("dryback_status"),
     ),

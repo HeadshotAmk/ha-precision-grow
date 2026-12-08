@@ -59,6 +59,20 @@ from .const import (
     NUM_SAUCER_VOLUME,
     NUM_TAP_HARDNESS,
     NUM_TAP_WATER_EC,
+    DEFAULT_DEHUM_MIN_PAUSE,
+    DEFAULT_DEHUM_MIN_RUN,
+    DEFAULT_EXHAUST_ON_MIN,
+    DEFAULT_EXHAUST_PERIOD_MIN,
+    DEFAULT_FAN_RUN_ON,
+    DEFAULT_HUM_LOCKOUT,
+    DEFAULT_NIGHT_TEMP_DROP,
+    NUM_DEHUM_MIN_PAUSE,
+    NUM_DEHUM_MIN_RUN,
+    NUM_EXHAUST_ON_MIN,
+    NUM_EXHAUST_PERIOD_MIN,
+    NUM_FAN_RUN_ON,
+    NUM_HUM_LOCKOUT,
+    NUM_NIGHT_TEMP_DROP,
 )
 from .coordinator import PrecisionGrowCoordinator
 from .entity import PrecisionGrowEntity
@@ -315,6 +329,34 @@ NUTRIENT_NUMBERS: tuple[PGNumberDescription, ...] = (
     ),
 )
 
+def _climate(key: str, tkey: str, lo: float, hi: float, step: float, unit: str,
+             default: float, icon: str) -> PGNumberDescription:
+    return PGNumberDescription(
+        key=key, translation_key=tkey,
+        native_min_value=lo, native_max_value=hi, native_step=step,
+        native_unit_of_measurement=unit, mode=NumberMode.BOX, icon=icon,
+        default_fn=lambda c: c._safety_num(key, default),
+    )
+
+
+# Climate automation (climate.py). Night drop -1 = phase default (CCI pattern).
+CLIMATE_NUMBERS: tuple[PGNumberDescription, ...] = (
+    _climate(NUM_NIGHT_TEMP_DROP, "night_temp_drop", -1, 12, 0.5, "°C",
+             DEFAULT_NIGHT_TEMP_DROP, "mdi:thermometer-chevron-down"),
+    _climate(NUM_EXHAUST_ON_MIN, "exhaust_on_min", 0, 60, 1, "min",
+             DEFAULT_EXHAUST_ON_MIN, "mdi:fan-clock"),
+    _climate(NUM_EXHAUST_PERIOD_MIN, "exhaust_period_min", 0, 240, 5, "min",
+             DEFAULT_EXHAUST_PERIOD_MIN, "mdi:fan-clock"),
+    _climate(NUM_DEHUM_MIN_RUN, "dehumidifier_min_run_min", 0, 60, 1, "min",
+             DEFAULT_DEHUM_MIN_RUN, "mdi:air-humidifier-off"),
+    _climate(NUM_DEHUM_MIN_PAUSE, "dehumidifier_min_pause_min", 0, 60, 1, "min",
+             DEFAULT_DEHUM_MIN_PAUSE, "mdi:air-humidifier-off"),
+    _climate(NUM_HUM_LOCKOUT, "humidifier_lockout_min", 0, 120, 1, "min",
+             DEFAULT_HUM_LOCKOUT, "mdi:lock-clock"),
+    _climate(NUM_FAN_RUN_ON, "humidifier_fan_run_on_min", 0, 30, 1, "min",
+             DEFAULT_FAN_RUN_ON, "mdi:fan-chevron-down"),
+)
+
 PPFD_NUMBERS: tuple[PGNumberDescription, ...] = (
     PGNumberDescription(
         key=NUM_PPFD_AT_FULL,
@@ -359,7 +401,10 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
     entities: list[NumberEntity] = [
         PrecisionGrowNumber(coordinator, desc)
-        for desc in (*NUMBERS, *INPUT_NUMBERS, *PPFD_NUMBERS, *SAFETY_NUMBERS, *NUTRIENT_NUMBERS)
+        for desc in (
+            *NUMBERS, *INPUT_NUMBERS, *PPFD_NUMBERS, *SAFETY_NUMBERS, *NUTRIENT_NUMBERS,
+            *CLIMATE_NUMBERS,
+        )
     ]
     # Pots 2-4: own wilting weight (R23); pot 1 keeps the "wilt_weight_g" entity
     names = coordinator.pot_names()

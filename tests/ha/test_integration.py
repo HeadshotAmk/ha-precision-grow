@@ -619,3 +619,146 @@ async def test_panel_payload_has_history(hass, freezer, tmp_path):
     assert hist["nights"] == [{"date": "2026-12-07", "dryback": 42.0}]
     assert hist["day"]["lights_on"] and hist["day"]["lights_off"]
     assert set(payload["dryback_rates"]) <= {"day", "night", "p0"}
+
+
+# ------------------------------------------------------------ climate (0.10) #
+
+HEATER = "input_boolean.heater"
+HUMIDIFIER = "input_boolean.humidifier"
+
+
+async def _climate_entry(hass, tmp_path):
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(
+        hass, "input_boolean", {"input_boolean": {"heater": None, "humidifier": None}}
+    )
+    _states(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, title="Clima Grow",
+        data=_base_data(
+            media_path=str(tmp_path), sensor_temp="sensor.temp", sensor_humidity="sensor.rh",
+            device_heater=HEATER, device_humidifier=HUMIDIFIER,
+        ),
+    )
+    await _setup(hass, entry)
+    return entry, entry.runtime_data
+
+
+def _climate(hass, temp, rh):
+    hass.states.async_set("sensor.temp", str(temp))
+    hass.states.async_set("sensor.rh", str(rh))
+
+
+def _sensor(hass, entry, key):
+    reg = er.async_get(hass)
+    return hass.states.get(reg.async_get_entity_id("sensor", DOMAIN, f"{entry.entry_id}_{key}"))
+
+
+async def test_climate_automation_switches_heater_and_humidifier(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 11, 0, tzinfo=dt_util.UTC))  # 12:00 Berlin, lights on
+    entry, c = await _climate_entry(hass, tmp_path)
+    _climate(hass, 20.0, 45.0)  # too cold and too dry for veg (22.2-27.7 °C, 58-75 %)
+    await _tick(hass, freezer, 30)
+    # switch off: nothing is switched, status "off" with the advice in the attributes
+    assert hass.states.get(HEATER).state == "off"
+    assert hass.states.get(HUMIDIFIER).state == "off"
+    st = _sensor(hass, entry, "climate_status")
+    assert st.state == "off" and st.attributes["advice"] == "heating"
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": _entity(hass, entry, "climate_automation")},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert c.state["climate_automation"] is True
+    # devices were just created: their minimum off time (2 min) runs first
+    for _ in range(5):
+        _climate(hass, 20.0, 45.0)
+        await _tick(hass, freezer, 30)
+    assert hass.states.get(HEATER).state == "on"
+    assert hass.states.get(HUMIDIFIER).state == "on"
+    assert _sensor(hass, entry, "climate_status").state == "heating"
+    devices = _sensor(hass, entry, "climate_status").attributes["devices"]
+    assert devices["heater"]["reason"] == "too_cold"
+    # warm again: heater off after its minimum run time, at the band centre
+    for _ in range(6):
+        _climate(hass, 25.5, 71.0)  # VPD ~0.94: in band
+        await _tick(hass, freezer, 30)
+    assert hass.states.get(HEATER).state == "off"
+    assert hass.states.get(HUMIDIFIER).state == "off"
+    # switch off again: the automation no longer touches the devices
+    await c.async_set_climate_automation(False)
+    for _ in range(4):
+        _climate(hass, 20.0, 45.0)
+        await _tick(hass, freezer, 30)
+    assert hass.states.get(HEATER).state == "off"
+    assert _sensor(hass, entry, "climate_status").state == "off"
+
+
+async def test_climate_sensor_unavailable_safe_state(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 11, 0, tzinfo=dt_util.UTC))
+    entry, c = await _climate_entry(hass, tmp_path)
+    await c.async_set_climate_automation(True)
+    for _ in range(5):
+        _climate(hass, 20.0, 45.0)
+        await _tick(hass, freezer, 30)
+    assert hass.states.get(HEATER).state == "on"
+    hass.states.async_set("sensor.temp", "unavailable")
+    await _tick(hass, freezer, 30)
+    assert _sensor(hass, entry, "climate_status").state == "sensor_error"
+    assert hass.states.get(HEATER).state == "off"
+    assert hass.states.get(HUMIDIFIER).state == "off"
+    assert any(a["key"] == "climate_sensor_error" for a in c.data["alerts"])
+
+
+async def test_climate_unavailable_device_not_switched(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 11, 0, tzinfo=dt_util.UTC))
+    entry, c = await _climate_entry(hass, tmp_path)
+    await c.async_set_climate_automation(True)
+    hass.states.async_set(HEATER, "unavailable")
+    calls = []
+    hass.bus.async_listen("call_service", lambda e: calls.append(e.data))
+    _climate(hass, 20.0, 60.0)
+    await _tick(hass, freezer, 30)
+    assert not [x for x in calls if HEATER in str(x.get("service_data"))]
+    assert c.data["climate_devices"]["heater"]["reason"] == "unavailable"
+
+
+async def test_options_flow_maps_climate_devices(hass, tmp_path):
+    _states(hass)
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="Test Grow",
+                            data=_base_data(media_path=str(tmp_path)))
+    await _setup(hass, entry)
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "devices"})
+    assert r["step_id"] == "devices"
+    hass.states.async_set("binary_sensor.hum_tank", "off")
+    r = await hass.config_entries.options.async_configure(
+        r["flow_id"],
+        {"device_heater": "switch.heater", "sensor_humidifier_tank_empty": "binary_sensor.hum_tank"},
+    )
+    assert r["type"] == "create_entry", r
+    await hass.async_block_till_done()
+    assert entry.data["device_heater"] == "switch.heater"
+    assert entry.data["sensor_humidifier_tank_empty"] == "binary_sensor.hum_tank"
+    assert entry.data["sensor_weight"] == WEIGHT  # other data kept
+
+
+async def test_dryback_status_neutral_during_the_day(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 11, 0, tzinfo=dt_util.UTC))  # 12:00 Berlin
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    _states(hass, weight=1500.0)
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="Dry Grow",
+                            data=_base_data(media_path=str(tmp_path)))
+    await _setup(hass, entry)
+    c = entry.runtime_data
+    for w in (2000.0, 1500.0):  # big daytime dryback, no night value yet
+        hass.states.async_set(WEIGHT, str(w))
+        await _tick(hass, freezer, 30)
+    assert c.data["dryback_pct"] > 0
+    assert _sensor(hass, entry, "dryback_status").state == "day"
+    assert not any(a["source"] == "dryback_status" for a in c.data["alerts"])
+    # a measured night value (P3 at the first shot) is judged
+    c.state["p3_history"] = [{"date": "2026-12-08", "dryback": 5.0}]
+    await _tick(hass, freezer, 30)
+    assert _sensor(hass, entry, "dryback_status").state == "low"

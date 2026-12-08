@@ -27,7 +27,7 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
 - **Automatic irrigation (steering core):** switch *Automatic irrigation* (default off) lets
   the integration drive the pump itself, following the Athena precision strategy:
   stretch W1–4 generative, bulk vegetative, finish = last 2 weeks (EC vegetative, dryback
-  generative). P0 until lights-on + 1 h (earlier if P0 dryback > 5 %), P1 shots of 3 % every
+  generative). P0 until lights-on + 1 h, stretch + 2 h (earlier if P0 dryback > 5 %), P1 shots of 3 % every
   20 min until FC + runoff (vegetative) or up to FC (generative), P2 holds the peak (shot when
   3 % below it, size = measured dryback, 1–6 %; veg only above 20 %), the last shot is planned
   from the measured day/night/P0 dryback rates (3-day mean, max ±15 min per day) so the P3
@@ -35,7 +35,13 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
   (dryback > target max + 10 % or below the wilting weight, also at night), P1 delay of up to
   4 h when the substrate is still wet, no single shot above 6 %. The flow per pot is learned
   from the weight rise of shots. Needs a calibrated field capacity and dry weight. Disable the
-  `dryback_irrigation` blueprint when the automatic is on.
+  `dryback_irrigation` blueprint when the automatic is on. Stretch starts P1 at lights-on
+  + 2 h (CCI, inside Athena's 30 min–2 h).
+- **Climate automation:** switch *Climate automation* (default off) drives heater, cooler,
+  humidifier, dehumidifier, exhaust and humidifier fan from the phase bands (dead band,
+  temperature before humidity, VPD as outer check, CCI night drop from bulk on, heater
+  boost and "water less" on persistent low VPD, compressor/lock/tank/run-on protections,
+  safe state on sensor loss). Replaces the `vpd_climate_control` blueprint — do not run both.
 - **Field Capacity (hybrid):** automatic daily peak + optional manual calibration
   (field capacity / dry weight) for true substrate water content
 - **PPFD without a PAR sensor:** estimate from light brightness % with a one-time

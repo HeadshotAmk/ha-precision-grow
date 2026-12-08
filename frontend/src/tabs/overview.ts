@@ -42,13 +42,20 @@ export function drybackReading(c: Ctx): Tpl {
   const u = c.t.ui;
   const band = c.band("dryback_p3");
   const last = c.grow.history?.day?.p3_dryback ?? c.num("p3_dryback");
+  // The P3 band judges only the night dryback (measured at lights-on). The
+  // live value is shown against it for orientation, never as "below target".
+  const lightOn = c.state("light_elapsed_pct")?.attributes.light_on;
+  const night = lightOn === false || (lightOn == null && c.state("dryback_status")?.state === "waiting");
+  const steer = c.state("steering_status")?.state;
   const sub = [
-    band ? fill(u.target_band, { lo: c.number(band[0], 0), hi: c.number(band[1], 0), unit: "%" }) : "",
-    last != null ? `${c.t.p3_dryback} ${c.number(last, 1)} %` : "",
+    band ? fill(u.night_target, { lo: c.number(band[0], 0), hi: c.number(band[1], 0) }) : "",
+    last != null ? fill(u.last_night, { v: c.number(last, 1) }) : "",
   ].filter(Boolean).join(" · ");
   return c.reading({
     key: "dryback_pct", label: u.dryback_now, value: c.num("dryback_pct"), unit: "%", band, sub,
-    status: mapStatus(c, "dryback_status"),
+    neutral: true,
+    word: night ? u.dryback_night : u.dryback_day,
+    status: steer === "wilting" ? "critical" : undefined,
     missing: uncalibrated(c) || c.num("dryback_pct") === null
       ? { title: u.missing_calibration, hint: u.missing_calibration_hint, tab: "settings" } : null,
   });

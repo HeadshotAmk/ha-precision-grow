@@ -16,7 +16,7 @@ export function irrigationHistory(c: { grow: { entities: Record<string, string>;
 
 let selectedPot = 0;
 
-function toggle(c: Ctx, key: string, label: string, extra: Tpl = nothing): Tpl {
+export function toggle(c: Ctx, key: string, label: string, extra: Tpl = nothing): Tpl {
   const id = c.grow.entities[key];
   const st = id ? c.hass.states[id] : undefined;
   if (!id || !st) return nothing;

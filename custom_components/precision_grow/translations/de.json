@@ -121,7 +121,9 @@
           "device_pump": "Irrigation pump",
           "device_light": "Light",
           "device_exhaust": "Exhaust fan",
-          "device_co2_valve": "CO2 valve"
+          "device_co2_valve": "CO2 valve",
+          "device_humidifier_fan": "Befeuchter-Lüfter (Nachlauf nach dem Befeuchter)",
+          "sensor_humidifier_tank_empty": "Befeuchter-Tank leer (Binärsensor, an = leer)"
         }
       },
       "power": {
@@ -158,10 +160,27 @@
           "pot4_weight": "Wägezelle Topf 4"
         }
       },
+      "devices": {
+        "title": "Geräte zuordnen (alle optional)",
+        "description": "Geräte für die Klimaautomatik und die Bewässerung. Leere Felder werden entfernt.",
+        "data": {
+          "device_heater": "Heizung",
+          "device_cooler": "Kühlung",
+          "device_humidifier": "Luftbefeuchter",
+          "device_dehumidifier": "Luftentfeuchter",
+          "device_humidifier_fan": "Befeuchter-Lüfter (Nachlauf nach dem Befeuchter)",
+          "sensor_humidifier_tank_empty": "Befeuchter-Tank leer (Binärsensor, an = leer)",
+          "device_pump": "Bewässerungspumpe",
+          "device_light": "Licht",
+          "device_exhaust": "Abluft / Aktivkohlefilter",
+          "device_co2_valve": "CO2-Ventil"
+        }
+      },
       "init": {
         "title": "Precision Grow options",
         "menu_options": {
           "general": "General settings",
+          "devices": "Geräte (Heizung, Befeuchter, Abluft …)",
           "pots": "Töpfe und Wägezellen",
           "targets": "Edit phase targets"
         }
@@ -310,9 +329,12 @@
       "vpd_status": { "name": "VPD status", "state": { "optimal": "Optimal", "high": "Too high", "low": "Too low" } },
       "dli": { "name": "DLI" },
       "dli_status": { "name": "DLI status", "state": { "optimal": "Optimal", "high": "Too high", "low": "Too low" } },
+      "climate_status": { "name": "Klimaautomatik-Status", "state": { "off": "Aus", "ok": "OK", "heating": "Heizt", "cooling": "Kühlt", "venting": "Lüftet", "dehumidifying": "Entfeuchtet", "humidifying": "Befeuchtet", "night_cooling": "Kühlt für die Nacht ab", "too_warm_no_cooling": "Zu warm, keine Kühlung", "too_cold_no_heater": "Zu kalt, keine Heizung", "too_humid_no_device": "Zu feucht, kein Gerät", "too_dry_no_device": "Zu trocken, kein Befeuchter", "humidifier_tank_empty": "Befeuchter-Tank leer", "water_less": "VPD niedrig: weniger gießen", "sensor_error": "Sensorfehler" } },
+      "climate_temp_target": { "name": "Klima-Zieltemperatur" },
+      "climate_rh_target": { "name": "Klima-Zielfeuchte" },
       "co2_status": { "name": "CO2 status", "state": { "optimal": "Optimal", "high": "Too high", "low": "Too low" } },
       "dryback_pct": { "name": "Dryback" },
-      "dryback_status": { "name": "Dryback status", "state": { "optimal": "Optimal", "high": "Too dry", "low": "Too wet" } },
+      "dryback_status": { "name": "Dryback-Status", "state": { "optimal": "Optimal", "high": "Zu trocken", "low": "Zu nass", "day": "Tag (Bewertung nachts)", "waiting": "Warte auf Nachtwert" } },
       "dryback_rate": { "name": "Dryback rate" },
       "transpiration_rate": { "name": "Transpiration rate" },
       "p_phase": { "name": "P phase", "state": { "P0": "P0 bis erster Shot", "P1": "P1 Aufbau", "P2": "P2 Halten", "P3": "P3 Rücktrocknung" } },
@@ -365,6 +387,7 @@
       "irrigation_locked": { "name": "Irrigation locked" }
     },
     "switch": {
+      "climate_automation": { "name": "Klimaautomatik" },
       "irrigation_enabled": { "name": "Irrigation enabled" },
       "auto_irrigation": { "name": "Automatische Bewässerung" }
     },
@@ -377,6 +400,13 @@
       "compare_b": { "name": "Compare B" }
     },
     "number": {
+      "night_temp_drop": { "name": "Nachtabsenkung Temperatur (-1 = Phasenvorgabe)" },
+      "exhaust_on_min": { "name": "Abluft Mindestlaufzeit pro Zyklus" },
+      "exhaust_period_min": { "name": "Abluft Mindestzyklus (0 = aus)" },
+      "dehumidifier_min_run_min": { "name": "Entfeuchter Mindestlaufzeit" },
+      "dehumidifier_min_pause_min": { "name": "Entfeuchter Mindestpause" },
+      "humidifier_lockout_min": { "name": "Befeuchter-Sperre nach Entfeuchter" },
+      "humidifier_fan_run_on_min": { "name": "Befeuchter-Lüfter Nachlauf" },
       "tap_water_ec": { "name": "Leitungswasser-EC" },
       "tap_hardness_dh": { "name": "Wasserhärte Leitungswasser" },
       "final_flush_days": { "name": "Tage Endspülung" },
