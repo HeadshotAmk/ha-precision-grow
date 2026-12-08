@@ -20,6 +20,10 @@ blueprint:
         entity:
           filter:
             - domain: [light]
+    b_seedling:
+      name: Brightness seedling (%)
+      default: 40
+      selector: { number: { min: 0, max: 100, step: 5, unit_of_measurement: "%", mode: slider } }
     b_clone:
       name: Brightness clone (%)
       default: 40
@@ -51,6 +55,7 @@ variables:
   light: !input light
   phase_sensor: !input phase_sensor
   brightness_map:
+    seedling: !input b_seedling
     clone: !input b_clone
     veg: !input b_veg
     stretch: !input b_stretch

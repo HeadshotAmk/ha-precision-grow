@@ -51,6 +51,7 @@ from .const import (
     CONF_NUTRIENT_PRESET,
     CONF_PHOTOPERIOD,
     CONF_PLANT_TYPE,
+    CONF_PROPAGATION,
     CONF_POWER_ENTITIES,
     CONF_POWER_PRICE,
     CONF_SENSOR_BRIGHTNESS,
@@ -109,14 +110,12 @@ from .const import (
     NUTRIENT_PROFILES,
     PHASE_BRIGHTNESS,
     PHASE_BULK,
-    PHASE_CLONE,
     PHASE_DEFAULT_DAYS,
     PHASE_DRYING,
     PHASE_RIPEN,
     PHASE_STRETCH,
     PHASE_TARGETS,
     PHASE_VEG,
-    RIPEN_LEAD_DAYS,
     RESERVOIR_CRITICAL_PCT,
     RESERVOIR_LOW_PCT,
     TEXT_DIARY_COMMENT,
@@ -139,7 +138,7 @@ from .const import (
     resolve_pot_index,
     wilt_weight_key,
 )
-from . import nutrients, rootzone, steering
+from . import nutrients, phase_flow, rootzone, steering
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -259,6 +258,15 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "phase_override": None,      # derived phase when the user overrode the flower phase
             # Flush programme (nutrients.flush_step): runoff per pot from shot - weight gain
             "flush": {"active": False, "status": "idle"},
+            # Phase automation (phase_flow.py): push dedupe keys survive restarts
+            "phase_change_auto": False,  # last phase change was automatic
+            "phase_notify": None,        # {key, phase, climate, stage, dose} of the last phase push
+            "flower_switch_notified": None,  # phase_flow.flower_switch_key of the last 12/12 push
+            "short_day_notified": False, # 12/12 detected push sent (reset when it clears)
+            "harvest_notified": None,    # flower_days of the last harvest push
+            "light_meter": None,         # phase_flow.light_meter_step state
+            "light_meter_ts": None,      # ISO timestamp of the last light meter sample
+            "light_hours_measured": None,  # light-on hours of the last fully sampled day
         }
 
     # ------------------------------------------------------------------ #
@@ -268,7 +276,15 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         stored = await self._store.async_load()
         if stored:
             self.state.update(stored)
-        elif self.state.get("phase") == PHASE_VEG:
+            return
+        # New grow: seed -> seedling, clone -> clone; plants older than the
+        # start phase start in veg (phase_flow.initial_phase)
+        propagation = self.entry.data.get(CONF_PROPAGATION)
+        start = phase_flow.start_phase(propagation)
+        self.state["phase"] = phase_flow.initial_phase(
+            propagation, self._day_total(), self._phase_days(start)
+        )
+        if self.state["phase"] == PHASE_VEG:
             # New grow in veg = freshly potted: first dryback 50 % (R25)
             self.state["veg_first_dryback_pending"] = True
 
@@ -1100,7 +1116,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "Runoff pH below feed pH: root zone too wet (dryback target raised)",
                 "root_zone_wet")
         if data.get("flower_switch_due"):
-            add("info", "flower_switch", "12/12 flower switch due", "flower_switch_due")
+            add("info", "flower_switch", "Switch to 12/12 possible", "flower_switch_due")
+        if data.get("short_day_detected"):
+            add("info", "flower_switch", "12/12 detected – flowering started? Confirm the switch",
+                "short_day_detected", {"hours": data.get("short_day_hours")})
         if data.get("phase_switch_due"):
             add(
                 "info",
@@ -1162,27 +1181,17 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return int(overrides.get(phase, PHASE_DEFAULT_DAYS.get(phase, 0)) or 0)
 
     def _phase_switch_info(self) -> tuple[bool, str | None, str | None]:
-        """Athena-style phase-switch reminder (veg uses the flower-switch flow).
+        """Remaining manual phase-switch reminders: harvest due and drying done.
 
-        Returns (due, next_phase, reason).
+        seedling/clone -> veg and stretch -> bulk -> ripen switch automatically
+        (phase_flow.auto_transition, steering.follow_phase); veg -> flower uses
+        the flower-switch flow. Returns (due, next_phase, reason).
         """
         phase = self.phase
         day = self._day_in_phase()
         target = self._phase_days(phase)
-        if phase == PHASE_CLONE and target and day >= target:
-            return True, PHASE_VEG, f"Rooting done (day {day}/{target})"
-        if phase == PHASE_STRETCH and target and day >= target:
-            return True, PHASE_BULK, f"Stretch complete (day {day}/{target})"
         flower_day = self._flower_day()
         flower_total = int(self._opt(CONF_FLOWER_DAYS, 63) or 63)
-        if (
-            phase == PHASE_BULK
-            and flower_day is not None
-            and flower_day >= flower_total - RIPEN_LEAD_DAYS
-        ):
-            return True, PHASE_RIPEN, (
-                f"Final {RIPEN_LEAD_DAYS} days (flower day {flower_day}/{flower_total})"
-            )
         if phase == PHASE_RIPEN and flower_day is not None and flower_day >= flower_total:
             return True, PHASE_DRYING, f"Harvest due (flower day {flower_day}/{flower_total})"
         if phase == PHASE_DRYING and target and day >= target:
@@ -1391,8 +1400,158 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.info("%s: phase follows the flower day: %s -> %s",
                          self.entry.title, stored, phase)
             self._apply_phase(phase)
+            self.state["phase_change_auto"] = True
             self._grow_log_event("phase", f"Phase switched automatically: {stored} -> {phase}")
             self.hass.async_create_task(self.async_save_state())
+
+    def _is_auto(self) -> bool:
+        return self.entry.data.get(CONF_PLANT_TYPE) == "auto"
+
+    def _auto_advance_phase(self) -> None:
+        """seedling/clone -> veg after the phase days, autoflower veg -> flower after veg days."""
+        stored = self.phase
+        nxt = phase_flow.auto_transition(
+            stored,
+            self._day_in_phase(),
+            self._phase_days(stored),
+            self._is_auto(),
+            self._day_total(),
+            self.effective_veg_days(),
+        )
+        if nxt is None:
+            return
+        _LOGGER.info("%s: automatic phase change %s -> %s", self.entry.title, stored, nxt)
+        self._apply_phase(nxt)
+        self.state["phase_change_auto"] = True
+        self.state["phase_override"] = None
+        self._grow_log_event("phase", f"Phase switched automatically: {stored} -> {nxt}")
+        self.hass.async_create_task(self.async_save_state())
+
+    # ------------------------------------------------------------------ #
+    # Phase automation pushes (phase_flow.py)
+    # ------------------------------------------------------------------ #
+    def _lang(self) -> str:
+        return phase_flow.lang_of(getattr(self.hass.config, "language", None))
+
+    def _save_soon(self) -> None:
+        """Persist push dedupe keys right away (a restart must not re-push)."""
+        self.hass.async_create_task(self.async_save_state())
+
+    def _update_light_meter(self, data: dict[str, Any]) -> None:
+        """Measured light hours per day (brightness entity) and the 12/12 detection."""
+        if self.entry.data.get(CONF_SENSOR_BRIGHTNESS):
+            br = self._brightness_pct()
+            now = dt_util.now()
+            minutes = None
+            last = self.state.get("light_meter_ts")
+            if last:
+                try:
+                    minutes = (now - datetime.fromisoformat(last)).total_seconds() / 60.0
+                except (ValueError, TypeError):
+                    minutes = None
+            meter, finished = phase_flow.light_meter_step(
+                self.state.get("light_meter"), now.date().isoformat(), minutes,
+                None if br is None else br > 0,
+            )
+            self.state["light_meter"] = meter
+            self.state["light_meter_ts"] = now.isoformat()
+            if finished is not None:
+                self.state["light_hours_measured"] = finished
+        measured = self.state.get("light_hours_measured")
+        data["light_hours_measured"] = measured
+        configured = self.effective_photoperiod(self.phase)
+        detected = phase_flow.short_day_detected(
+            self.phase, self._is_auto(), configured, measured
+        )
+        data["short_day_detected"] = detected
+        data["short_day_hours"] = (
+            round(min(h for h in (configured, measured) if h is not None and h > 0), 1)
+            if detected else None
+        )
+
+    def _phase_push_info(
+        self, growth: steering.GrowthPhase, info: nutrients.StageInfo
+    ) -> dict[str, Any]:
+        """Targets of the new phase for the phase-change push."""
+        mode = steering.steering_mode(growth.phase)
+        climate = self.phase_targets(growth.climate_phase)
+        first = None
+        if growth.phase == PHASE_VEG and self.state.get("veg_first_dryback_pending"):
+            first = steering.VEG_FIRST_DRYBACK_PCT
+        mix = None
+        if self.uses_calculator() and info.stage is not None:
+            try:
+                mix = nutrients.calculate_mix(
+                    1.0, info.stage, self.tap_ec(), self.tap_hardness(),
+                    dose_pct=info.dose_pct or 1.0, ec_per_mlpl=self.ec_per_mlpl()[0],
+                )
+            except ValueError:
+                mix = None
+        return {
+            "phase": self.phase,
+            "climate": growth.climate_phase,
+            "mode": mode.label if mode else None,
+            "dryback": self.phase_targets(growth.phase).get("dryback_p3"),
+            "first_dryback": first,
+            "climate_targets": {k: climate.get(k) for k in ("vpd", "temp_day", "rh")},
+            "stage": info.stage,
+            "dose": info.dose_pct,
+            "mix": mix,
+        }
+
+    def _phase_notifications(self, data: dict[str, Any], growth: steering.GrowthPhase) -> None:
+        """Push once per phase change, per 12/12 due date, 12/12 detection and harvest."""
+        lang, grow, eid = self._lang(), self.entry.title, self.entry.entry_id
+        info = self.nutrient_stage()
+        key = phase_flow.phase_key(self.phase, growth.climate_phase)
+        cur = {
+            "key": key, "phase": self.phase, "climate": growth.climate_phase,
+            "stage": info.stage, "dose": info.dose_pct,
+        }
+        prev = self.state.get("phase_notify")
+        if not prev:
+            # First run (new grow or update from < 0.8.0): no push for the current phase
+            self.state["phase_notify"] = cur
+            self._save_soon()
+        elif prev.get("key") != key:
+            changed = (prev.get("stage"), prev.get("dose")) != (info.stage, info.dose_pct)
+            title, msg = phase_flow.phase_change_message(
+                lang, grow, prev, self._phase_push_info(growth, info),
+                bool(self.state.get("phase_change_auto")), changed,
+            )
+            self._notify(msg, title=title, notification_id=f"pg_phase_{eid}")
+            self.state["phase_notify"] = cur
+            self._save_soon()
+
+        if data.get("flower_switch_due"):
+            veg_days = self.effective_veg_days()
+            fkey = phase_flow.flower_switch_key(veg_days)
+            if self.state.get("flower_switch_notified") != fkey:
+                title, msg = phase_flow.flower_switch_message(
+                    lang, grow, self._day_total(), veg_days)
+                self._notify(msg, title=title, notification_id=f"pg_flower_switch_{eid}")
+                self.state["flower_switch_notified"] = fkey
+                self._save_soon()
+
+        if data.get("short_day_detected"):
+            if not self.state.get("short_day_notified"):
+                title, msg = phase_flow.short_day_message(
+                    lang, grow, float(data.get("short_day_hours") or 0))
+                self._notify(msg, title=title, notification_id=f"pg_short_day_{eid}")
+                self.state["short_day_notified"] = True
+                self._save_soon()
+        elif self.state.get("short_day_notified"):
+            self.state["short_day_notified"] = False
+            self._schedule_state_save()
+
+        if data.get("phase_switch_due") and data.get("phase_switch_to") == PHASE_DRYING:
+            total = int(self._opt(CONF_FLOWER_DAYS, 63) or 63)
+            if self.state.get("harvest_notified") != total:
+                title, msg = phase_flow.harvest_message(
+                    lang, grow, int(self._flower_day() or 0), total)
+                self._notify(msg, title=title, notification_id=f"pg_harvest_{eid}")
+                self.state["harvest_notified"] = total
+                self._save_soon()
 
     def _compute_pots(self, data: dict[str, Any]) -> None:
         """Per-pot readings (weight, dryback, runoff today) and the median runoff."""
@@ -2060,6 +2219,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _compute_data(self) -> dict[str, Any]:
         data: dict[str, Any] = {}
+        self._auto_advance_phase()
         self._auto_follow_phase()
         phase = self.state["phase"]
         growth = self.growth()
@@ -2244,7 +2404,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["flower_switch_due"] = self._flower_switch_due()
         data["veg_days_effective"] = self.effective_veg_days()
 
-        # Phase-switch reminder (Athena schedule, all phases except veg)
+        # Phase-switch reminder (harvest due, drying done)
         due, to_phase, reason = self._phase_switch_info()
         data["phase_switch_due"] = due
         data["phase_switch_to"] = to_phase
@@ -2305,6 +2465,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # --- Flush programme (replaces the normal plan while active) ---
         await self._async_flush_step(data)
         data["flush"] = dict(self._flush_state())
+
+        # --- Phase automation pushes (phase change, 12/12, harvest) ---
+        self._update_light_meter(data)
+        self._phase_notifications(data, growth)
 
         # --- Alert aggregation ---
         alert_level, alerts = self._collect_alerts(data)
@@ -2408,6 +2572,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_set_phase(self, phase: str, auto: bool = False) -> None:
         """Set the growth phase; a manual flower phase overrides until the next boundary."""
         self._apply_phase(phase)
+        self.state["phase_change_auto"] = bool(auto)
         if not auto:
             derived = self._flower_phase_derived(phase)
             self.state["phase_override"] = derived if derived and derived != phase else None
@@ -2430,8 +2595,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             log[-1]["phase"] = phase  # several changes on one day: keep the last
         else:
             log.append({"phase": phase, "date": today})
-        if phase == PHASE_VEG and self.state.get("phase") == PHASE_CLONE:
-            # Clone -> veg = potted up: first dryback 50 % (R25, Athena S. 35)
+        if phase_flow.first_dryback_after(self.state.get("phase"), phase):
+            # Seedling/clone -> veg = potted up: first dryback 50 % (R25, Athena S. 35)
             self.state["veg_first_dryback_pending"] = True
         self.state["phase"] = phase
         self.state["phase_changed_date"] = today

@@ -229,7 +229,7 @@
     },
     "phase": {
       "options": {
-        "clone": "Clone", "veg": "Veg", "stretch": "Stretch",
+        "seedling": "Seedling", "clone": "Clone", "veg": "Veg", "stretch": "Stretch",
         "bulk": "Bulk", "ripen": "Ripen", "drying": "Drying"
       }
     },
@@ -338,7 +338,7 @@
       "ec": { "name": "EC" },
       "ph": { "name": "pH" },
       "water_temp": { "name": "Water temperature" },
-      "phase": { "name": "Phase", "state": { "clone": "Clone", "veg": "Veg", "stretch": "Stretch", "bulk": "Bulk", "ripen": "Ripen", "drying": "Drying" } },
+      "phase": { "name": "Phase", "state": { "seedling": "Seedling", "clone": "Clone", "veg": "Veg", "stretch": "Stretch", "bulk": "Bulk", "ripen": "Ripen", "drying": "Drying" } },
       "day_total": { "name": "Day total" },
       "day_in_phase": { "name": "Day in phase" },
       "week_in_phase": { "name": "Week in phase" },
@@ -372,7 +372,7 @@
       "lights_on": { "name": "Lights on" }
     },
     "select": {
-      "phase": { "name": "Phase", "state": { "clone": "Clone", "veg": "Veg", "stretch": "Stretch", "bulk": "Bulk", "ripen": "Ripen", "drying": "Drying" } },
+      "phase": { "name": "Phase", "state": { "seedling": "Seedling", "clone": "Clone", "veg": "Veg", "stretch": "Stretch", "bulk": "Bulk", "ripen": "Ripen", "drying": "Drying" } },
       "compare_a": { "name": "Compare A" },
       "compare_b": { "name": "Compare B" }
     },

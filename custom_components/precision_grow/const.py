@@ -178,6 +178,7 @@ PHOTO_TARGETS: Final = ["ha_media", "synology", "webdav"]
 # --------------------------------------------------------------------------- #
 # Growth phases
 # --------------------------------------------------------------------------- #
+PHASE_SEEDLING: Final = "seedling"
 PHASE_CLONE: Final = "clone"
 PHASE_VEG: Final = "veg"
 PHASE_STRETCH: Final = "stretch"
@@ -186,6 +187,7 @@ PHASE_RIPEN: Final = "ripen"
 PHASE_DRYING: Final = "drying"
 
 PHASES: Final = [
+    PHASE_SEEDLING,
     PHASE_CLONE,
     PHASE_VEG,
     PHASE_STRETCH,
@@ -197,10 +199,11 @@ PHASES: Final = [
 # Irrigation phases (daily cycle)
 P_PHASES: Final = ["P0", "P1", "P2", "P3"]
 
-# Default phase durations (days) for the phase-switch reminder (Athena-style
-# schedule). veg is handled separately via veg_days + flower-switch confirm.
-# Override per grow via options["phase_days"][phase].
+# Default phase durations (days). seedling/clone -> veg switches automatically
+# after these days (phase_flow.auto_transition); veg is handled via veg_days +
+# flower-switch confirm. Override per grow via options["phase_days"][phase].
 PHASE_DEFAULT_DAYS: Final = {
+    PHASE_SEEDLING: 14,  # own estimate: ~2 weeks until the seedling is potted up
     PHASE_CLONE: 14,
     PHASE_STRETCH: 28,  # plan decision: stretch = flower W1-4 (Athena S. 40 table)
     PHASE_DRYING: 14,
@@ -209,6 +212,7 @@ RIPEN_LEAD_DAYS: Final = 14  # ripen = last N days of flowering (plan: finish = 
 
 # Recommended brightness per phase (%) — defaults for the auto-dim blueprint
 PHASE_BRIGHTNESS: Final = {
+    PHASE_SEEDLING: 40,
     PHASE_CLONE: 40,
     PHASE_VEG: 70,
     PHASE_STRETCH: 85,
@@ -225,6 +229,17 @@ PHASE_BRIGHTNESS: Final = {
 # band (Athena S. 39/S. 40). Steering details live in steering.py.
 # --------------------------------------------------------------------------- #
 PHASE_TARGETS: Final = {
+    # Seedling: same climate and dryback as clones (Athena gives no own seedling
+    # table; own decision), no CO2 target, small manual shots (not steered).
+    PHASE_SEEDLING: {
+        "temp_day": (23.0, 26.0),
+        "temp_night_offset": 0.0,
+        "rh": (65.0, 75.0),
+        "vpd": (0.8, 1.0),
+        "ppfd": (100, 150),
+        "dryback_p3": (30.0, 35.0),
+        "co2": None,
+    },
     PHASE_CLONE: {
         "temp_day": (23.0, 26.0),
         "temp_night_offset": 0.0,
@@ -348,6 +363,7 @@ RUNOFF_TARGET_GEN_PCT: Final = (1, 7)    # Athena S. 40: 1-7 % of the substrate 
 NUTRIENT_PROFILES: Final = {
     "lucas_coco": {
         "ph_by_phase": {
+            PHASE_SEEDLING: 5.8,
             PHASE_CLONE: 5.8,
             PHASE_VEG: 5.8,
             PHASE_STRETCH: 6.0,
@@ -361,6 +377,7 @@ NUTRIENT_PROFILES: Final = {
     },
     "lucas_hydro": {
         "ph_by_phase": {
+            PHASE_SEEDLING: 5.6,
             PHASE_CLONE: 5.6,
             PHASE_VEG: 5.6,
             PHASE_STRETCH: 5.8,
@@ -374,6 +391,7 @@ NUTRIENT_PROFILES: Final = {
     },
     "ironhead_gh_coco": {
         "ph_by_phase": {
+            PHASE_SEEDLING: 5.8,
             PHASE_CLONE: 5.8,
             PHASE_VEG: 5.8,
             PHASE_STRETCH: 6.0,

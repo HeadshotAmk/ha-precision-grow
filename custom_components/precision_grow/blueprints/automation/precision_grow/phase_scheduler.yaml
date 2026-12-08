@@ -4,7 +4,7 @@ blueprint:
     Keeps the light in sync with the photoperiod (switch follows the light_on
     status of the integration) and can optionally switch automatically from veg
     to flower (stretch) once the vegetation time is reached.
-    Finer phase changes (stretch->bulk->ripen) stay manual on purpose.
+    Stretch->bulk->ripen follow the flower day in the integration itself (since 0.8.0).
   domain: automation
   author: HeadshotAmk
   input:

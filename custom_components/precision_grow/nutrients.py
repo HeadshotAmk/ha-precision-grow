@@ -27,6 +27,7 @@ from typing import Any
 # --------------------------------------------------------------------------- #
 # Phases (same strings as const.PHASE_*)
 # --------------------------------------------------------------------------- #
+PHASE_SEEDLING = "seedling"
 PHASE_CLONE = "clone"
 PHASE_VEG = "veg"
 PHASE_STRETCH = "stretch"
@@ -47,7 +48,8 @@ RECIPES_ML_PER_GAL: dict[str, dict[str, float]] = {
     STAGE_VEG: {"micro": 6.0, "bloom": 9.0, "calmag": 1.5},
     STAGE_BLOOM: {"micro": 4.0, "bloom": 10.0, "calmag": 1.5},
 }
-CLONE_DOSE_PCT = 0.5            # task decision: clones/seedlings get the veg recipe at 50 %
+CLONE_DOSE_PCT = 0.5            # task decision: clones get the veg recipe at 50 %
+SEEDLING_DOSE_PCT = 0.35        # own estimate (25-50 % range): seedlings get the veg recipe at 35 %
 DEFAULT_FINAL_FLUSH_DAYS = 7    # own default: last 7 days of flower
 FINAL_FLUSH_TARGET_EC = (0.0, 1.0)  # Athena: final flush feed EC 0-1 mS
 
@@ -135,9 +137,11 @@ def nutrient_stage(
 ) -> StageInfo:
     """Stage from phase and flower day.
 
-    clone -> veg at 50 %; veg -> veg; stretch/bulk/ripen -> bloom; the last
+    seedling -> veg at 35 %; clone -> veg at 50 %; veg -> veg; stretch/bulk/ripen -> bloom; the last
     ``final_flush_days`` of flower (0 = off) -> final_flush; drying -> None.
     """
+    if phase == PHASE_SEEDLING:
+        return StageInfo(STAGE_VEG, SEEDLING_DOSE_PCT)
     if phase == PHASE_CLONE:
         return StageInfo(STAGE_VEG, CLONE_DOSE_PCT)
     if phase == PHASE_VEG:

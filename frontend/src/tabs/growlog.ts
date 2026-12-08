@@ -5,7 +5,7 @@ import { onSubmit } from "./common";
 
 const DAY_MS = 86400 * 1000;
 const PHASE_COLORS: Record<string, string> = {
-  clone: "#90caf9", veg: "#81c784", stretch: "#fff176", bulk: "#ffb74d", ripen: "#e57373", drying: "#a1887f",
+  seedling: "#b2dfdb", clone: "#90caf9", veg: "#81c784", stretch: "#fff176", bulk: "#ffb74d", ripen: "#e57373", drying: "#a1887f",
 };
 
 function dayStart(iso: string): number {

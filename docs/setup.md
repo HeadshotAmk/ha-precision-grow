@@ -68,14 +68,31 @@ the Settings tab:
 PPFD is then estimated as `PPFD@100% × brightness% × (cal_distance / current_distance)²`.
 Alternatively set **PPFD manual**. Priority: real PAR sensor → estimate → manual.
 
-## 6. Regular vs autoflower & the 12/12 switch
+## 6. Phase automation, regular vs autoflower & the 12/12 switch
 
-- **Autoflower:** the photoperiod stays constant; the plant flowers by age.
+- **Start phase:** *seed* starts in **seedling**, *clone* in **clone** (both 14 days by
+  default, `phase_days` in the options). Plants entered older than that start in veg.
+  Seedling: clone-like climate (VPD 0.8–1.0), P3 dryback 30–35 %, no automatic shots,
+  nutrient calculator at 35 % of the veg recipe (own estimate).
+- **Seedling/clone → veg** switches automatically after the phase days and arms the 50 %
+  first dryback after potting up. Undo: `precision_grow.set_phase` with the old phase
+  (the phase days then start again).
+- **Flower phases** stretch → bulk → ripen follow the flower day automatically.
+- **Autoflower:** the photoperiod stays constant; flowering (stretch) starts automatically
+  after the veg days.
 - **Regular:** when the configured veg time is reached, `binary_sensor.<grow>_flower_switch_due`
-  turns on and a reminder appears. Nothing switches automatically — you **confirm** the
-  switch to flowering or **postpone** it by the configured number of days (Settings →
-  *Flower postpone (days)*). Use the `flower_switch_reminder` blueprint for push +
-  banner with actionable buttons.
+  turns on, the alert *Switch to 12/12 possible* stays in the panel and one push is sent.
+  Nothing switches on time alone — you **confirm** the switch to flowering or **postpone**
+  it by the configured number of days (Settings → *Flower postpone (days)*); after a
+  postpone the push repeats once when the new date is reached.
+- **12/12 detection:** if the veg photoperiod is set to ≤ 13 h, or the mapped brightness
+  entity measured ≤ 13 h of light on the last fully sampled day, an alert and one push
+  *12/12 detected – flowering started?* appear. The phase only changes after you confirm.
+- **Pushes** (to the notify target from the options, in the HA language de/en): one per
+  phase or climate-phase change (old → new phase, steering mode, P3 dryback band, VPD/
+  temperature/RH targets, nutrient stage and mix per litre when it changed), one per 12/12
+  due date, one for *harvest due*. They are stored in the grow state and not repeated
+  after a restart. Drying done stays a panel reminder.
 
 ## 7. ESPHome (optional reference hardware)
 
@@ -154,7 +171,7 @@ What happens automatically (water levers first, the feed EC is never changed):
 Set once in the *Nutrients* tab: **tap water EC** (measure it, default 0.5) and, if known,
 the **tap hardness** in °dH (0 = unknown). Everything else is automatic:
 
-- **Stage:** clone = veg recipe at 50 %, veg = veg recipe, flower = bloom recipe, the last
+- **Stage:** seedling = veg recipe at 35 % (own estimate), clone = veg recipe at 50 %, veg = veg recipe, flower = bloom recipe, the last
   *final flush days* (default 7, 0 = off) = no Micro/Bloom, CalMag only, feed EC 0–1 mS.
 - **Doses** (Ironhead, mL/L): veg Micro 1.59 / Bloom 2.38 / CalMag 0.40, bloom 1.06 / 2.64 /
   0.40. CalMag by hardness: < 5 °dH full, 5–10 °dH half, > 10 °dH none.

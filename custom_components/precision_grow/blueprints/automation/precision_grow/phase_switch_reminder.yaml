@@ -1,11 +1,11 @@
 blueprint:
   name: "Precision Grow: Phase switch reminder"
   description: >-
-    Notifies when the current grow phase has reached its target length
-    (Athena-style schedule: clone 14 d, stretch 21 d, ripen = last 14 flower
-    days, drying 14 d). Shows the recommended next phase; switch via the
-    "Advance phase" button or the phase select. Veg -> flower has its own
-    confirm/postpone workflow (flower switch reminder blueprint).
+    Notifies when harvest is due (end of the flower days) or drying is done.
+    Since 0.8.0 seedling/clone -> veg and stretch -> bulk -> ripen switch
+    automatically and push on their own (notify target in the options).
+    Switch via the "Advance phase" button or the phase select. Veg -> flower
+    has its own confirm/postpone workflow (flower switch reminder blueprint).
   domain: automation
   input:
     phase_switch_sensor:

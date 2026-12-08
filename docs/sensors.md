@@ -85,7 +85,7 @@ device name + entity name (examples below use the `grow1` prefix).
 ### Growth & light
 | Entity | Unit | Notes |
 |---|---|---|
-| `phase` | enum | clone / veg / stretch / bulk / ripen / drying |
+| `phase` | enum | seedling / clone / veg / stretch / bulk / ripen / drying |
 | `day_total` | d | days since start |
 | `day_in_phase` / `week_in_phase` | d / # | since last phase change |
 | `flower_day` | d | since entering stretch |
@@ -107,7 +107,7 @@ device name + entity name (examples below use the `grow1` prefix).
 ## Binary sensors
 | Entity | Notes |
 |---|---|
-| `flower_switch_due` | on when a regular plant reached veg time and awaits the 12/12 confirm |
+| `flower_switch_due` | on when a regular plant reached veg time and awaits the 12/12 confirm ("12/12 switch possible", one push per due date) |
 | `flush_recommended` | on when the last 2 runoff logs call for a flush; attrs `reason`, `recipe` |
 
 ## Select

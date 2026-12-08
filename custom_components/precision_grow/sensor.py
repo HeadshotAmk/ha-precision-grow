@@ -21,6 +21,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import PrecisionGrowConfigEntry
+from .const import PHASES
 from .coordinator import PrecisionGrowCoordinator
 from .entity import PrecisionGrowEntity
 
@@ -213,7 +214,7 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         key="phase",
         translation_key="phase",
         device_class=SensorDeviceClass.ENUM,
-        options=["clone", "veg", "stretch", "bulk", "ripen", "drying"],
+        options=list(PHASES),
         icon="mdi:sprout",
         value_fn=lambda d: d.get("phase"),
     ),
