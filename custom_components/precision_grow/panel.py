@@ -112,6 +112,8 @@ def _grow_payload(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             for key in ("field_capacity", "dry_weight", "res_dist_empty", "res_dist_full")
         },
         "saturation_weight": coordinator.saturation_weight(),
+        # Multi-pot: names, readings and per-pot calibration
+        "pots": data.get("pots") or [],
     }
 
 

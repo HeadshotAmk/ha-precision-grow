@@ -12,6 +12,7 @@ from .const import (
     INPUT_HARVEST_WET,
     INPUT_RUNOFF_EC,
     INPUT_RUNOFF_PH,
+    INPUT_RUNOFF_POT,
     INPUT_RUNOFF_PPM,
     INPUT_RUNOFF_VOLUME,
     PHASES,
@@ -46,6 +47,7 @@ async def async_setup_entry(
             CompareGrowsButton(coordinator),
             ConfirmFlowerSwitchButton(coordinator),
             PostponeFlowerSwitchButton(coordinator),
+            TransplantedButton(coordinator),
         ]
     )
 
@@ -154,6 +156,7 @@ class SubmitRunoffButton(PrecisionGrowEntity, ButtonEntity):
             runoff_ph=float(nums.get(INPUT_RUNOFF_PH, 0) or 0),
             volume_ml=float(nums.get(INPUT_RUNOFF_VOLUME, 0) or 0) or None,
             ppm=float(nums.get(INPUT_RUNOFF_PPM, 0) or 0) or None,
+            pot=int(nums.get(INPUT_RUNOFF_POT, 1) or 1),
         )
 
 
@@ -317,3 +320,17 @@ class PostponeFlowerSwitchButton(PrecisionGrowEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         await self.coordinator.async_postpone_flower_switch()
+
+
+class TransplantedButton(PrecisionGrowEntity, ButtonEntity):
+    """Transplanted: veg waits for the first 50 % dryback (R25, Athena S. 35)."""
+
+    _attr_translation_key = "transplanted"
+    _attr_icon = "mdi:flower-pollen"
+
+    def __init__(self, coordinator: PrecisionGrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_transplanted"
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_mark_transplanted()

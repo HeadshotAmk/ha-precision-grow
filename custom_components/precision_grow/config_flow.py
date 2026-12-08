@@ -67,6 +67,10 @@ from .const import (
     CONF_STRAIN_TYPE,
     CONF_SUBSTRATE,
     CONF_TANK_VOLUME_L,
+    CONF_POTS,
+    MAX_POTS,
+    default_pot_name,
+    normalize_pots,
     CONF_THC,
     CONF_VEG_DAYS,
     CONF_FLOWER_DAYS,
@@ -188,7 +192,7 @@ def _sensor_schema(
 class PrecisionGrowConfigFlow(ConfigFlow, domain=DOMAIN):
     """6-step wizard."""
 
-    VERSION = 1
+    VERSION = 2  # 2: multi-pot (data["pots"]), see __init__.async_migrate_entry
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
@@ -263,6 +267,7 @@ class PrecisionGrowConfigFlow(ConfigFlow, domain=DOMAIN):
                 data[CONF_START_DATE] = (
                     date.today() - timedelta(days=age)
                 ).isoformat()
+                data[CONF_POTS] = normalize_pots(data)
                 return self.async_create_entry(
                     title=user_input[CONF_GROW_NAME],
                     data=data,
@@ -506,6 +511,16 @@ class PrecisionGrowConfigFlow(ConfigFlow, domain=DOMAIN):
                 if k not in {key for key, _ in _SENSOR_FIELDS}
             }
             data.update({k: v for k, v in user_input.items() if v not in (None, "")})
+            # Pot 1 follows the weight sensor; unmapping it removes all pots
+            pots = normalize_pots(dict(entry.data))
+            weight = data.get(CONF_SENSOR_WEIGHT)
+            if not weight:
+                pots = []
+            elif pots:
+                pots[0]["weight"] = weight
+            else:
+                pots = [{"name": default_pot_name(1), "weight": weight}]
+            data[CONF_POTS] = pots
             return self.async_update_reload_and_abort(entry, data=data)
         schema = _sensor_schema(
             entry.data.get(CONF_TANK_VOLUME_L, DEFAULT_TANK_VOLUME_L), dict(entry.data)
@@ -566,6 +581,7 @@ class PrecisionGrowConfigFlow(ConfigFlow, domain=DOMAIN):
             self._data[CONF_START_DATE] = (
                 date.today() - timedelta(days=age)
             ).isoformat()
+            self._data[CONF_POTS] = normalize_pots(self._data)
             return self.async_create_entry(
                 title=self._data.get(CONF_GROW_NAME, DEFAULT_NAME),
                 data=self._data,
@@ -585,7 +601,7 @@ class PrecisionGrowConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> PrecisionGrowOptionsFlow:
-        return PrecisionGrowOptionsFlow(config_entry)
+        return PrecisionGrowOptionsFlow()
 
 
 CONF_PHASE_TARGETS = "phase_targets"
@@ -612,15 +628,68 @@ def _num(min_v, max_v, step, unit):
 class PrecisionGrowOptionsFlow(OptionsFlow):
     """Optionen — Allgemein + Phasen-Zielwert-Editor."""
 
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        self.config_entry = config_entry
+    def __init__(self) -> None:
+        # HA (>= 2024.11) provides self.config_entry; setting it is deprecated.
         self._phase: str | None = None
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         return self.async_show_menu(
-            step_id="init", menu_options=["general", "targets"]
+            step_id="init", menu_options=["general", "pots", "targets"]
+        )
+
+    # ----- Pots (multi-pot: name + load cell per pot) --------------------- #
+    async def async_step_pots(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Map up to 4 pots. Pot 1 is the grow's weight sensor.
+
+        Pot order is the index of the per-pot calibration and logs, so keep
+        existing pots in place when adding new ones.
+        """
+        errors: dict[str, str] = {}
+        current = normalize_pots(dict(self.config_entry.data))
+        if user_input is not None:
+            pots: list[dict[str, Any]] = []
+            for i in range(1, MAX_POTS + 1):
+                weight = user_input.get(f"pot{i}_weight")
+                if not weight:
+                    continue
+                name = str(user_input.get(f"pot{i}_name") or "").strip()
+                pots.append({"name": name or default_pot_name(len(pots) + 1), "weight": weight})
+            weights = [p["weight"] for p in pots]
+            names = [p["name"].casefold() for p in pots]
+            if len(set(weights)) != len(weights):
+                errors["base"] = "duplicate_pot_sensor"
+            elif len(set(names)) != len(names):
+                errors["base"] = "duplicate_pot_name"
+            else:
+                data = dict(self.config_entry.data)
+                data[CONF_POTS] = pots
+                if pots:
+                    data[CONF_SENSOR_WEIGHT] = pots[0]["weight"]
+                else:
+                    data.pop(CONF_SENSOR_WEIGHT, None)
+                # Data change reloads the entry (update listener)
+                self.hass.config_entries.async_update_entry(self.config_entry, data=data)
+                return self.async_create_entry(title="", data=dict(self.config_entry.options))
+        fields: dict[Any, Any] = {}
+        for i in range(1, MAX_POTS + 1):
+            pot = current[i - 1] if i - 1 < len(current) else {}
+            fields[vol.Optional(
+                f"pot{i}_name",
+                description={"suggested_value": pot.get("name") or default_pot_name(i)},
+            )] = selector.TextSelector()
+            if pot.get("weight"):
+                marker = vol.Optional(
+                    f"pot{i}_weight", description={"suggested_value": pot["weight"]}
+                )
+            else:
+                marker = vol.Optional(f"pot{i}_weight")
+            fields[marker] = _entity(["sensor"])
+        return self.async_show_form(
+            step_id="pots", data_schema=vol.Schema(fields), errors=errors
         )
 
     # ----- Allgemeine Optionen ------------------------------------------- #

@@ -53,6 +53,11 @@ CONF_SENSOR_VWC: Final = "sensor_vwc"                    # substrate VWC % (TDR/
 CONF_SENSOR_SUBSTRATE_EC: Final = "sensor_substrate_ec"  # substrate bulk EC (mS/cm)
 CONF_SENSOR_SUBSTRATE_TEMP: Final = "sensor_substrate_temp"  # substrate temperature (°C)
 
+# Pots (multi-pot, config entry version 2): list of {"name", "weight"}; pot 1
+# mirrors CONF_SENSOR_WEIGHT so single-pot code paths keep working.
+CONF_POTS: Final = "pots"
+MAX_POTS: Final = 4
+
 # Step 4 — device mapping
 CONF_DEVICE_HEATER: Final = "device_heater"
 CONF_DEVICE_COOLER: Final = "device_cooler"
@@ -133,6 +138,7 @@ INPUT_RUNOFF_EC: Final = "runoff_ec_input"
 INPUT_RUNOFF_PH: Final = "runoff_ph_input"
 INPUT_RUNOFF_VOLUME: Final = "runoff_volume_input"
 INPUT_RUNOFF_PPM: Final = "runoff_ppm_input"
+INPUT_RUNOFF_POT: Final = "runoff_pot_input"  # 1-based pot index for the runoff form
 INPUT_HARVEST_WET: Final = "harvest_wet_input"
 INPUT_HARVEST_DRY: Final = "harvest_dry_input"
 INPUT_HARVEST_EXTRA: Final = "harvest_extra_input"
@@ -649,3 +655,68 @@ def tank_empty_lock_reason(state: str | None) -> str | None:
     if state == "off":
         return None
     return "reservoir_sensor_unavailable"
+
+
+def default_pot_name(index: int) -> str:
+    """Default name of pot ``index`` (1-based)."""
+    return f"Pot {index}"
+
+
+def wilt_weight_key(index: int) -> str:
+    """Number key of the wilting weight of pot ``index`` (pot 1 keeps the old key)."""
+    return NUM_WILT_WEIGHT if index <= 1 else f"{NUM_WILT_WEIGHT}_pot{index}"
+
+
+def normalize_pots(data: dict) -> list[dict]:
+    """Pot list of a config entry (version 1 entries: pot 1 = the weight sensor).
+
+    At most ``MAX_POTS`` pots; entries without a weight sensor are dropped,
+    names default to "Pot N". Pot 1 always follows ``sensor_weight`` when the
+    list is missing.
+    """
+    raw = data.get(CONF_POTS)
+    if not isinstance(raw, list) or not raw:
+        weight = data.get(CONF_SENSOR_WEIGHT)
+        raw = [{"name": default_pot_name(1), "weight": weight}] if weight else []
+    pots: list[dict] = []
+    for item in raw:
+        if not isinstance(item, dict) or not item.get("weight"):
+            continue
+        pots.append({
+            "name": str(item.get("name") or default_pot_name(len(pots) + 1)).strip()
+            or default_pot_name(len(pots) + 1),
+            "weight": item["weight"],
+        })
+        if len(pots) >= MAX_POTS:
+            break
+    return pots
+
+
+def migrate_entry_data_v1(data: dict) -> dict:
+    """Config entry data v1 -> v2: add the pot list (pot 1 = sensor_weight)."""
+    new = dict(data)
+    new[CONF_POTS] = normalize_pots(data)
+    return new
+
+
+def resolve_pot_index(value, names: list[str]) -> int | None:
+    """1-based pot index from an index (1..n) or a pot name (case-insensitive).
+
+    ``None``/empty means pot 1. Returns None for an unknown pot.
+    """
+    count = max(1, len(names))
+    if value is None or value == "":
+        return 1
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        idx = int(value)
+        return idx if 1 <= idx <= count and idx == value else None
+    text = str(value).strip()
+    if text.isdigit():
+        idx = int(text)
+        return idx if 1 <= idx <= count else None
+    for i, name in enumerate(names):
+        if name.strip().casefold() == text.casefold():
+            return i + 1
+    return None

@@ -139,11 +139,30 @@
     }
   },
   "options": {
+    "error": {
+      "duplicate_pot_sensor": "Each pot needs its own load cell.",
+      "duplicate_pot_name": "Pot names must be unique."
+    },
     "step": {
+      "pots": {
+        "title": "Pots",
+        "description": "Up to 4 pots, each with a name and its load cell. Pot 1 is the weight sensor of the grow. Keep the order of existing pots: calibration and logs belong to the pot position. Calibrate field capacity and dry weight again after adding a pot (the buttons calibrate all pots).",
+        "data": {
+          "pot1_name": "Pot 1 name",
+          "pot1_weight": "Pot 1 load cell",
+          "pot2_name": "Pot 2 name",
+          "pot2_weight": "Pot 2 load cell",
+          "pot3_name": "Pot 3 name",
+          "pot3_weight": "Pot 3 load cell",
+          "pot4_name": "Pot 4 name",
+          "pot4_weight": "Pot 4 load cell"
+        }
+      },
       "init": {
         "title": "Precision Grow options",
         "menu_options": {
           "general": "General settings",
+          "pots": "Pots and load cells",
           "targets": "Edit phase targets"
         }
       },
@@ -228,6 +247,51 @@
   },
   "entity": {
     "sensor": {
+      "substrate_ec_estimate": { "name": "Substrate EC estimate" },
+      "ec_ratio": { "name": "Runoff/feed EC ratio" },
+      "ec_ratio_status": {
+        "name": "EC ratio status",
+        "state": {
+          "optimal": "In target",
+          "high": "High",
+          "low": "Low"
+        }
+      },
+      "runoff_ph_delta": { "name": "Runoff pH delta" },
+      "runoff_ph_status": {
+        "name": "Runoff pH status",
+        "state": {
+          "ok": "OK",
+          "too_wet": "Root zone too wet"
+        }
+      },
+      "days_without_runoff": { "name": "Days without runoff" },
+      "steering_bias": {
+        "name": "Steering bias",
+        "state": {
+          "vegetative": "Vegetative (lower EC)",
+          "generative": "Generative (raise EC)",
+          "neutral": "Neutral"
+        }
+      },
+      "rootzone_recommendation": {
+        "name": "Root zone recommendation",
+        "state": {
+          "ok": "Nothing to do",
+          "log_runoff": "Log runoff per pot at the next refill",
+          "log_fresh_runoff": "Collect fresh runoff right after P2",
+          "no_runoff": "No runoff for 2+ days: shots raised",
+          "root_zone_wet": "Root zone too wet: dryback target raised",
+          "feed_ec_lower": "Feed EC lower by 0.2 at the next refill",
+          "feed_ec_higher": "Feed EC higher by 0.2 at the next refill",
+          "feed_ph_lower": "Feed pH lower by 0.2",
+          "feed_ph_higher": "Feed pH higher by 0.2"
+        }
+      },
+      "feed_ec": { "name": "Feed EC (last tank fill)" },
+      "pot_weight": { "name": "{pot} weight" },
+      "pot_dryback": { "name": "{pot} dryback" },
+      "pot_runoff_today": { "name": "{pot} runoff today" },
       "temperature": { "name": "Temperature" },
       "humidity": { "name": "Humidity" },
       "co2": { "name": "CO2" },
@@ -303,6 +367,8 @@
       "compare_b": { "name": "Compare B" }
     },
     "number": {
+      "wilt_weight_pot": { "name": "{pot} wilting weight (g)" },
+      "runoff_pot_input": { "name": "Runoff pot (input)" },
       "photoperiod": { "name": "Photoperiod (veg)" },
       "flower_photoperiod": { "name": "Photoperiod (flower)" },
       "leaf_offset": { "name": "Leaf temperature offset" },
@@ -329,6 +395,7 @@
       "wilt_weight": { "name": "Wilting weight (g)" }
     },
     "button": {
+      "transplanted": { "name": "Transplanted" },
       "advance_phase": { "name": "Advance phase" },
       "reset_dryback": { "name": "Reset dryback" },
       "calibrate_field_capacity": { "name": "Calibrate Field Capacity" },

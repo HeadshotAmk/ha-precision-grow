@@ -33,6 +33,17 @@ You first choose:
 6. **Power monitoring** — pick the power sensors to track energy/cost.
 7. **Storage** — photo target and the **media base path** (e.g. `/media/synology`).
 
+### Several pots (up to 4)
+
+The weight sensor of the wizard is pot 1. More pots: *Configure → Pots and load cells*,
+one name and one load cell per pot (one pump with drippers waters all pots). The
+steering uses the median pot, the safety (wilting point, emergency shot) the driest pot
+and the anti-drown lock the wettest pot. Keep the order of existing pots: calibration
+and logs belong to the pot position. Grows created before 0.6.0 are migrated
+automatically (config entry version 2: the weight sensor becomes pot 1, entity IDs stay).
+With more than one pot each pot gets its own weight, dryback and runoff-today sensor and
+a wilting-weight number.
+
 ## 4. Synology / media (diary photos, CSV, archive)
 
 To store diary photos, CSV exports and grow archives on your NAS (and keep the Pi small):
@@ -92,8 +103,9 @@ under Developer Tools → States.
 
 ## 10. Calibration checklist
 
-- **Field capacity:** water to runoff, let drain ~20–30 min, press *Calibrate Field Capacity*.
-- **Dry weight:** press *Calibrate Dry Weight* at your driest acceptable point →
+- **Field capacity:** water to runoff, let drain ~20–30 min, press *Calibrate Field Capacity*
+  (calibrates every pot at once).
+- **Dry weight:** press *Calibrate Dry Weight* at your driest acceptable point (all pots) →
   unlocks the relative dryback. Field capacity and dry weight are required for
   *Automatic irrigation*.
 - **Automatic irrigation:** turn on the switch *Automatic irrigation* and disable the
@@ -102,3 +114,44 @@ under Developer Tools → States.
 - **Reservoir:** press *Calibrate Reservoir Empty* (pump just covered) and
   *Calibrate Reservoir Full*.
 - **Load cell (HX711):** set the two `calibrate_linear` points in the ESPHome config.
+
+## 11. Logs: tank fill and runoff (every few days)
+
+Minimal routine, no settings needed:
+
+1. **Every tank refill:** `precision_grow.log_tank_fill` with `volume_l`, `ec`, `ph`
+   (optionally `micro_ml`, `bloom_ml`, `calmag_ml`, `note`).
+2. **When emptying the saucers:** per pot `precision_grow.log_runoff` with `pot`
+   (index 1–4 or name), `volume_ml`, `ec`, `ph`. Set `fresh: true` only if the runoff was
+   collected right after P2; runoff that stood in the saucer for days counts as *aged*
+   (evaporation raises its EC, so it is never used to raise the EC). The old fields
+   `runoff_ec` / `runoff_ph` still work.
+
+Log the runoff before the new tank fill or at least one hour apart: the runoff is
+paired with the newest tank fill logged at least 1 h before it. Both logs appear in the
+grow log (diary) of the day.
+
+What happens automatically (water levers first, the feed EC is never changed):
+
+- **Substrate EC estimate** = runoff EC of the last log per pot (lower bound), median pot.
+  Between logs the daily runoff gives the trend (below the runoff band = rising).
+- **Runoff/feed EC ratio** vs the phase band (Athena Pro line: veg 1.33–1.67, flower
+  W1–3 2.0–2.33, W4–6 1.67–2.0, W7 1.33–1.67, W8+ 1.0–1.17). Too high → one step
+  vegetative per day (smaller P2 buffer = more P2 shots, larger P2 shots, runoff target in
+  the upper half). Too low → one step generative (fewer/smaller P2 shots, runoff target in
+  the lower half), only with a fresh log and the climate in range the day before
+  (≥ 70 % of the light samples with temp/RH/VPD in target). At most two steps each way;
+  reset at every phase change.
+- **Runoff pH below feed pH** → warning *root zone too wet*, the P3 dryback target moves to
+  the upper bound.
+- **No runoff for 2 days** (CCI) → warning and one step vegetative.
+- When the water levers are at their limit, the recommendation sensor suggests the feed
+  EC (± 0.2 at the next refill); runoff pH outside 5.8–6.2 (veg) / 5.9–6.3 (flower)
+  suggests the feed pH (± 0.2).
+
+## 12. Phases and transplant
+
+The flower phase follows the flower day automatically (stretch W1–4, bulk from W5,
+finish the last 14 days). Picking a phase in the select overrides this until the next
+phase boundary. The 12/12 switch (veg → stretch) and the harvest stay manual. After
+transplanting press **Transplanted**: veg waits for the first 50 % dryback before P1.

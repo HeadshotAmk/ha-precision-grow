@@ -630,6 +630,157 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         value_fn=lambda d: d.get("cost_per_gram"),
         attrs_fn=lambda c: c.state.get("harvest") or {},
     ),
+    # --- Root zone (logs, rootzone.py) ---
+    PGSensorDescription(
+        key="substrate_ec_estimate",
+        translation_key="substrate_ec_estimate",
+        native_unit_of_measurement="mS/cm",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        icon="mdi:flask-outline",
+        value_fn=lambda d: d.get("substrate_ec_estimate"),
+        attrs_fn=lambda c: {
+            "lower_bound": True,
+            "aged": (c.data or {}).get("substrate_ec_aged"),
+            "trend": (c.data or {}).get("substrate_ec_trend"),
+            "athena_reference_band": _lst((c.data or {}).get("substrate_ec_reference")),
+            "pots": (c.data or {}).get("rootzone_pots") or [],
+        },
+    ),
+    PGSensorDescription(
+        key="ec_ratio",
+        translation_key="ec_ratio",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        icon="mdi:division",
+        value_fn=lambda d: d.get("ec_ratio"),
+        attrs_fn=lambda c: {
+            "target_band": _lst((c.data or {}).get("ec_ratio_band")),
+            "feed_ec": (c.data or {}).get("feed_ec"),
+        },
+    ),
+    PGSensorDescription(
+        key="ec_ratio_status",
+        translation_key="ec_ratio_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=["optimal", "high", "low"],
+        icon="mdi:scale-unbalanced",
+        value_fn=lambda d: d.get("ec_ratio_status"),
+    ),
+    PGSensorDescription(
+        key="runoff_ph_delta",
+        translation_key="runoff_ph_delta",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        icon="mdi:ph",
+        value_fn=lambda d: d.get("runoff_ph_delta"),
+        attrs_fn=lambda c: {
+            "worst_pot_delta": (c.data or {}).get("runoff_ph_delta_worst"),
+            "feed_ph": (c.data or {}).get("feed_ph"),
+            "runoff_ph_target": _lst((c.data or {}).get("runoff_ph_band")),
+        },
+    ),
+    PGSensorDescription(
+        key="runoff_ph_status",
+        translation_key="runoff_ph_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=["ok", "too_wet"],
+        icon="mdi:water-alert",
+        value_fn=lambda d: d.get("runoff_ph_status"),
+    ),
+    PGSensorDescription(
+        key="days_without_runoff",
+        translation_key="days_without_runoff",
+        native_unit_of_measurement="d",
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:water-off",
+        value_fn=lambda d: d.get("days_without_runoff"),
+    ),
+    PGSensorDescription(
+        key="steering_bias",
+        translation_key="steering_bias",
+        device_class=SensorDeviceClass.ENUM,
+        options=["vegetative", "generative", "neutral"],
+        icon="mdi:tune-variant",
+        value_fn=lambda d: d.get("steering_bias"),
+        attrs_fn=lambda c: {
+            "level": (c.data or {}).get("steering_bias_level"),
+            "reason": (c.data or {}).get("steering_bias_reason"),
+            "climate_ok": (c.data or {}).get("climate_ok"),
+            "p2_trigger_pct": (c.data or {}).get("p2_trigger_pct"),
+            "p2_shot_factor": (c.data or {}).get("p2_shot_factor"),
+            "dryback_raised": (c.data or {}).get("dryback_raised"),
+        },
+    ),
+    PGSensorDescription(
+        key="rootzone_recommendation",
+        translation_key="rootzone_recommendation",
+        device_class=SensorDeviceClass.ENUM,
+        options=[
+            "ok", "log_runoff", "log_fresh_runoff", "no_runoff", "root_zone_wet",
+            "feed_ec_lower", "feed_ec_higher", "feed_ph_lower", "feed_ph_higher",
+        ],
+        icon="mdi:lightbulb-on-outline",
+        value_fn=lambda d: d.get("recommendation"),
+        attrs_fn=lambda c: {
+            "text": ((c.data or {}).get("recommendations") or [{}])[0].get("text"),
+            "all": (c.data or {}).get("recommendations") or [],
+        },
+    ),
+    PGSensorDescription(
+        key="feed_ec",
+        translation_key="feed_ec",
+        native_unit_of_measurement="mS/cm",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        icon="mdi:cup-water",
+        value_fn=lambda d: d.get("feed_ec"),
+        attrs_fn=lambda c: {
+            "last_fill": (c.data or {}).get("last_tank_fill"),
+            "fills": (c.state.get("tank_log") or [])[-10:],
+        },
+    ),
+)
+
+
+def _lst(value: Any) -> Any:
+    return list(value) if isinstance(value, tuple) else value
+
+
+@dataclass(frozen=True, kw_only=True)
+class PGPotSensorDescription(SensorEntityDescription):
+    """Per-pot sensor: value from ``coordinator.data["pots"][index]``."""
+
+    field: str
+
+
+POT_SENSORS: tuple[PGPotSensorDescription, ...] = (
+    PGPotSensorDescription(
+        key="weight",
+        translation_key="pot_weight",
+        field="weight",
+        native_unit_of_measurement=UnitOfMass.GRAMS,
+        device_class=SensorDeviceClass.WEIGHT,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    PGPotSensorDescription(
+        key="dryback",
+        translation_key="pot_dryback",
+        field="dryback_pct",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        icon="mdi:water-minus",
+    ),
+    PGPotSensorDescription(
+        key="runoff_today",
+        translation_key="pot_runoff_today",
+        field="runoff_today_pct",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        icon="mdi:water-outline",
+    ),
 )
 
 
@@ -640,9 +791,18 @@ async def async_setup_entry(
 ) -> None:
     """Sensoren einrichten."""
     coordinator = entry.runtime_data
-    async_add_entities(
+    entities: list[SensorEntity] = [
         PrecisionGrowSensor(coordinator, desc) for desc in SENSORS
-    )
+    ]
+    # Per-pot sensors only with more than one pot (pot 1 = the "weight" sensor)
+    if coordinator.pot_count() > 1:
+        names = coordinator.pot_names()
+        for index in range(1, coordinator.pot_count() + 1):
+            entities.extend(
+                PrecisionGrowPotSensor(coordinator, desc, index, names[index - 1])
+                for desc in POT_SENSORS
+            )
+    async_add_entities(entities)
 
 
 class PrecisionGrowSensor(PrecisionGrowEntity, SensorEntity):
@@ -668,3 +828,41 @@ class PrecisionGrowSensor(PrecisionGrowEntity, SensorEntity):
         if self.entity_description.attrs_fn:
             return self.entity_description.attrs_fn(self.coordinator)
         return None
+
+
+class PrecisionGrowPotSensor(PrecisionGrowEntity, SensorEntity):
+    """Reading of one pot (weight, dryback, runoff today)."""
+
+    entity_description: PGPotSensorDescription
+
+    def __init__(
+        self,
+        coordinator: PrecisionGrowCoordinator,
+        description: PGPotSensorDescription,
+        index: int,
+        name: str,
+    ) -> None:
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._index = index
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_pot{index}_{description.key}"
+        self._attr_translation_placeholders = {"pot": name}
+
+    def _pot(self) -> dict[str, Any]:
+        pots = (self.coordinator.data or {}).get("pots") or []
+        return pots[self._index - 1] if self._index - 1 < len(pots) else {}
+
+    @property
+    def native_value(self) -> Any:
+        return self._pot().get(self.entity_description.field)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        if self.entity_description.key != "weight":
+            return None
+        pot = self._pot()
+        return {
+            k: pot.get(k)
+            for k in ("name", "field_capacity", "dry_weight", "saturation_weight",
+                      "wilt_weight", "calibrated", "runoff_today_ml")
+        }

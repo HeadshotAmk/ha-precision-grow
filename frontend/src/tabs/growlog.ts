@@ -54,6 +54,7 @@ interface DiaryEntry {
   comment?: string;
   thumb?: string | null;
   snapshot?: Record<string, number | string | null>;
+  events?: { ts?: string; type?: string; text: string }[];
 }
 
 function snapshotLine(c: Ctx, s: DiaryEntry["snapshot"]): string {
@@ -77,6 +78,7 @@ function diaryList(c: Ctx): Tpl {
       <div>
         <div class="edate">${c.date(e.date)}</div>
         ${e.comment ? html`<div>${e.comment}</div>` : nothing}
+        ${(e.events ?? []).map((ev) => html`<div class="small">${ev.ts?.slice(11, 16) ?? ""} ${ev.text}</div>`)}
         <div class="muted small">${snapshotLine(c, e.snapshot)}</div>
       </div>
     </div>`)}

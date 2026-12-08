@@ -1,4 +1,4 @@
-"""Services for Precision Grow: log_runoff, advance_phase, set_phase, set_harvest."""
+"""Services for Precision Grow: log_runoff, log_tank_fill, advance_phase, set_phase, set_harvest."""
 from __future__ import annotations
 
 import voluptuous as vol
@@ -11,6 +11,7 @@ from .const import DOMAIN, PHASES
 from .coordinator import PrecisionGrowCoordinator
 
 SERVICE_LOG_RUNOFF = "log_runoff"
+SERVICE_LOG_TANK_FILL = "log_tank_fill"
 SERVICE_ADVANCE_PHASE = "advance_phase"
 SERVICE_SET_PHASE = "set_phase"
 SERVICE_SET_HARVEST = "set_harvest"
@@ -26,13 +27,46 @@ SERVICE_MUTE_ALERTS = "mute_alerts"
 
 ATTR_ENTRY_ID = "entry_id"
 
-_RUNOFF_SCHEMA = vol.Schema(
+def _runoff_values(data: dict) -> dict:
+    """Accept ``ec``/``ph`` (new) or ``runoff_ec``/``runoff_ph`` (old)."""
+    if data.get("ec") is None and data.get("runoff_ec") is None:
+        raise vol.Invalid("ec (or runoff_ec) is required")
+    if data.get("ph") is None and data.get("runoff_ph") is None:
+        raise vol.Invalid("ph (or runoff_ph) is required")
+    return data
+
+
+_EC = vol.All(vol.Coerce(float), vol.Range(min=0, max=20))
+_PH = vol.All(vol.Coerce(float), vol.Range(min=0, max=14))
+_ML = vol.All(vol.Coerce(float), vol.Range(min=0))
+
+_RUNOFF_SCHEMA = vol.All(
+    vol.Schema(
+        {
+            vol.Optional(ATTR_ENTRY_ID): cv.string,
+            vol.Optional("pot"): vol.Any(vol.Coerce(int), cv.string),
+            vol.Optional("ec"): _EC,
+            vol.Optional("ph"): _PH,
+            vol.Optional("runoff_ec"): _EC,
+            vol.Optional("runoff_ph"): _PH,
+            vol.Optional("volume_ml"): _ML,
+            vol.Optional("ppm"): vol.Coerce(float),
+            vol.Optional("fresh", default=False): cv.boolean,
+            vol.Optional("note", default=""): cv.string,
+        }
+    ),
+    _runoff_values,
+)
+
+_TANK_FILL_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_ENTRY_ID): cv.string,
-        vol.Required("runoff_ec"): vol.Coerce(float),
-        vol.Required("runoff_ph"): vol.Coerce(float),
-        vol.Optional("volume_ml"): vol.Coerce(float),
-        vol.Optional("ppm"): vol.Coerce(float),
+        vol.Required("volume_l"): vol.All(vol.Coerce(float), vol.Range(min=0, max=10000)),
+        vol.Required("ec"): _EC,
+        vol.Required("ph"): _PH,
+        vol.Optional("micro_ml"): _ML,
+        vol.Optional("bloom_ml"): _ML,
+        vol.Optional("calmag_ml"): _ML,
         vol.Optional("note", default=""): cv.string,
     }
 )
@@ -121,13 +155,34 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         return
 
     async def _log_runoff(call: ServiceCall) -> None:
-        for c in _coordinators(hass, call.data.get(ATTR_ENTRY_ID)):
-            await c.async_log_runoff(
-                runoff_ec=call.data["runoff_ec"],
-                runoff_ph=call.data["runoff_ph"],
-                volume_ml=call.data.get("volume_ml"),
-                ppm=call.data.get("ppm"),
-                note=call.data.get("note", ""),
+        d = call.data
+        ec = d.get("ec") if d.get("ec") is not None else d.get("runoff_ec")
+        ph = d.get("ph") if d.get("ph") is not None else d.get("runoff_ph")
+        for c in _coordinators(hass, d.get(ATTR_ENTRY_ID)):
+            try:
+                await c.async_log_runoff(
+                    runoff_ec=ec,
+                    runoff_ph=ph,
+                    volume_ml=d.get("volume_ml"),
+                    ppm=d.get("ppm"),
+                    note=d.get("note", ""),
+                    pot=d.get("pot"),
+                    fresh=d.get("fresh", False),
+                )
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
+    async def _log_tank_fill(call: ServiceCall) -> None:
+        d = call.data
+        for c in _coordinators(hass, d.get(ATTR_ENTRY_ID)):
+            await c.async_log_tank_fill(
+                volume_l=d["volume_l"],
+                ec=d["ec"],
+                ph=d["ph"],
+                micro_ml=d.get("micro_ml"),
+                bloom_ml=d.get("bloom_ml"),
+                calmag_ml=d.get("calmag_ml"),
+                note=d.get("note", ""),
             )
 
     async def _advance_phase(call: ServiceCall) -> None:
@@ -170,6 +225,9 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             )
 
     hass.services.async_register(DOMAIN, SERVICE_LOG_RUNOFF, _log_runoff, _RUNOFF_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, SERVICE_LOG_TANK_FILL, _log_tank_fill, _TANK_FILL_SCHEMA
+    )
     hass.services.async_register(
         DOMAIN, SERVICE_ADD_EXTRA_COST, _add_extra_cost, _EXTRA_COST_SCHEMA
     )
@@ -231,6 +289,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
 _ALL_SERVICES = (
     SERVICE_LOG_RUNOFF,
+    SERVICE_LOG_TANK_FILL,
     SERVICE_ADVANCE_PHASE,
     SERVICE_SET_PHASE,
     SERVICE_SET_HARVEST,

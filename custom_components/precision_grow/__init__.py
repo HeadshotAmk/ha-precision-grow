@@ -10,7 +10,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
 from .blueprint_sync import sync_blueprints
-from .const import DOMAIN, PLATFORMS
+from .const import DOMAIN, PLATFORMS, migrate_entry_data_v1
 from .coordinator import PrecisionGrowCoordinator
 from .panel import async_remove_panel, async_setup_panel
 
@@ -57,6 +57,22 @@ async def _async_sync_blueprints(hass: HomeAssistant) -> None:
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Install blueprints; the panel is added with the first grow."""
     await _async_sync_blueprints(hass)
+    return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Migrate old config entries.
+
+    Version 1 -> 2: multi-pot. The single weight sensor becomes pot 1
+    (``data["pots"]``); entity unique_ids and the state store are unchanged.
+    """
+    if entry.version > 2:
+        return False  # downgrade from a newer version
+    if entry.version == 1:
+        hass.config_entries.async_update_entry(
+            entry, data=migrate_entry_data_v1(dict(entry.data)), version=2
+        )
+        _LOGGER.info("Migrated %s to config entry version 2 (pots)", entry.title)
     return True
 
 
