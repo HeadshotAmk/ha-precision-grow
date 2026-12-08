@@ -57,6 +57,7 @@ CONF_SENSOR_SUBSTRATE_TEMP: Final = "sensor_substrate_temp"  # substrate tempera
 # mirrors CONF_SENSOR_WEIGHT so single-pot code paths keep working.
 CONF_POTS: Final = "pots"
 MAX_POTS: Final = 4
+MAX_RUNOFF_SLOTS: Final = 12  # runoff can be logged per plant, also without own load cell
 
 # Step 4 — device mapping
 CONF_DEVICE_HEATER: Final = "device_heater"

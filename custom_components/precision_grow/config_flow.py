@@ -771,6 +771,14 @@ class PrecisionGrowOptionsFlow(OptionsFlow):
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
+                vol.Required(
+                    CONF_PLANT_COUNT,
+                    default=int(opts.get(CONF_PLANT_COUNT, data.get(CONF_PLANT_COUNT, DEFAULT_PLANT_COUNT))),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1, max=12, step=1, mode=selector.NumberSelectorMode.BOX
+                    )
+                ),
                 vol.Optional(
                     CONF_NOTIFY_TARGET,
                     default=opts.get(CONF_NOTIFY_TARGET, ""),

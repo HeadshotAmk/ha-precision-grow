@@ -762,3 +762,29 @@ async def test_dryback_status_neutral_during_the_day(hass, freezer, tmp_path):
     c.state["p3_history"] = [{"date": "2026-12-08", "dryback": 5.0}]
     await _tick(hass, freezer, 30)
     assert _sensor(hass, entry, "dryback_status").state == "low"
+
+
+async def test_runoff_per_plant_without_own_load_cell(hass: HomeAssistant, tmp_path):
+    """3 plants on one load cell: runoff can be logged for each plant."""
+    _states(hass)
+    data = _base_data(media_path=str(tmp_path), plant_count=3,
+                      pots=[{"name": "Pot 1", "weight": WEIGHT}])
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="Test Grow", data=data)
+    await _setup(hass, entry)
+    c = entry.runtime_data
+    await c.async_refresh()
+    assert [s["index"] for s in c.data["runoff_slots"]] == [1, 2, 3]
+    assert c.data["runoff_slots"][0]["name"] == "Pot 1"
+    before = len(c.state.get("pot_state") or [])
+    await hass.services.async_call(
+        DOMAIN, "log_runoff", {"pot": 3, "ec": 2.4, "ph": 6.1, "volume_ml": 150}, blocking=True
+    )
+    await hass.async_block_till_done()
+    log = c.state["runoff_log"]
+    assert log[-1]["pot"] == 3 and log[-1]["pot_name"] == "Plant 3"
+    assert len(c.state.get("pot_state") or []) == before  # no phantom pot state
+    from homeassistant.exceptions import ServiceValidationError
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "log_runoff", {"pot": 4, "ec": 2.0, "ph": 6.0}, blocking=True
+        )

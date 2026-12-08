@@ -33,6 +33,9 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util, slugify
 
 from .const import (
+    CONF_PLANT_COUNT,
+    DEFAULT_PLANT_COUNT,
+    MAX_RUNOFF_SLOTS,
     CONF_CONTAINER_SIZE_ML,
     CONF_DEVICE_CO2_VALVE,
     CONF_DEVICE_COOLER,
@@ -475,6 +478,18 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def pot_names(self) -> list[str]:
         names = [p["name"] for p in self.pot_configs()]
         return names or ["Pot 1"]
+
+    def runoff_names(self) -> list[str]:
+        """Names for runoff logs: the pots, then one entry per further plant.
+
+        Runoff is measured per plant, also when several plants share one load
+        cell or have none (plant_count from the grow setup, capped).
+        """
+        names = self.pot_names()
+        plants = int(self._opt(CONF_PLANT_COUNT, DEFAULT_PLANT_COUNT) or 1)
+        total = min(MAX_RUNOFF_SLOTS, max(len(names), plants))
+        word = "Pflanze" if str(getattr(self.hass.config, "language", "") or "").startswith("de") else "Plant"
+        return names + [f"{word} {k}" for k in range(len(names) + 1, total + 1)]
 
     def _pot_state(self, index: int = 0) -> dict[str, Any]:
         """Persisted per-pot steering values (0-based index, one per load cell)."""
@@ -1804,6 +1819,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             })
         data["pots"] = out
         data["pot_count"] = len(out)
+        data["runoff_slots"] = [
+            {"index": i + 1, "name": n} for i, n in enumerate(self.runoff_names())
+        ]
         vals = [p for p in pcts if p is not None]
         data["runoff_today_pct"] = round(median(vals), 1) if vals else None
 
@@ -2937,7 +2955,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if runoff_ec is None or runoff_ph is None:
             raise ValueError("Runoff EC and pH are required")
-        names = self.pot_names()
+        names = self.runoff_names()
         index = resolve_pot_index(pot, names)
         if index is None:
             raise ValueError(f"Unknown pot: {pot} (pots: {', '.join(names)})")
@@ -2953,8 +2971,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         if index == 1:
             drain = self.state.get("last_drain") or {}
-        else:
+        elif index <= self.pot_count():
             drain = self._pot_state(index - 1).get("last_drain") or {}
+        else:
+            drain = {}  # plant without own load cell: no measured drain
         entry = {
             "ts": now.isoformat(),
             "pot": index,
@@ -2975,7 +2995,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "note": note,
             "drain_ml": drain.get("drain_ml"),
             "drain_pct": drain.get("drain_pct"),
-            "drain_today_ml": round(self._pot_drain_day_ml(index - 1), 1),
+            "drain_today_ml": (
+                round(self._pot_drain_day_ml(index - 1), 1)
+                if index <= self.pot_count() else None
+            ),
             **analysis,
         }
         if entry["recommendation"] == "flush":
