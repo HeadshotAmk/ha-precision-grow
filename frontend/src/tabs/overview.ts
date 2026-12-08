@@ -25,6 +25,38 @@ function irrigationSwitch(c: Ctx): Tpl {
   </div>`;
 }
 
+function autoSwitch(c: Ctx): Tpl {
+  const id = c.grow.entities["auto_irrigation"];
+  const st = id ? c.hass.states[id] : undefined;
+  if (!id || !st) return nothing;
+  return html`<div class="row">
+    <span>${c.t.auto_irrigation}</span>
+    <ha-switch .checked=${st.state === "on"}
+      @change=${() => c.hass.callService("switch", "toggle", { entity_id: id })}></ha-switch>
+  </div>`;
+}
+
+/** Local clock time (HH:MM) of a timestamp sensor. */
+function timeOf(c: Ctx, key: string): string {
+  const st = c.state(key);
+  if (!st || st.state === "unknown" || st.state === "unavailable") return "–";
+  const d = new Date(st.state);
+  if (isNaN(d.getTime())) return st.state;
+  return d.toLocaleTimeString(c.lang, { hour: "2-digit", minute: "2-digit" });
+}
+
+function steeringStatus(c: Ctx): Status {
+  const s = c.state("steering_status")?.state;
+  if (s === "wilting") return "critical";
+  if (s === "substrate_wet" || s === "saturated" || s === "needs_calibration") return "warning";
+  return undefined;
+}
+
+function enumText(c: Ctx, key: string, map: Record<string, string>): string | undefined {
+  const s = c.state(key)?.state;
+  return s ? map[s] ?? s : undefined;
+}
+
 export function overviewTab(c: Ctx): Tpl {
   const t = c.t;
   const tg = c.grow.targets;
@@ -76,6 +108,17 @@ export function overviewTab(c: Ctx): Tpl {
         ${c.tile("drain_last", t.drain_last, { decimals: 0 })}
         ${c.tile("drain_today_pct", t.drain_today, { decimals: 0 })}
       </div>
+      <h3>${t.steering}</h3>
+      <div class="tiles">
+        ${c.tile("steering_mode", t.steering_mode, { value: enumText(c, "steering_mode", t.modes) })}
+        ${c.tile("steering_status", t.steering_status, { value: enumText(c, "steering_status", t.steering_states), status: steeringStatus(c) })}
+        ${c.tile("p3_dryback", t.p3_dryback, { sub: c.range(tg.dryback_p3, "%") })}
+        ${c.tile("runoff_today_pct", t.runoff_today, { sub: c.range(tg.runoff_pct, "%") })}
+        ${c.tile("next_shot", t.next_shot, { value: timeOf(c, "next_shot") })}
+        ${c.tile("last_shot_planned", t.last_shot_planned, { value: timeOf(c, "last_shot_planned") })}
+        ${c.tile("flow_learned", t.flow_learned, { decimals: 0 })}
+      </div>
+      ${autoSwitch(c)}
       ${irrigationSwitch(c)}
       <h3>${t.chart_dryback}</h3>
       <pg-chart .series=${pot} .start=${start} .end=${end} .lang=${c.lang} no-data=${t.no_data}></pg-chart>

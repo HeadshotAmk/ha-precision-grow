@@ -27,13 +27,21 @@ device name + entity name (examples below use the `grow1` prefix).
 ### Substrate / irrigation
 | Entity | Unit | Notes |
 |---|---|---|
-| `dryback_pct` | % | vs daily peak/trough, or vs calibrated FC+dry weight |
-| `dryback_status` | enum | optimal / high (too wet) / low (too dry) |
+| `dryback_pct` | % | relative: (W_peak − W) / (W_peak − W_dry), W_peak = weight after the last shot (needs FC + dry weight; else vs daily peak/trough) |
+| `dryback_status` | enum | last night's P3 dryback vs target: optimal / high (too dry) / low (too wet) |
 | `dryback_rate` | %/h | from the weight time series |
 | `transpiration_rate` | g/h | smoothed weight loss during the photoperiod |
 | `weight` | g | load cell |
-| `p_phase` | enum | P0 night · P1 ramp · P2 maintenance · P3 dryback |
-| `shot_volume` | mL | weight-based deficit to field capacity, else %-of-pot |
+| `p_phase` | enum | P0 lights-on until first shot · P1 ramp · P2 hold · P3 last shot until lights-on (state machine; time-based fallback without calibration) |
+| `shot_volume` | mL | next planned shot (P1 = 3 % of the substrate, P2 = measured dryback, 1–6 %) |
+| `steering_mode` | enum | vegetative / generative / mixed (finish: EC vegetative, dryback generative) |
+| `steering_status` | enum | ok · wilting · substrate_wet · first_dryback · saturated · needs_calibration · inactive_phase · no_weight |
+| `dryback_target_min` / `_max` | % | P3 dryback band of the steering phase (veg: 50 % until the first dryback after potting, then 25–40 %) |
+| `p3_dryback` | % | night dryback measured right before the first shot |
+| `runoff_today_pct` | % | runoff today in % of the substrate volume (target: vegetative 8–16, generative 1–7) |
+| `next_shot` | timestamp | next planned shot |
+| `last_shot_planned` | timestamp | planned last shot, from the measured dryback rates |
+| `flow_learned` | mL/min | flow per pot in use (learned from shots after 3 samples, else the setting) |
 
 ### Reservoir
 | Entity | Unit | Notes |
@@ -87,6 +95,13 @@ device name + entity name (examples below use the `grow1` prefix).
 Settings: `photoperiod`, `flower_photoperiod`, `leaf_offset`, `power_price`,
 `container_size`, `tank_volume`, `flower_postpone_days`,
 `ppfd_at_full`, `ppfd_ref_distance`, `light_distance`, `ppfd_manual`.
+Safety: `max_shot_seconds` and `max_daily_runtime_min` (empty = derived from pot size and
+flow), `max_shots_per_day`, `max_saturation_pct` (vs full saturation), `dripper_flow_ml_min`
+(default until the flow is learned), `wilt_weight_g` (minimum pot weight, 0 = off).
+
+## Switches
+`irrigation_enabled` (kill switch), `auto_irrigation` (*Automatic irrigation*, default off,
+kept across restarts: the integration drives the pump).
 Inputs (forms): `runoff_ec_input`, `runoff_ph_input`, `runoff_volume_input`,
 `runoff_ppm_input`, `harvest_wet_input`, `harvest_dry_input`, `harvest_extra_input`.
 

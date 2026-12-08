@@ -1,7 +1,7 @@
 {
   "domain": "precision_grow",
   "name": "Precision Grow",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "documentation": "https://github.com/HeadshotAmk/ha-precision-grow",
   "issue_tracker": "https://github.com/HeadshotAmk/ha-precision-grow/issues",
   "codeowners": [

@@ -21,8 +21,21 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
 ## Features
 
 - **Climate:** VPD, Leaf VPD, DLI (with target band), per-phase status (optimal/high/low)
-- **Substrate / irrigation:** dryback %, dryback rate (%/h), transpiration (g/h),
-  shot volume (weight-based when a load cell is present), P0–P3 day-phase, runoff targets
+- **Substrate / irrigation:** relative dryback % (vs. the weight after the last shot),
+  dryback rate (%/h), transpiration (g/h), P0–P3 day-phase, runoff per day in % of the
+  substrate volume vs. the phase target
+- **Automatic irrigation (steering core):** switch *Automatic irrigation* (default off) lets
+  the integration drive the pump itself, following the Athena precision strategy:
+  stretch W1–4 generative, bulk vegetative, finish = last 2 weeks (EC vegetative, dryback
+  generative). P0 until lights-on + 1 h (earlier if P0 dryback > 5 %), P1 shots of 3 % every
+  20 min until FC + runoff (vegetative) or up to FC (generative), P2 holds the peak (shot when
+  3 % below it, size = measured dryback, 1–6 %; veg only above 20 %), the last shot is planned
+  from the measured day/night/P0 dryback rates (3-day mean, max ±15 min per day) so the P3
+  target is reached at lights-on. Safety: emergency 2 % shot + alarm at the wilting point
+  (dryback > target max + 10 % or below the wilting weight, also at night), P1 delay of up to
+  4 h when the substrate is still wet, no single shot above 6 %. The flow per pot is learned
+  from the weight rise of shots. Needs a calibrated field capacity and dry weight. Disable the
+  `dryback_irrigation` blueprint when the automatic is on.
 - **Field Capacity (hybrid):** automatic daily peak + optional manual calibration
   (field capacity / dry weight) for true substrate water content
 - **PPFD without a PAR sensor:** estimate from light brightness % with a one-time
@@ -34,12 +47,13 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
 - **Energy & cost:** kWh per device, running cost, daily cost, and €/g after harvest
 - **Reservoir:** ultrasonic (JSN-SR04T) distance → % and liters via 2-point calibration, low/critical alerts
 - **Irrigation safety layer (fail-safe):** kill switch, hard max-shot watchdog (forces the
-  pump off), daily shot/runtime caps, anti-drown gate (weight vs field capacity) and
+  pump off; default derived from a 6 % shot at the flow), daily shot/runtime caps, anti-drown
+  gate (weight vs full saturation, so vegetative peaks above FC stay possible) and
   reservoir dry-run protection (ultrasonic level and an optional tank float switch, which also
   blocks while offline) — enforced in the integration, independent of any automation
 - **Substrate sensors (optional):** map a VWC/EC probe (e.g. TEROS-12, TDR) and the
-  integration switches the dryback source from weight to **VWC (percentage points below
-  the daily peak)** and computes **pore-water EC** (Hilhorst model) for EC steering
+  integration switches the dryback source from weight to **VWC (relative to the peak
+  since the last shot)** and computes **pore-water EC** (Hilhorst model) for EC steering
 - **Grow diary:** automatic daily value snapshots + your comment and photo per day,
   stored on your Synology with on-device thumbnails
 - **Archive, clone & A/B compare:** archive a finished grow to your NAS, clone any
@@ -120,7 +134,7 @@ automations under Settings → Automations → Blueprints.
 | Blueprint | Purpose |
 |---|---|
 | `vpd_climate_control` | Humidifier/dehumidifier/heater by VPD status, with interlock, min run/pause, humidifier lockout, off delay, optional tank-empty sensor and optional humidifier fan with run-on time |
-| `dryback_irrigation` | Pump shots by dryback target, only in P1/P2 |
+| `dryback_irrigation` | Fallback: pump shots by dryback target, only in P1/P2 (do not combine with *Automatic irrigation*) |
 | `phase_scheduler` | Light follows the photoperiod (optional auto veg→flower) |
 | `flower_switch_reminder` | **Manual 12/12 confirm** with postpone (regular plants) |
 | `light_autodim` | Brightness per phase (e.g. Mars Hydro) |

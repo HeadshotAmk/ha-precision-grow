@@ -106,14 +106,19 @@ NUM_FLOWER_POSTPONE: Final = "flower_postpone_days"
 NUM_MAX_SHOT_SECONDS: Final = "max_shot_seconds"        # hard runtime cap per shot (s), 0 = off
 NUM_MAX_SHOTS_PER_DAY: Final = "max_shots_per_day"      # 0 = unlimited
 NUM_MAX_DAILY_RUNTIME: Final = "max_daily_runtime_min"  # pump runtime per day (min), 0 = unlimited
-NUM_MAX_SATURATION: Final = "max_saturation_pct"        # anti-drown: weight vs field capacity (%), 0 = off
+NUM_MAX_SATURATION: Final = "max_saturation_pct"        # anti-drown: weight vs full saturation W_sat (%), 0 = off
+NUM_WILT_WEIGHT: Final = "wilt_weight_g"                # R23: user-calibrated minimum pot weight (g), 0 = off
+# Floors: without a user value the watchdog/daily caps are derived from the
+# pot size and the (learned) flow, never below these (see steering.derived_*).
 DEFAULT_MAX_SHOT_SECONDS: Final = 60
 DEFAULT_MAX_SHOTS_PER_DAY: Final = 24
 DEFAULT_MAX_DAILY_RUNTIME: Final = 30
-DEFAULT_MAX_SATURATION: Final = 98
+# Athena S. 34 / R27: anti-drown at full saturation instead of FC (plan decision),
+# so vegetative peaks above FC are possible.
+DEFAULT_MAX_SATURATION: Final = 100
 # Drain (runoff) measurement per scale pot: shot volume from pump runtime x flow
 NUM_DRIPPER_FLOW: Final = "dripper_flow_ml_min"  # flow per pot (mL/min), user-calibrated
-DEFAULT_DRIPPER_FLOW: Final = 67                 # 2 drippers x 2 L/h
+DEFAULT_DRIPPER_FLOW: Final = 67                 # 2 drippers x 2 L/h; replaced by the learned flow (steering.learn_flow)
 DRAIN_SETTLE_SECONDS: Final = 180                # wait for drip-through before reading weight
 DEFAULT_FLOWER_POSTPONE: Final = 7
 
@@ -179,10 +184,10 @@ P_PHASES: Final = ["P0", "P1", "P2", "P3"]
 # Override per grow via options["phase_days"][phase].
 PHASE_DEFAULT_DAYS: Final = {
     PHASE_CLONE: 14,
-    PHASE_STRETCH: 21,
+    PHASE_STRETCH: 28,  # plan decision: stretch = flower W1-4 (Athena S. 40 table)
     PHASE_DRYING: 14,
 }
-RIPEN_LEAD_DAYS: Final = 14  # ripen = last N days of flowering
+RIPEN_LEAD_DAYS: Final = 14  # ripen = last N days of flowering (plan: finish = last 2 weeks, Athena S. 40 W8-9)
 
 # Recommended brightness per phase (%) — defaults for the auto-dim blueprint
 PHASE_BRIGHTNESS: Final = {
@@ -196,16 +201,20 @@ PHASE_BRIGHTNESS: Final = {
 
 # --------------------------------------------------------------------------- #
 # Phase targets (Athena-based, editable via options flow)
-#   temp_day/night (°C), rh (%), vpd (kPa), ppfd (µmol/m²/s), dryback_p3 (%)
+#   temp_day/night (°C), rh (%), vpd (kPa), ppfd (µmol/m²/s), dryback_p3 (%),
+#   co2 (ppm, None = not rated)
+# Climate: Athena S. 33 (narrow = optimal); dryback_p3 = relative P3 dryback
+# band (Athena S. 39/S. 40). Steering details live in steering.py.
 # --------------------------------------------------------------------------- #
 PHASE_TARGETS: Final = {
     PHASE_CLONE: {
         "temp_day": (23.0, 26.0),
         "temp_night_offset": 0.0,
         "rh": (65.0, 75.0),
-        "vpd": (0.6, 0.9),
+        "vpd": (0.8, 1.0),  # Athena S. 116: 0.8 kPa, S. 84: 0.8-1.0 (R30 wider band = ok)
         "ppfd": (100, 150),
-        "dryback_p3": (30.0, 35.0),
+        "dryback_p3": (30.0, 35.0),  # Athena S. 84 / R29
+        "co2": None,  # R31: no CO2 target for clones
     },
     PHASE_VEG: {
         "temp_day": (22.2, 27.7),
@@ -213,7 +222,11 @@ PHASE_TARGETS: Final = {
         "rh": (58.0, 75.0),
         "vpd": (0.8, 1.0),
         "ppfd": (300, 600),
+        # Plan decision (Athena S. 40/S. 39): 25 % after the first 50 % dryback
+        # following the transplant (steering.VEG_FIRST_DRYBACK_PCT), up to the
+        # vegetative 30-40 % band as "ok".
         "dryback_p3": (25.0, 40.0),
+        "co2": None,  # R31: no CO2 target in veg
     },
     PHASE_STRETCH: {
         "temp_day": (25.5, 27.7),
@@ -221,7 +234,8 @@ PHASE_TARGETS: Final = {
         "rh": (60.0, 72.0),
         "vpd": (1.0, 1.2),
         "ppfd": (600, 1000),
-        "dryback_p3": (40.0, 50.0),
+        "dryback_p3": (40.0, 50.0),  # Athena S. 40
+        "co2": (1200, 1500),  # Athena S. 117 / R31
     },
     PHASE_BULK: {
         "temp_day": (23.8, 26.6),
@@ -229,7 +243,8 @@ PHASE_TARGETS: Final = {
         "rh": (60.0, 70.0),
         "vpd": (1.0, 1.2),
         "ppfd": (850, 1200),
-        "dryback_p3": (30.0, 40.0),
+        "dryback_p3": (30.0, 40.0),  # Athena S. 40
+        "co2": (1200, 1500),  # Athena S. 117 / R31
     },
     PHASE_RIPEN: {
         "temp_day": (18.3, 22.2),
@@ -237,7 +252,8 @@ PHASE_TARGETS: Final = {
         "rh": (50.0, 60.0),
         "vpd": (1.2, 1.4),
         "ppfd": (600, 900),
-        "dryback_p3": (40.0, 50.0),
+        "dryback_p3": (40.0, 50.0),  # Athena S. 40 (finish: generative dryback)
+        "co2": (500, 800),  # Athena S. 117 / R31
     },
     PHASE_DRYING: {
         "temp_day": (15.0, 18.0),
@@ -246,6 +262,7 @@ PHASE_TARGETS: Final = {
         "vpd": (1.2, 1.2),
         "ppfd": (0, 0),
         "dryback_p3": (0.0, 0.0),
+        "co2": None,
     },
 }
 
@@ -302,8 +319,8 @@ ROCKWOOL_TYPES: Final = [
     "sw_15cm_mat",
 ]
 
-RUNOFF_TARGET_VEG_PCT: Final = (8, 16)   # 8-16 % of the pot volume
-RUNOFF_TARGET_GEN_PCT: Final = (1, 7)    # 1-7 % of the pot volume
+RUNOFF_TARGET_VEG_PCT: Final = (8, 16)   # Athena S. 40: 8-16 % of the substrate volume per day
+RUNOFF_TARGET_GEN_PCT: Final = (1, 7)    # Athena S. 40: 1-7 % of the substrate volume per day
 
 # --------------------------------------------------------------------------- #
 # Nutrient presets — EC targets per week, pH per phase
@@ -377,9 +394,10 @@ STRAIN_TIMING_DEFAULTS: Final = {
 DEFAULT_VEG_DAYS: Final = 28
 DEFAULT_FLOWER_DAYS: Final = 63
 
-# P-Phasen Zeitfenster (Stunden relativ zu Lichtbeginn / -ende)
-P1_DURATION_H: Final = 2.0   # Aufbau-Rampe nach Lichtbeginn
-P3_LEAD_H: Final = 3.0       # Dryback-Fenster vor Lichtende
+# Day-phase fallback windows (hours relative to lights-on/-off). Only used when
+# the steering state machine has no calibrated weight (determine_p_phase).
+P1_DURATION_H: Final = 2.0   # ramp after lights-on (fallback only)
+P3_LEAD_H: Final = 3.0       # dryback window before lights-off (fallback only; steering plans it from rates)
 
 # Training-Events: (key, flower_day_von, flower_day_bis)
 TRAINING_EVENTS: Final = [
@@ -580,14 +598,18 @@ def reservoir_pct_from_distance(
 def determine_p_phase(
     minutes_since_lights_on: float | None, photoperiod_h: float
 ) -> str:
-    """Irrigation day phase P0-P3 based on the light schedule.
+    """Fallback day phase P0-P3 from the light schedule alone.
 
-    P0 = night, P1 = ramp-up, P2 = maintenance, P3 = dryback before lights-off.
-    minutes_since_lights_on = None -> lights off (P0).
+    Used only without calibrated weights; the real state machine is
+    steering.decide(). Athena S. 35: the night belongs to P3 (dryback from the
+    last shot until lights-on), P0 is lights-on until the first shot.
+    minutes_since_lights_on = None -> lights off (P3).
     """
     if minutes_since_lights_on is None:
+        return "P3"
+    if minutes_since_lights_on < 60:  # R5: first shot lights-on + 1 h
         return "P0"
-    if minutes_since_lights_on < P1_DURATION_H * 60:
+    if minutes_since_lights_on < 60 + P1_DURATION_H * 60:
         return "P1"
     if minutes_since_lights_on > (photoperiod_h - P3_LEAD_H) * 60:
         return "P3"

@@ -1,0 +1,753 @@
+"""Steering core for Precision Grow: pure functions, no Home Assistant imports.
+
+Implements the precision irrigation strategy (Athena guide, see the project
+plan "precision-grow-steering-plan.md" and the rule set R1-R31):
+
+* growth phase and flower week, steering mode per phase
+* targets per phase (P3 dryback, runoff, P1/P2 parameters)
+* relative dryback ``(W_peak - W) / (W_peak - W_dry)``
+* the daily state machine P0 -> P1 -> P2 -> P3 and the shot decision
+* last-shot planning from measured dryback rates
+* safety (wilting point, substrate still wet, anti-drown at saturation)
+* multi-pot aggregation (control on the median pot, safety on the driest)
+* shot volume -> pump seconds via a learned flow rate
+
+Everything here works on plain numbers and ``datetime`` objects so it can be
+loaded and tested without Home Assistant (``tests/test_steering.py``).
+
+Units: weights in g (1 g water ~ 1 mL), volumes in mL, dryback and runoff in
+percent, rates in percent per hour, times in minutes unless named otherwise.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, fields, replace
+from datetime import datetime, timedelta
+import math
+from statistics import median
+from typing import Any
+
+# --------------------------------------------------------------------------- #
+# Phase keys (same strings as const.PHASE_*; duplicated so this module loads
+# standalone, a test asserts they stay equal)
+# --------------------------------------------------------------------------- #
+PHASE_CLONE = "clone"
+PHASE_VEG = "veg"
+PHASE_STRETCH = "stretch"
+PHASE_BULK = "bulk"
+PHASE_RIPEN = "ripen"  # = "finish" in the plan
+PHASE_DRYING = "drying"
+FLOWER_PHASES = (PHASE_STRETCH, PHASE_BULK, PHASE_RIPEN)
+# Phases in which the automatic irrigation runs. Clone (dome/cube, re-water on
+# day 5/7/9/11, Athena S. 84) and drying have no shot strategy here.
+STEERED_PHASES = (PHASE_VEG, PHASE_STRETCH, PHASE_BULK, PHASE_RIPEN)
+
+MODE_VEGETATIVE = "vegetative"
+MODE_GENERATIVE = "generative"
+
+DAY_PHASES = ("P0", "P1", "P2", "P3")
+
+# --------------------------------------------------------------------------- #
+# Growth phase / weeks
+# --------------------------------------------------------------------------- #
+STRETCH_LAST_WEEK = 4          # plan decision: stretch = flower W1-4 (Athena S. 40 table)
+CLIMATE_BULK_FROM_WEEK = 4     # plan decision: climate already bulk in W4 (Athena S. 117)
+FINISH_DAYS = 14               # plan decision: finish = last 2 weeks before flower_days (S. 40 W8-9)
+
+# --------------------------------------------------------------------------- #
+# Dryback / runoff targets
+# --------------------------------------------------------------------------- #
+VEG_FIRST_DRYBACK_PCT = 50.0   # Athena S. 35/S. 40: first P3 after transplant 50 %
+DRYBACK_TOLERANCE_PCT = 10.0   # Athena S. 42 (+-10 %), used for R21/R23/R24
+RUNOFF_VEG_PCT = (8.0, 16.0)   # Athena S. 40: vegetative 8-16 % of substrate volume per day
+RUNOFF_GEN_PCT = (1.0, 7.0)    # Athena S. 40: generative 1-7 % of substrate volume per day
+
+# --------------------------------------------------------------------------- #
+# Day phases P0-P3
+# --------------------------------------------------------------------------- #
+FIRST_SHOT_DELAY_MIN = 60      # R5, Athena S. 36/S. 39: first shot lights-on + 1 h (30 min-2 h)
+P0_EARLY_START_PCT = 5.0       # R6, Athena S. 39: P0 extra dryback 1-5 %; above 5 % start P1 early
+P1_SHOT_PCT = 3.0              # plan decision (Athena S. 36: 2-6 % of substrate), small for Air-Pots
+P1_SHOT_RANGE_PCT = (2.0, 6.0) # Athena S. 36
+P1_INTERVAL_MIN = 20           # plan decision (Athena S. 36: 15-30 min)
+P1_RUNOFF_MIN_PCT = 2.0        # Athena S. 36 veg step 3: P1 until 2-7 % runoff (lower bound)
+P1_MAX_SHOTS = 15              # own safety cap (15 x 3 % = 45 % of the substrate volume)
+P1_GEN_MIN_HEADROOM_PCT = 1.0  # own: generative P1 ends when less than 1 % is left to FC
+P2_TRIGGER_PCT = 3.0           # plan decision (R10, Athena silent): 3 % relative below W_peak_target
+VEG_P2_TRIGGER_PCT = 20.0      # plan decision (R11, Athena S. 36): veg no P2 until dryback > 20 %
+P2_SHOT_MIN_PCT = 1.0          # plan decision (CCI S. 27 shot = intershot dryback, min 1 %)
+MAX_SHOT_PCT = 6.0             # R9, Athena S. 36: no single shot above 6 % (channeling)
+MIN_SHOT_GAP_MIN = 20          # own: minimum gap between any two automatic shots (= P1 interval)
+EMERGENCY_SHOT_PCT = 2.0       # R23, plan decision: emergency shot 2 %
+WET_DELAY_MAX_MIN = 240        # R24, plan decision: delay P1 at most until lights-on + 4 h
+
+# --------------------------------------------------------------------------- #
+# Last shot planning (R16/R17)
+# --------------------------------------------------------------------------- #
+RATE_WINDOW_DAYS = 3           # plan decision: 3-day mean of the measured rates
+LAST_SHOT_STEP_MIN = 15        # R17, plan decision: move the last shot at most 15 min per day
+LAST_SHOT_FALLBACK_LEAD_MIN = 180  # old fixed P3_LEAD_H (3 h), used until rates are measured
+MIN_RATE_WINDOW_H = 0.25       # own: ignore rate samples over less than 15 min
+
+# --------------------------------------------------------------------------- #
+# Saturation / flow learning
+# --------------------------------------------------------------------------- #
+SAT_FALLBACK_ABOVE_FC_PCT = 3.0  # own assumption: W_sat ~ W_fc + 3 % of substrate until learned
+SAT_LEARN_MIN_DRAIN_PCT = 1.0    # own: only shots with >= 1 % runoff show full saturation
+EMA_ALPHA = 0.3                  # own: same smoothing as the transpiration EMA in the coordinator
+FLOW_MIN_SAMPLES = 3             # own: learned flow is used after 3 accepted samples
+FLOW_SAMPLE_BOUNDS = (5.0, 2000.0)  # own plausibility range (mL/min per pot)
+FLOW_MIN_GAIN_PCT = 0.5          # own: weight gain must be >= 0.5 % of substrate for a sample
+FLOW_MIN_RUNTIME_S = 5.0         # own: ignore very short pump runs
+MAX_SHOT_SECONDS_MARGIN = 1.25   # own: watchdog default = 6 % shot time x 1.25
+DAILY_WATER_CAP_PCT = 100.0      # own: default daily runtime cap = one substrate volume per day
+
+
+# =========================================================================== #
+# Growth phase and steering mode
+# =========================================================================== #
+def flower_week(flower_day: int | None) -> int | None:
+    """Flower week (1-based) from the flower day (day 1 = first 12/12 day)."""
+    if flower_day is None or flower_day < 1:
+        return None
+    return (int(flower_day) - 1) // 7 + 1
+
+
+@dataclass(frozen=True)
+class GrowthPhase:
+    """Steering phase, climate phase and flower week."""
+
+    phase: str
+    climate_phase: str
+    flower_week: int | None
+
+
+def growth_phase(
+    base_phase: str, flower_day: int | None, flower_days: int | None
+) -> GrowthPhase:
+    """Derive the steering phase from the flower day (plan decision).
+
+    ``base_phase`` is the stored (user/reminder driven) phase. Outside of
+    flowering, or without a flower day, it is used as is. In flowering:
+    stretch W1-4, bulk from W5, finish (ripen) for the last 14 days before
+    ``flower_days``; the climate already uses bulk from W4.
+    """
+    week = flower_week(flower_day)
+    if base_phase not in FLOWER_PHASES or week is None:
+        return GrowthPhase(base_phase, base_phase, week)
+    total = int(flower_days or 0)
+    if total > 0 and flower_day > total - FINISH_DAYS:
+        phase = PHASE_RIPEN
+    elif week <= STRETCH_LAST_WEEK:
+        phase = PHASE_STRETCH
+    else:
+        phase = PHASE_BULK
+    climate = phase
+    if phase == PHASE_STRETCH and week >= CLIMATE_BULK_FROM_WEEK:
+        climate = PHASE_BULK
+    return GrowthPhase(phase, climate, week)
+
+
+@dataclass(frozen=True)
+class SteeringMode:
+    """Steering mode for EC/runoff (``ec``) and for the night dryback."""
+
+    ec: str
+    dryback: str
+
+    @property
+    def label(self) -> str:
+        """Single label: the mode, or ``mixed`` when EC and dryback differ."""
+        return self.ec if self.ec == self.dryback else "mixed"
+
+
+def steering_mode(phase: str) -> SteeringMode | None:
+    """R1, Athena S. 40: veg/bulk vegetative, stretch generative, finish mixed."""
+    if phase in (PHASE_VEG, PHASE_BULK, PHASE_CLONE):
+        return SteeringMode(MODE_VEGETATIVE, MODE_VEGETATIVE)
+    if phase == PHASE_STRETCH:
+        return SteeringMode(MODE_GENERATIVE, MODE_GENERATIVE)
+    if phase == PHASE_RIPEN:
+        return SteeringMode(MODE_VEGETATIVE, MODE_GENERATIVE)
+    return None
+
+
+# =========================================================================== #
+# Targets
+# =========================================================================== #
+@dataclass(frozen=True)
+class Targets:
+    """Irrigation targets for one growth phase."""
+
+    phase: str
+    ec_mode: str
+    dryback_mode: str
+    dryback_min: float
+    dryback_max: float
+    runoff_min_pct: float
+    runoff_max_pct: float
+    p1_shot_pct: float = P1_SHOT_PCT
+    p1_interval_min: int = P1_INTERVAL_MIN
+    first_shot_delay_min: int = FIRST_SHOT_DELAY_MIN
+    p2_trigger_pct: float = P2_TRIGGER_PCT
+    first_dryback: bool = False  # veg: waiting for the first 50 % after transplant
+
+    @property
+    def peak_above_fc(self) -> bool:
+        """Vegetative peak between FC and saturation, generative <= FC (R8/R27)."""
+        return self.ec_mode == MODE_VEGETATIVE
+
+    @property
+    def dryback_target(self) -> float:
+        """Single P3 setpoint used for the last-shot planning (band midpoint)."""
+        return (self.dryback_min + self.dryback_max) / 2.0
+
+    @property
+    def wilting_dryback(self) -> float:
+        """R23: dryback above this is treated as wilting risk."""
+        return self.dryback_max + DRYBACK_TOLERANCE_PCT
+
+    @property
+    def wet_dryback(self) -> float:
+        """R24: dryback below this at lights-on means 'substrate still wet'."""
+        return self.dryback_min - DRYBACK_TOLERANCE_PCT
+
+
+def targets_for(
+    phase: str,
+    dryback_range: tuple[float, float] | list[float] | None = None,
+    first_dryback_pending: bool = False,
+) -> Targets | None:
+    """Targets for a steered phase, or None (clone, drying, unknown).
+
+    ``dryback_range`` is the P3 band from the phase table (const.PHASE_TARGETS,
+    user overrides included). Veg uses 50 % until the first dryback after the
+    transplant has been reached (R3/R25).
+    """
+    mode = steering_mode(phase)
+    if mode is None or phase not in STEERED_PHASES:
+        return None
+    if dryback_range is None:
+        return None
+    lo, hi = float(dryback_range[0]), float(dryback_range[1])
+    first = phase == PHASE_VEG and first_dryback_pending
+    if first:
+        lo = hi = VEG_FIRST_DRYBACK_PCT
+    runoff = RUNOFF_VEG_PCT if mode.ec == MODE_VEGETATIVE else RUNOFF_GEN_PCT
+    return Targets(
+        phase=phase,
+        ec_mode=mode.ec,
+        dryback_mode=mode.dryback,
+        dryback_min=lo,
+        dryback_max=hi,
+        runoff_min_pct=runoff[0],
+        runoff_max_pct=runoff[1],
+        p2_trigger_pct=VEG_P2_TRIGGER_PCT if phase == PHASE_VEG else P2_TRIGGER_PCT,
+        first_dryback=first,
+    )
+
+
+# =========================================================================== #
+# Dryback and pots
+# =========================================================================== #
+def relative_dryback(
+    w_peak: float | None, w_now: float | None, w_dry: float | None
+) -> float | None:
+    """Relative dryback in % (Athena S. 39): (W_peak - W) / (W_peak - W_dry)."""
+    if w_peak is None or w_now is None or w_dry is None:
+        return None
+    span = w_peak - w_dry
+    if span <= 0:
+        return None
+    return max(0.0, min(100.0, (w_peak - w_now) / span * 100.0))
+
+
+def pct_to_ml(pct: float, substrate_ml: float) -> float:
+    """Percent of the substrate volume in mL (Athena S. 40: 1 % of 4 L = 40 mL)."""
+    return substrate_ml * pct / 100.0
+
+
+def saturation_weight(
+    w_fc: float | None, w_sat_learned: float | None, substrate_ml: float
+) -> float | None:
+    """Full saturation weight: learned value, else FC + 3 % of the substrate."""
+    if w_sat_learned is not None and w_fc is not None and w_sat_learned > w_fc:
+        return w_sat_learned
+    if w_fc is None:
+        return None
+    return w_fc + pct_to_ml(SAT_FALLBACK_ABOVE_FC_PCT, substrate_ml)
+
+
+@dataclass(frozen=True)
+class Pot:
+    """One pot on a load cell. ``w_peak`` = weight after the last shot."""
+
+    weight: float
+    w_dry: float
+    w_fc: float
+    w_sat: float | None = None
+    w_wilt: float | None = None
+    w_peak: float | None = None
+    w_peak_target: float | None = None
+
+    @property
+    def calibrated(self) -> bool:
+        return self.w_fc > self.w_dry
+
+    def ref_peak(self) -> float:
+        """Reference peak: weight after the last shot, else field capacity."""
+        return self.w_peak if self.w_peak is not None else self.w_fc
+
+
+@dataclass(frozen=True)
+class PotSummary:
+    """Aggregated pot readings: control on the median, safety on the driest."""
+
+    control_dryback: float        # median relative dryback vs W_peak (%)
+    safety_dryback: float         # max relative dryback vs W_peak (driest pot, %)
+    hold_dryback: float           # median relative dryback vs W_peak_target (%)
+    since_shot_ml: float          # median weight lost since the last shot (mL)
+    to_fc_ml: float               # median W_fc - W (mL, negative = above FC)
+    above_fc: bool                # median pot at or above FC
+    at_saturation: bool           # median pot at or above full saturation
+    wettest_at_saturation: bool   # any pot at or above full saturation
+    below_wilt: bool              # any pot below its wilting weight
+    pots: int
+
+
+def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
+    """R28: steer on the median pot, protect the driest pot.
+
+    Uncalibrated pots (W_fc <= W_dry) are ignored; None when none is left.
+    """
+    pots = [p for p in pots if p.calibrated]
+    if not pots:
+        return None
+    drybacks = [relative_dryback(p.ref_peak(), p.weight, p.w_dry) or 0.0 for p in pots]
+    holds = [
+        relative_dryback(p.w_peak_target or p.ref_peak(), p.weight, p.w_dry) or 0.0
+        for p in pots
+    ]
+    sats = [saturation_weight(p.w_fc, p.w_sat, substrate_ml) for p in pots]
+    at_sat = [s is not None and p.weight >= s for p, s in zip(pots, sats)]
+    return PotSummary(
+        control_dryback=round(median(drybacks), 2),
+        safety_dryback=round(max(drybacks), 2),
+        hold_dryback=round(median(holds), 2),
+        since_shot_ml=round(median(max(0.0, p.ref_peak() - p.weight) for p in pots), 1),
+        to_fc_ml=round(median(p.w_fc - p.weight for p in pots), 1),
+        above_fc=median(p.weight - p.w_fc for p in pots) >= 0,
+        at_saturation=median(1.0 if s else 0.0 for s in at_sat) >= 0.5,
+        wettest_at_saturation=any(at_sat),
+        below_wilt=any(p.w_wilt is not None and p.w_wilt > 0 and p.weight < p.w_wilt for p in pots),
+        pots=len(pots),
+    )
+
+
+# =========================================================================== #
+# Safety
+# =========================================================================== #
+def is_wilting(targets: Targets, summary: PotSummary) -> bool:
+    """R23: driest pot beyond target_max + 10 % or below its wilting weight."""
+    return summary.safety_dryback > targets.wilting_dryback or summary.below_wilt
+
+
+def is_substrate_wet(targets: Targets, dryback: float) -> bool:
+    """R24: control dryback still below target_min - 10 % (not during first dryback)."""
+    return not targets.first_dryback and dryback < targets.wet_dryback
+
+
+def anti_drown(summary: PotSummary) -> bool:
+    """R27: block shots at full saturation (not at FC, vegetative peaks go above FC)."""
+    return summary.wettest_at_saturation
+
+
+# =========================================================================== #
+# P1 / P2
+# =========================================================================== #
+def clamp_shot_ml(ml: float, substrate_ml: float) -> float:
+    """R9: never more than 6 % of the substrate volume in one shot."""
+    return max(0.0, min(ml, pct_to_ml(MAX_SHOT_PCT, substrate_ml)))
+
+
+def p1_complete(
+    targets: Targets,
+    summary: PotSummary,
+    p1_runoff_ml: float,
+    p1_shots: int,
+    substrate_ml: float,
+) -> bool:
+    """R8: end of the P1 ramp.
+
+    Vegetative: median pot at/above FC and P1 runoff >= 2 % of the substrate,
+    or full saturation reached. Generative: less than 1 % left up to FC (the
+    peak target is FC). Always ends after ``P1_MAX_SHOTS`` shots.
+    """
+    if p1_shots >= P1_MAX_SHOTS:
+        return True
+    if targets.peak_above_fc:
+        if summary.at_saturation:
+            return True
+        return summary.above_fc and p1_runoff_ml >= pct_to_ml(P1_RUNOFF_MIN_PCT, substrate_ml)
+    return summary.to_fc_ml < pct_to_ml(P1_GEN_MIN_HEADROOM_PCT, substrate_ml)
+
+
+def p1_shot_ml(targets: Targets, summary: PotSummary, substrate_ml: float) -> float:
+    """P1 shot: 3 % of the substrate; generative never past FC (R8)."""
+    ml = pct_to_ml(targets.p1_shot_pct, substrate_ml)
+    if not targets.peak_above_fc:
+        ml = min(ml, max(0.0, summary.to_fc_ml))
+    return round(clamp_shot_ml(ml, substrate_ml), 1)
+
+
+def p2_shot_due(targets: Targets, summary: PotSummary) -> bool:
+    """R10/R11: median pot fell by the buffer below W_peak_target."""
+    return summary.hold_dryback >= targets.p2_trigger_pct
+
+
+def p2_shot_ml(since_shot_ml: float, substrate_ml: float) -> float:
+    """P2 shot = measured dryback since the last shot, clamped 1-6 % (CCI S. 27)."""
+    lo = pct_to_ml(P2_SHOT_MIN_PCT, substrate_ml)
+    hi = pct_to_ml(MAX_SHOT_PCT, substrate_ml)
+    return round(max(lo, min(hi, since_shot_ml)), 1)
+
+
+# =========================================================================== #
+# Rates and last shot (R16/R17)
+# =========================================================================== #
+def rate_pct_h(d_from: float | None, d_to: float | None, hours: float) -> float | None:
+    """Dryback rate (% per hour) between two relative dryback readings."""
+    if d_from is None or d_to is None or hours < MIN_RATE_WINDOW_H:
+        return None
+    return max(0.0, (d_to - d_from) / hours)
+
+
+def mean_rate(history: list[float | None] | None) -> float | None:
+    """Mean of the last ``RATE_WINDOW_DAYS`` daily rates (None values skipped)."""
+    vals = [float(v) for v in (history or [])[-RATE_WINDOW_DAYS:] if v is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
+def push_rate(history: list[float] | None, value: float | None) -> list[float]:
+    """Append a daily rate and keep the last ``RATE_WINDOW_DAYS`` values."""
+    out = list(history or [])
+    if value is not None:
+        out.append(round(float(value), 3))
+    return out[-RATE_WINDOW_DAYS:]
+
+
+def plan_last_shot_lead(
+    target_pct: float,
+    day_rate: float | None,
+    night_rate: float | None,
+    p0_rate: float | None,
+    night_h: float,
+    p0_h: float,
+    photoperiod_h: float,
+    prev_lead_min: float | None = None,
+) -> int:
+    """Minutes between the last shot and lights-off (R16, adjusted per R17).
+
+    Solves ``day_rate * lead + night_rate * night_h + p0_rate * p0_h = target``
+    for ``lead``. Without measured rates the old fixed 3 h lead is used. The
+    result moves at most +-15 min against the previous day and stays within
+    the light period (minus the P0 delay).
+    """
+    max_lead = max(0.0, photoperiod_h * 60.0 - FIRST_SHOT_DELAY_MIN)
+    if day_rate is None or day_rate <= 0 or night_rate is None:
+        raw = float(LAST_SHOT_FALLBACK_LEAD_MIN)
+    else:
+        rest = target_pct - night_rate * night_h - (p0_rate or 0.0) * p0_h
+        raw = rest / day_rate * 60.0
+    raw = max(0.0, min(max_lead, raw))
+    if prev_lead_min is not None:
+        raw = max(prev_lead_min - LAST_SHOT_STEP_MIN, min(prev_lead_min + LAST_SHOT_STEP_MIN, raw))
+        raw = max(0.0, min(max_lead, raw))
+    return int(round(raw))
+
+
+# =========================================================================== #
+# Runoff
+# =========================================================================== #
+def runoff_pct_of_substrate(drain_ml: float | None, substrate_ml: float) -> float | None:
+    """Runoff per day in % of the substrate volume (Athena S. 40)."""
+    if drain_ml is None or substrate_ml <= 0:
+        return None
+    return round(drain_ml / substrate_ml * 100.0, 1)
+
+
+def band_status(value: float | None, lo: float, hi: float) -> str | None:
+    """low / optimal / high against a target band."""
+    if value is None:
+        return None
+    if value < lo:
+        return "low"
+    if value > hi:
+        return "high"
+    return "optimal"
+
+
+# =========================================================================== #
+# Pump: volume -> seconds, flow learning, derived caps
+# =========================================================================== #
+def shot_seconds(ml: float, flow_ml_min: float) -> float:
+    """Pump runtime (s) for a shot volume per pot at the given flow per pot."""
+    if flow_ml_min <= 0 or ml <= 0:
+        return 0.0
+    return ml / flow_ml_min * 60.0
+
+
+def learn_flow(
+    ema: float | None,
+    samples: int,
+    gain_g: float | None,
+    runtime_s: float,
+    w_after: float | None,
+    w_fc: float | None,
+    substrate_ml: float,
+) -> tuple[float | None, int, bool]:
+    """Learn the flow per pot (mL/min) from the weight rise of a shot (EMA).
+
+    Only shots that end below FC count (no runoff, the whole shot stayed in
+    the pot). Returns ``(ema, samples, accepted)``.
+    """
+    if (
+        gain_g is None
+        or w_after is None
+        or w_fc is None
+        or runtime_s < FLOW_MIN_RUNTIME_S
+        or w_after >= w_fc
+        or gain_g < pct_to_ml(FLOW_MIN_GAIN_PCT, substrate_ml)
+    ):
+        return ema, samples, False
+    sample = gain_g / (runtime_s / 60.0)
+    if not FLOW_SAMPLE_BOUNDS[0] <= sample <= FLOW_SAMPLE_BOUNDS[1]:
+        return ema, samples, False
+    new = sample if ema is None else EMA_ALPHA * sample + (1 - EMA_ALPHA) * ema
+    return round(new, 2), samples + 1, True
+
+
+def effective_flow(ema: float | None, samples: int, configured: float) -> float:
+    """Learned flow once it has enough samples, else the configured default."""
+    if ema is not None and samples >= FLOW_MIN_SAMPLES and ema > 0:
+        return float(ema)
+    return float(configured)
+
+
+def learn_saturation(
+    prev: float | None,
+    weight_at_pump_off: float | None,
+    w_fc: float | None,
+    drain_ml: float | None,
+    substrate_ml: float,
+) -> float | None:
+    """Learn W_sat from the weight right after a shot that produced runoff."""
+    if (
+        weight_at_pump_off is None
+        or w_fc is None
+        or drain_ml is None
+        or weight_at_pump_off <= w_fc
+        or drain_ml < pct_to_ml(SAT_LEARN_MIN_DRAIN_PCT, substrate_ml)
+    ):
+        return prev
+    if prev is None:
+        return round(weight_at_pump_off, 1)
+    return round(EMA_ALPHA * weight_at_pump_off + (1 - EMA_ALPHA) * prev, 1)
+
+
+def derived_max_shot_seconds(substrate_ml: float, flow_ml_min: float, floor_s: float) -> int:
+    """Watchdog default: time for a 6 % shot x 1.25, never below ``floor_s``."""
+    t = shot_seconds(pct_to_ml(MAX_SHOT_PCT, substrate_ml), flow_ml_min) * MAX_SHOT_SECONDS_MARGIN
+    return int(max(floor_s, math.ceil(t)))
+
+
+def derived_daily_runtime_min(substrate_ml: float, flow_ml_min: float, floor_min: float) -> int:
+    """Daily runtime cap default: one substrate volume per day, never below ``floor_min``."""
+    t = shot_seconds(pct_to_ml(DAILY_WATER_CAP_PCT, substrate_ml), flow_ml_min) / 60.0
+    return int(max(floor_min, math.ceil(t)))
+
+
+# =========================================================================== #
+# Light schedule
+# =========================================================================== #
+def light_window(
+    now: datetime, lights_on_minutes: int, photoperiod_h: float
+) -> tuple[datetime, datetime]:
+    """Most recent lights-on (<= now) and the lights-off that follows it."""
+    on_today = now.replace(
+        hour=(lights_on_minutes // 60) % 24,
+        minute=lights_on_minutes % 60,
+        second=0,
+        microsecond=0,
+    )
+    lights_on = on_today if on_today <= now else on_today - timedelta(days=1)
+    return lights_on, lights_on + timedelta(hours=photoperiod_h)
+
+
+# =========================================================================== #
+# Day state machine
+# =========================================================================== #
+@dataclass
+class DayState:
+    """Per-day steering state (one 'day' starts at lights-on)."""
+
+    key: str | None = None                 # ISO date of the lights-on of this day
+    phase: str = "P3"
+    lights_on_dryback: float | None = None  # control dryback at lights-on
+    lights_off_dryback: float | None = None
+    first_shot_at: str | None = None        # ISO timestamps
+    last_shot_at: str | None = None         # carried over from the previous day
+    p1_shots: int = 0
+    p1_runoff_ml: float = 0.0
+    planned_last_shot_at: str | None = None
+    lead_min: int | None = None
+    p3_dryback: float | None = None         # night dryback measured at the first shot
+    day_rate_samples: list[float] | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any] | None) -> DayState:
+        if not data:
+            return cls()
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
+
+    def new_day(self, key: str) -> DayState:
+        """Start a new day at lights-on: keep the last shot, reset the rest."""
+        return DayState(key=key, phase="P0", last_shot_at=self.last_shot_at, lead_min=self.lead_min)
+
+
+@dataclass(frozen=True)
+class Decision:
+    """Result of one control step."""
+
+    phase: str
+    shot_ml: float = 0.0          # per pot; 0 = no shot now
+    kind: str | None = None       # p1 | p2 | emergency
+    reason: str = ""
+    wilting: bool = False
+    wet: bool = False
+    p1_done: bool = False         # P1 just ended: set W_peak_target = current weights
+    first_dryback_done: bool = False
+    next_shot_at: datetime | None = None
+
+
+def _ts(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def decide(
+    now: datetime,
+    lights_on_at: datetime,
+    lights_off_at: datetime,
+    targets: Targets,
+    summary: PotSummary,
+    day: DayState,
+    substrate_ml: float,
+    day_rate: float | None = None,
+) -> Decision:
+    """One control step of the P0 -> P1 -> P2 -> P3 state machine.
+
+    Must only be called with settled weights (pump off, drain measurement
+    done). ``day`` must already be rolled over to the current lights-on.
+    """
+    light = lights_on_at <= now < lights_off_at
+    last_shot = _ts(day.last_shot_at)
+    since_last = (now - last_shot).total_seconds() / 60.0 if last_shot else math.inf
+    gap_end = last_shot + timedelta(minutes=MIN_SHOT_GAP_MIN) if last_shot else now
+    phase = day.phase if (light and day.phase in DAY_PHASES) else "P3"
+    next_morning = lights_on_at + timedelta(days=1, minutes=targets.first_shot_delay_min)
+
+    # --- Safety first: wilting point (R23), also at night --------------- #
+    if is_wilting(targets, summary):
+        if since_last >= MIN_SHOT_GAP_MIN:
+            return Decision(
+                phase,
+                round(clamp_shot_ml(pct_to_ml(EMERGENCY_SHOT_PCT, substrate_ml), substrate_ml), 1),
+                kind="emergency",
+                reason="wilting",
+                wilting=True,
+                next_shot_at=now,
+            )
+        return Decision(phase, reason="wilting", wilting=True, next_shot_at=gap_end)
+
+    if not light:
+        return Decision("P3", reason="lights_off", next_shot_at=next_morning)
+
+    # --- P0: lights-on until the first shot ------------------------------ #
+    first_dryback_done = False
+    if phase == "P0":
+        dry = summary.control_dryback
+        earliest = lights_on_at + timedelta(minutes=targets.first_shot_delay_min)
+        if targets.first_dryback:
+            # R25: after transplant wait for the first 50 % dryback (3-7 days)
+            if dry < targets.dryback_min:
+                return Decision("P0", reason="first_dryback")
+            first_dryback_done = True
+        else:
+            extra = dry - day.lights_on_dryback if day.lights_on_dryback is not None else 0.0
+            wet_until = lights_on_at + timedelta(minutes=WET_DELAY_MAX_MIN)
+            if is_substrate_wet(targets, dry) and now < wet_until:
+                return Decision(
+                    "P0",
+                    reason="substrate_wet" if now >= earliest else "p0",
+                    wet=now >= earliest,
+                    next_shot_at=max(earliest, now) if now < earliest else None,
+                )
+            if now < earliest and extra <= P0_EARLY_START_PCT:
+                return Decision("P0", reason="p0", next_shot_at=earliest)
+        phase = "P1"
+
+    # --- P1: ramp up to the peak ---------------------------------------- #
+    if phase == "P1":
+        if p1_complete(targets, summary, day.p1_runoff_ml, day.p1_shots, substrate_ml):
+            return Decision("P2", reason="p1_complete", p1_done=True,
+                            first_dryback_done=first_dryback_done)
+        if anti_drown(summary):
+            return Decision("P1", reason="saturated", first_dryback_done=first_dryback_done)
+        if since_last < targets.p1_interval_min:
+            return Decision(
+                "P1", reason="p1_interval",
+                next_shot_at=last_shot + timedelta(minutes=targets.p1_interval_min),
+                first_dryback_done=first_dryback_done,
+            )
+        ml = p1_shot_ml(targets, summary, substrate_ml)
+        if ml <= 0:
+            return Decision("P2", reason="p1_complete", p1_done=True,
+                            first_dryback_done=first_dryback_done)
+        return Decision("P1", ml, kind="p1", reason="p1", next_shot_at=now,
+                        first_dryback_done=first_dryback_done)
+
+    # --- P2: hold the peak until the planned last shot ------------------- #
+    if phase == "P2":
+        planned = _ts(day.planned_last_shot_at)
+        if planned is not None and now >= planned:
+            return Decision("P3", reason="last_shot_reached", next_shot_at=next_morning)
+        if not p2_shot_due(targets, summary):
+            eta = None
+            if day_rate and day_rate > 0:
+                remaining = targets.p2_trigger_pct - summary.hold_dryback
+                eta = now + timedelta(hours=max(0.0, remaining) / day_rate)
+                if planned is not None and eta >= planned:
+                    eta = None
+            return Decision("P2", reason="p2_hold", next_shot_at=eta)
+        if anti_drown(summary):
+            return Decision("P2", reason="saturated")
+        if since_last < MIN_SHOT_GAP_MIN:
+            return Decision("P2", reason="p2_interval", next_shot_at=gap_end)
+        return Decision("P2", p2_shot_ml(summary.since_shot_ml, substrate_ml), kind="p2",
+                        reason="p2", next_shot_at=now)
+
+    # --- P3 while the lights are still on: no shots ---------------------- #
+    return Decision("P3", reason="p3", next_shot_at=next_morning)
+
+
+def with_phase(day: DayState, phase: str) -> DayState:
+    """Copy of ``day`` with a new day phase."""
+    return replace(day, phase=phase)

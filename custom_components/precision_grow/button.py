@@ -78,11 +78,7 @@ class ResetDrybackButton(PrecisionGrowEntity, ButtonEntity):
         self._attr_unique_id = f"{coordinator.entry.entry_id}_reset_dryback"
 
     async def async_press(self) -> None:
-        self.coordinator.state["peak_weight"] = None
-        self.coordinator.state["trough_weight"] = None
-        self.coordinator.state["peak_day"] = None
-        await self.coordinator.async_save_state()
-        await self.coordinator.async_request_refresh()
+        await self.coordinator.async_reset_dryback()
 
 
 class CalibrateFieldCapacityButton(PrecisionGrowEntity, ButtonEntity):
