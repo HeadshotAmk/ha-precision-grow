@@ -35,7 +35,8 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
 - **Reservoir:** ultrasonic (JSN-SR04T) distance → % and liters via 2-point calibration, low/critical alerts
 - **Irrigation safety layer (fail-safe):** kill switch, hard max-shot watchdog (forces the
   pump off), daily shot/runtime caps, anti-drown gate (weight vs field capacity) and
-  reservoir dry-run protection — enforced in the integration, independent of any automation
+  reservoir dry-run protection (ultrasonic level and an optional tank float switch, which also
+  blocks while offline) — enforced in the integration, independent of any automation
 - **Substrate sensors (optional):** map a VWC/EC probe (e.g. TEROS-12, TDR) and the
   integration switches the dryback source from weight to **VWC (percentage points below
   the daily peak)** and computes **pore-water EC** (Hilhorst model) for EC steering
@@ -68,8 +69,9 @@ Manual install: copy `custom_components/precision_grow` into your `config/custom
 3. **Strain:** type a name for automatic metadata (Cannlytics, no key) or skip; then confirm
    **plant type (regular/auto)**, **veg/flower time**, THC/CBD.
 4. **Map your sensors and devices** (all optional): temperature, humidity, weight (HX711),
-   reservoir distance (JSN-SR04T ultrasonic), CO₂, PPFD, EC, pH, light brightness, plus heater, cooler,
-   humidifier, pump, light, exhaust, …
+   reservoir distance (JSN-SR04T ultrasonic), irrigation tank float switch, CO₂, PPFD, EC, pH, light
+   brightness, plus heater, cooler, humidifier, pump, light, exhaust, …
+   Change the sensor mapping later via **Reconfigure** on the integration entry.
 5. **Storage:** set the media base path (e.g. your Synology mount `/media/synology`).
 6. The **blueprints** are installed automatically on startup (see below); add the **dashboard**.
 
@@ -89,6 +91,7 @@ All sensors on a single ESP32 (see [`esphome/`](esphome/)):
 | AJ-SR04M / JSN-SR04T (ultrasonic) | trigger/echo | Reservoir level (distance → % → L) |
 | DS18B20 | 1-Wire | Irrigation water temperature |
 | Float switch | GPIO | Humidifier tank empty |
+| Float switch | GPIO | Irrigation tank empty (blocks the pump) |
 | PC817 dimmer | PWM | 1-10 V light dimming (e.g. Mars Hydro FC via RJ12) |
 
 The integration is device-agnostic — any sensor/switch entity works. Example: a

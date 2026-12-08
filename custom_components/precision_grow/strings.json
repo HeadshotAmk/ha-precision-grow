@@ -1,7 +1,8 @@
 {
   "config": {
     "abort": {
-      "no_clone_sources": "No templates found — neither active grows nor archives on the Synology."
+      "no_clone_sources": "No templates found — neither active grows nor archives on the Synology.",
+      "reconfigure_successful": "Sensor mapping saved."
     },
     "error": {
       "name_exists": "A grow with this name (or the same entity prefix) already exists.",
@@ -79,6 +80,28 @@
           "sensor_substrate_ec": "Substrate bulk EC (mS/cm)",
           "sensor_substrate_temp": "Substrate temperature",
           "sensor_reservoir": "Reservoir level / distance",
+          "sensor_tank_empty": "Irrigation tank empty (float switch, blocks the pump)",
+          "sensor_co2": "CO2",
+          "sensor_ppfd": "PPFD / PAR",
+          "sensor_ec": "EC (inline)",
+          "sensor_ph": "pH (inline)",
+          "sensor_water_temp": "Water temperature",
+          "sensor_brightness": "Light brightness (e.g. Mars Hydro)",
+          "tank_volume_l": "Reservoir volume (L)"
+        }
+      },
+      "reconfigure": {
+        "title": "Change sensor mapping",
+        "description": "Empty fields remove the mapping. The grow reloads afterwards.",
+        "data": {
+          "sensor_temp": "Temperature",
+          "sensor_humidity": "Humidity",
+          "sensor_weight": "Weight / load cell",
+          "sensor_vwc": "Substrate VWC % (TDR/capacitive)",
+          "sensor_substrate_ec": "Substrate bulk EC (mS/cm)",
+          "sensor_substrate_temp": "Substrate temperature",
+          "sensor_reservoir": "Reservoir level / distance",
+          "sensor_tank_empty": "Irrigation tank empty (float switch, blocks the pump)",
           "sensor_co2": "CO2",
           "sensor_ppfd": "PPFD / PAR",
           "sensor_ec": "EC (inline)",
