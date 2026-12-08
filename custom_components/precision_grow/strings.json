@@ -239,13 +239,22 @@
       "dli_status": { "name": "DLI status", "state": { "optimal": "Optimal", "high": "Too high", "low": "Too low" } },
       "co2_status": { "name": "CO2 status", "state": { "optimal": "Optimal", "high": "Too high", "low": "Too low" } },
       "dryback_pct": { "name": "Dryback" },
-      "dryback_status": { "name": "Dryback status", "state": { "optimal": "Optimal", "high": "Too wet", "low": "Too dry" } },
+      "dryback_status": { "name": "Dryback status", "state": { "optimal": "Optimal", "high": "Too dry", "low": "Too wet" } },
       "dryback_rate": { "name": "Dryback rate" },
       "transpiration_rate": { "name": "Transpiration rate" },
-      "p_phase": { "name": "P phase", "state": { "P0": "P0 night", "P1": "P1 ramp", "P2": "P2 maintenance", "P3": "P3 dryback" } },
+      "p_phase": { "name": "P phase", "state": { "P0": "P0 until first shot", "P1": "P1 ramp", "P2": "P2 hold", "P3": "P3 dryback" } },
       "shot_volume": { "name": "Shot volume" },
       "drain_last": { "name": "Drain last shot" },
       "drain_today_pct": { "name": "Drain today" },
+      "steering_mode": { "name": "Steering mode", "state": { "vegetative": "Vegetative", "generative": "Generative", "mixed": "Vegetative EC, generative dryback" } },
+      "steering_status": { "name": "Steering status", "state": { "ok": "OK", "wilting": "Wilting risk", "substrate_wet": "Substrate still wet", "first_dryback": "First dryback after transplant", "saturated": "Pot saturated", "needs_calibration": "Calibration needed", "inactive_phase": "Not active in this phase", "no_weight": "No weight sensor" } },
+      "dryback_target_min": { "name": "Dryback target min" },
+      "dryback_target_max": { "name": "Dryback target max" },
+      "p3_dryback": { "name": "Night dryback (P3)" },
+      "runoff_today_pct": { "name": "Runoff today (substrate %)" },
+      "next_shot": { "name": "Next shot" },
+      "last_shot_planned": { "name": "Planned last shot" },
+      "flow_learned": { "name": "Flow per pot" },
       "weight": { "name": "Weight" },
       "reservoir_pct": { "name": "Reservoir" },
       "reservoir_liters": { "name": "Reservoir liters" },
@@ -282,7 +291,8 @@
       "irrigation_locked": { "name": "Irrigation locked" }
     },
     "switch": {
-      "irrigation_enabled": { "name": "Irrigation enabled" }
+      "irrigation_enabled": { "name": "Irrigation enabled" },
+      "auto_irrigation": { "name": "Automatic irrigation" }
     },
     "time": {
       "lights_on": { "name": "Lights on" }
@@ -315,7 +325,8 @@
       "max_shots_per_day": { "name": "Max shots per day" },
       "max_daily_runtime": { "name": "Max daily pump runtime (min)" },
       "max_saturation": { "name": "Max pot saturation (%)" },
-      "dripper_flow": { "name": "Flow per pot (mL/min)" }
+      "dripper_flow": { "name": "Flow per pot (mL/min)" },
+      "wilt_weight": { "name": "Wilting weight (g)" }
     },
     "button": {
       "advance_phase": { "name": "Advance phase" },

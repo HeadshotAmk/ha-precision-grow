@@ -34,10 +34,8 @@ from .const import (
     INPUT_RUNOFF_PH,
     INPUT_RUNOFF_PPM,
     INPUT_RUNOFF_VOLUME,
-    DEFAULT_MAX_DAILY_RUNTIME,
     DEFAULT_DRIPPER_FLOW,
     DEFAULT_MAX_SATURATION,
-    DEFAULT_MAX_SHOT_SECONDS,
     DEFAULT_MAX_SHOTS_PER_DAY,
     NUM_FLOWER_POSTPONE,
     NUM_LIGHT_DISTANCE,
@@ -46,6 +44,7 @@ from .const import (
     NUM_MAX_SATURATION,
     NUM_MAX_SHOT_SECONDS,
     NUM_MAX_SHOTS_PER_DAY,
+    NUM_WILT_WEIGHT,
     NUM_PPFD_AT_FULL,
     NUM_PPFD_MANUAL,
     NUM_PPFD_REF_DISTANCE,
@@ -216,14 +215,15 @@ SAFETY_NUMBERS: tuple[PGNumberDescription, ...] = (
         native_min_value=0, native_max_value=600, native_step=5,
         native_unit_of_measurement="s", mode=NumberMode.BOX,
         icon="mdi:timer-alert",
-        default_fn=lambda c: float(DEFAULT_MAX_SHOT_SECONDS),
+        # User value, else derived from a 6 % shot at the flow (steering.py)
+        default_fn=lambda c: float(c.max_shot_seconds()),
     ),
     PGNumberDescription(
         key=NUM_MAX_SHOTS_PER_DAY,
         translation_key="max_shots_per_day",
         native_min_value=0, native_max_value=200, native_step=1,
         mode=NumberMode.BOX, icon="mdi:counter",
-        default_fn=lambda c: float(DEFAULT_MAX_SHOTS_PER_DAY),
+        default_fn=lambda c: c._safety_num(NUM_MAX_SHOTS_PER_DAY, DEFAULT_MAX_SHOTS_PER_DAY),
     ),
     PGNumberDescription(
         key=NUM_MAX_DAILY_RUNTIME,
@@ -231,7 +231,8 @@ SAFETY_NUMBERS: tuple[PGNumberDescription, ...] = (
         native_min_value=0, native_max_value=480, native_step=1,
         native_unit_of_measurement="min", mode=NumberMode.BOX,
         icon="mdi:timer-lock",
-        default_fn=lambda c: float(DEFAULT_MAX_DAILY_RUNTIME),
+        # User value, else one substrate volume per day at the flow (steering.py)
+        default_fn=lambda c: float(c.max_daily_runtime_min()),
     ),
     PGNumberDescription(
         key=NUM_MAX_SATURATION,
@@ -239,7 +240,7 @@ SAFETY_NUMBERS: tuple[PGNumberDescription, ...] = (
         native_min_value=0, native_max_value=100, native_step=1,
         native_unit_of_measurement="%", mode=NumberMode.BOX,
         icon="mdi:water-percent-alert",
-        default_fn=lambda c: float(DEFAULT_MAX_SATURATION),
+        default_fn=lambda c: c._safety_num(NUM_MAX_SATURATION, DEFAULT_MAX_SATURATION),
     ),
     PGNumberDescription(
         key=NUM_DRIPPER_FLOW,
@@ -247,7 +248,15 @@ SAFETY_NUMBERS: tuple[PGNumberDescription, ...] = (
         native_min_value=0, native_max_value=1000, native_step=1,
         native_unit_of_measurement="mL/min", mode=NumberMode.BOX,
         icon="mdi:water-pump",
-        default_fn=lambda c: float(DEFAULT_DRIPPER_FLOW),
+        default_fn=lambda c: c._safety_num(NUM_DRIPPER_FLOW, DEFAULT_DRIPPER_FLOW),
+    ),
+    PGNumberDescription(
+        key=NUM_WILT_WEIGHT,
+        translation_key="wilt_weight",
+        native_min_value=0, native_max_value=50000, native_step=10,
+        native_unit_of_measurement="g", mode=NumberMode.BOX,
+        icon="mdi:flower-pollen-outline",
+        default_fn=lambda c: _staged(c, NUM_WILT_WEIGHT),
     ),
 )
 

@@ -93,8 +93,12 @@ under Developer Tools → States.
 ## 10. Calibration checklist
 
 - **Field capacity:** water to runoff, let drain ~20–30 min, press *Calibrate Field Capacity*.
-- **Dry weight (optional):** press *Calibrate Dry Weight* at your driest acceptable point →
-  unlocks true substrate water-content dryback.
+- **Dry weight:** press *Calibrate Dry Weight* at your driest acceptable point →
+  unlocks the relative dryback. Field capacity and dry weight are required for
+  *Automatic irrigation*.
+- **Automatic irrigation:** turn on the switch *Automatic irrigation* and disable the
+  `dryback_irrigation` blueprint. The flow per pot is learned from the first shots;
+  optionally set *Wilting weight (g)* as a hard lower limit.
 - **Reservoir:** press *Calibrate Reservoir Empty* (pump just covered) and
   *Calibrate Reservoir Full*.
 - **Load cell (HX711):** set the two `calibrate_linear` points in the ESPHome config.

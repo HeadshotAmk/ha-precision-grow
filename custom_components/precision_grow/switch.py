@@ -1,4 +1,4 @@
-"""Switch entities for Precision Grow (irrigation kill switch)."""
+"""Switch entities for Precision Grow (irrigation kill switch, automatic irrigation)."""
 from __future__ import annotations
 
 from homeassistant.components.switch import SwitchEntity
@@ -15,7 +15,10 @@ async def async_setup_entry(
     entry: PrecisionGrowConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    async_add_entities([IrrigationEnabledSwitch(entry.runtime_data)])
+    async_add_entities([
+        IrrigationEnabledSwitch(entry.runtime_data),
+        AutoIrrigationSwitch(entry.runtime_data),
+    ])
 
 
 class IrrigationEnabledSwitch(PrecisionGrowEntity, SwitchEntity):
@@ -37,3 +40,27 @@ class IrrigationEnabledSwitch(PrecisionGrowEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         await self.coordinator.async_set_irrigation_enabled(False)
+
+
+class AutoIrrigationSwitch(PrecisionGrowEntity, SwitchEntity):
+    """Automatic irrigation: the integration drives the pump (default OFF).
+
+    The state lives in the coordinator state store, so it survives restarts.
+    """
+
+    _attr_translation_key = "auto_irrigation"
+    _attr_icon = "mdi:robot-outline"
+
+    def __init__(self, coordinator: PrecisionGrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_auto_irrigation"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.state.get("auto_irrigation", False))
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.coordinator.async_set_auto_irrigation(True)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.coordinator.async_set_auto_irrigation(False)

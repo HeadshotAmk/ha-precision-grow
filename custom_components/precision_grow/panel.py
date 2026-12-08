@@ -88,7 +88,8 @@ def _grow_payload(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
 
     data = coordinator.data or {}
     phase = coordinator.phase
-    targets = {k: _as_list(v) for k, v in coordinator.phase_targets(phase).items()}
+    # Climate targets of the climate phase plus the steering dryback/runoff band
+    targets = {k: _as_list(v) for k, v in coordinator.effective_targets().items()}
     return {
         "entry_id": entry.entry_id,
         "title": entry.title,
@@ -110,6 +111,7 @@ def _grow_payload(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             key: coordinator.state.get(key)
             for key in ("field_capacity", "dry_weight", "res_dist_empty", "res_dist_full")
         },
+        "saturation_weight": coordinator.saturation_weight(),
     }
 
 
