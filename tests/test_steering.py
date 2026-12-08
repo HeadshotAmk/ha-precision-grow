@@ -606,3 +606,12 @@ def test_night_dryback_status(p3, date, light, expected):
 def test_night_dryback_status_without_band():
     assert st.night_dryback_status(22.0, "2026-12-08", "2026-12-08", True, None) == "day"
     assert st.night_dryback_status(22.0, "2026-12-08", "2026-12-08", False, (0.0, 0.0)) == "waiting"
+
+
+def test_replanned_last_shot_follows_lights_off():
+    off = datetime(2026, 12, 8, 19, 0)
+    # plan made with an 18 h window (lights-off 02:00, lead 180 min -> 23:00)
+    old = datetime(2026, 12, 8, 23, 0).isoformat()
+    assert st.replanned_last_shot(old, 180, off) == datetime(2026, 12, 8, 16, 0).isoformat()
+    assert st.replanned_last_shot(datetime(2026, 12, 8, 16, 0).isoformat(), 180, off) is None
+    assert st.replanned_last_shot(old, None, off) is None

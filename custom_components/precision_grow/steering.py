@@ -534,6 +534,22 @@ def push_rate(history: list[float] | None, value: float | None) -> list[float]:
     return out[-RATE_WINDOW_DAYS:]
 
 
+def replanned_last_shot(
+    planned_iso: str | None, lead_min: int | None, lights_off_at: datetime
+) -> str | None:
+    """Planned last shot re-anchored to the current lights-off.
+
+    The plan is made at lights-on. When the light window changes during the
+    day (flower switch 18 h -> 12 h, new lights-on time), the stored time
+    would point past the new lights-off and P3 would never start. Keep the
+    lead, move the time. Returns the new ISO time, or None if unchanged.
+    """
+    if lead_min is None:
+        return None
+    want = (lights_off_at - timedelta(minutes=int(lead_min))).isoformat()
+    return None if planned_iso == want else want
+
+
 def plan_last_shot_lead(
     target_pct: float,
     day_rate: float | None,
