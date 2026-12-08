@@ -1,0 +1,353 @@
+"""Runtime tests of the Precision Grow integration inside a real Home Assistant."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+import pytest
+from homeassistant.config_entries import ConfigEntryState
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from homeassistant.setup import async_setup_component
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
+
+from custom_components.precision_grow.const import DOMAIN
+
+WEIGHT = "sensor.pot_weight"
+WEIGHT2 = "sensor.pot2_weight"
+PUMP = "input_boolean.pump"
+TANK = "binary_sensor.tank_empty"
+
+
+def _base_data(**extra):
+    data = {
+        "grow_name": "Test Grow",
+        "propagation": "seed",
+        "plant_age_days": 30,
+        "plant_count": 1,
+        "substrate": "coco",
+        "container_type": "3L_pot",
+        "container_size_ml": 3000,
+        "lights_on": "06:00:00",
+        "power_price": 0.3,
+        "strain": "",
+        "strain_type": "hybrid",
+        "plant_type": "regular",
+        "veg_days": 28,
+        "flower_days": 63,
+        "nutrient_preset": "lucas_coco",
+        "sensor_weight": WEIGHT,
+        "tank_volume_l": 20,
+        "start_date": (dt_util.now().date() - timedelta(days=30)).isoformat(),
+        "photo_target": "ha_media",
+        "media_path": "/tmp/pg_test_media",
+        "diary_enabled": False,
+    }
+    data.update(extra)
+    return data
+
+
+def _states(hass, weight=1500.0, weight2=None):
+    hass.states.async_set(WEIGHT, str(weight))
+    if weight2 is not None:
+        hass.states.async_set(WEIGHT2, str(weight2))
+    hass.states.async_set("sensor.temp", "24")
+    hass.states.async_set("sensor.rh", "60")
+
+
+async def _setup(hass, entry):
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+async def test_v1_entry_migrates_and_sets_up(hass: HomeAssistant, tmp_path):
+    _states(hass)
+    data = _base_data(media_path=str(tmp_path), sensor_temp="sensor.temp", sensor_humidity="sensor.rh")
+    entry = MockConfigEntry(domain=DOMAIN, version=1, title="Test Grow", data=data)
+    await _setup(hass, entry)
+    assert entry.version == 2
+    assert entry.data["pots"] == [{"name": "Pot 1", "weight": WEIGHT}]
+    assert entry.state is ConfigEntryState.LOADED
+    reg = er.async_get(hass)
+    uids = {e.unique_id for e in er.async_entries_for_config_entry(reg, entry.entry_id)}
+    for key in ("dryback_pct", "phase", "weight", "p_phase", "reservoir_pct"):
+        assert f"{entry.entry_id}_{key}" in uids, key
+    # per-pot sensors exist only with more than one pot
+    assert not any("_pot1_" in u for u in uids)
+    assert hass.services.has_service(DOMAIN, "log_runoff")
+    # entity without coordinator error
+    assert entry.runtime_data.last_update_success
+
+
+async def test_future_version_entry_not_migrated(hass: HomeAssistant, tmp_path):
+    entry = MockConfigEntry(domain=DOMAIN, version=3, data=_base_data(media_path=str(tmp_path)))
+    entry.add_to_hass(hass)
+    assert not await hass.config_entries.async_setup(entry.entry_id)
+    assert entry.state is ConfigEntryState.MIGRATION_ERROR
+
+
+async def test_new_grow_config_flow(hass: HomeAssistant, tmp_path):
+    _states(hass)
+    hass.states.async_set("sensor.ec", "1.8")
+    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    assert r["type"] == "menu"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "new"})
+    assert r["step_id"] == "new"
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"],
+        {
+            "grow_name": "Flow Grow", "propagation": "seed", "plant_age_days": 14,
+            "plant_count": 2, "substrate": "coco", "container_type": "3L_pot",
+            "container_size_ml": 3000, "lights_on": "06:00:00", "power_price": 0.3,
+        },
+    )
+    assert r["step_id"] == "strain"
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {"strain": "", "strain_custom": True}
+    )
+    assert r["step_id"] == "strain_confirm"
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"],
+        {"strain_type": "hybrid", "plant_type": "regular", "veg_days": 28, "flower_days": 63},
+    )
+    assert r["step_id"] == "nutrients"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"nutrient_preset": "lucas_coco"})
+    assert r["step_id"] == "sensors"
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"], {"sensor_weight": WEIGHT, "sensor_ec": "sensor.ec", "tank_volume_l": 20}
+    )
+    assert r["step_id"] == "devices"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
+    assert r["step_id"] == "power"
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {})
+    assert r["step_id"] == "storage"
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"],
+        {"photo_target": "ha_media", "media_path": str(tmp_path), "diary_enabled": False},
+    )
+    assert r["type"] == "create_entry", r
+    await hass.async_block_till_done()
+    entry = r["result"]
+    assert entry.version == 2
+    assert entry.data["pots"] == [{"name": "Pot 1", "weight": WEIGHT}]
+    assert entry.state is ConfigEntryState.LOADED
+    # duplicate name is rejected
+    r = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
+    r = await hass.config_entries.flow.async_configure(r["flow_id"], {"next_step_id": "new"})
+    r = await hass.config_entries.flow.async_configure(
+        r["flow_id"],
+        {
+            "grow_name": "Flow Grow", "propagation": "seed", "plant_age_days": 1,
+            "plant_count": 1, "substrate": "coco", "container_type": "3L_pot",
+            "container_size_ml": 3000, "lights_on": "06:00:00", "power_price": 0.3,
+        },
+    )
+    assert r["errors"] == {"grow_name": "name_exists"}
+
+
+async def test_options_flow_pots_and_reload(hass: HomeAssistant, tmp_path):
+    _states(hass, weight2=1400)
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="Test Grow",
+                            data=_base_data(media_path=str(tmp_path)))
+    await _setup(hass, entry)
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    assert r["type"] == "menu"
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "pots"})
+    assert r["step_id"] == "pots"
+    # duplicate sensors rejected
+    r2 = await hass.config_entries.options.async_configure(
+        r["flow_id"],
+        {"pot1_name": "A", "pot1_weight": WEIGHT, "pot2_name": "B", "pot2_weight": WEIGHT},
+    )
+    assert r2["errors"] == {"base": "duplicate_pot_sensor"}
+    r = await hass.config_entries.options.async_configure(
+        r2["flow_id"],
+        {"pot1_name": "Left", "pot1_weight": WEIGHT, "pot2_name": "Right", "pot2_weight": WEIGHT2},
+    )
+    assert r["type"] == "create_entry", r
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED  # reloaded by the update listener
+    assert [p["name"] for p in entry.data["pots"]] == ["Left", "Right"]
+    reg = er.async_get(hass)
+    uids = {e.unique_id for e in er.async_entries_for_config_entry(reg, entry.entry_id)}
+    assert any(u.startswith(f"{entry.entry_id}_pot2_") for u in uids)
+    # general + explicit reload
+    r = await hass.config_entries.options.async_init(entry.entry_id)
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "general"})
+    r = await hass.config_entries.options.async_configure(
+        r["flow_id"],
+        {"photoperiod_hours": 18, "leaf_offset": 2, "power_price": 0.3, "notify_target": ""},
+    )
+    assert r["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_log_services_update_rootzone(hass: HomeAssistant, tmp_path):
+    _states(hass, weight2=1400)
+    data = _base_data(media_path=str(tmp_path))
+    data["pots"] = [{"name": "Left", "weight": WEIGHT}, {"name": "Right", "weight": WEIGHT2}]
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="Test Grow", data=data)
+    await _setup(hass, entry)
+    c = entry.runtime_data
+    await hass.services.async_call(
+        DOMAIN, "log_tank_fill",
+        {"volume_l": 20, "ec": 1.9, "ph": 5.9, "micro_ml": 40, "note": "fill"}, blocking=True,
+    )
+    assert c.state["tank_log"][-1]["ec"] == 1.9
+    await hass.services.async_call(
+        DOMAIN, "log_runoff", {"pot": 2, "ec": 2.6, "ph": 6.4, "volume_ml": 200}, blocking=True
+    )
+    await hass.services.async_call(
+        DOMAIN, "log_runoff", {"pot": "left", "runoff_ec": 2.2, "runoff_ph": 6.0, "fresh": True},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    log = c.state["runoff_log"]
+    assert [e["pot"] for e in log] == [2, 1]
+    assert log[0]["pot_name"] == "Right" and log[0]["feed_source"] == "tank_log"
+    from homeassistant.exceptions import ServiceValidationError
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "log_runoff", {"pot": "nope", "ec": 2.0, "ph": 6.0}, blocking=True
+        )
+    # root-zone sensors present and not in an error state after the logs
+    assert c.last_update_success
+    reg = er.async_get(hass)
+    rz = [e for e in er.async_entries_for_config_entry(reg, entry.entry_id)
+          if "rootzone" in e.unique_id or "runoff" in e.unique_id or "feed" in e.unique_id]
+    assert rz, "no root zone / runoff entities registered"
+    for e in rz:
+        st = hass.states.get(e.entity_id)
+        assert st is not None, e.entity_id
+    assert any(hass.states.get(e.entity_id).state not in ("unknown", "unavailable") for e in rz)
+
+
+# ---------------------------------------------------------------- irrigation #
+
+async def _irrigation_entry(hass, tmp_path, with_tank=False, pump_on=False):
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    # the plain harness does not load homeassistant.turn_on/off (real HA always has it)
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, "input_boolean", {"input_boolean": {"pump": None}})
+    if pump_on:
+        await hass.services.async_call("input_boolean", "turn_on", {"entity_id": PUMP}, blocking=True)
+    _states(hass, weight=2150.0)
+    extra = {"device_pump": PUMP}
+    if with_tank:
+        extra["sensor_tank_empty"] = TANK
+        hass.states.async_set(TANK, "off")
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="Irr Grow",
+                            data=_base_data(media_path=str(tmp_path), **extra))
+    entry.add_to_hass(hass)
+    return entry
+
+
+async def _start(hass, entry):
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    c = entry.runtime_data
+    # calibration: dry 1000 g, field capacity 2000 g, wet pot 3 L
+    c.state["dry_weight"] = 1000.0
+    c.state["field_capacity"] = 2000.0
+    c.state["irrigation_enabled"] = True
+    return c
+
+
+async def _tick(hass, freezer, seconds):
+    freezer.tick(timedelta(seconds=seconds))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def test_auto_irrigation_p1_shot_and_watchdog(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 4, 50, tzinfo=dt_util.UTC))  # 05:50 Berlin
+    entry = await _irrigation_entry(hass, tmp_path, with_tank=True)
+    c = await _start(hass, entry)
+    # via the real switch entity ("Automatic irrigation")
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": _entity(hass, entry, "auto_irrigation")}, blocking=True
+    )
+    assert c.state["auto_irrigation"] is True
+    # dried-back pot: well below field capacity
+    hass.states.async_set(WEIGHT, "1500")
+    # lights on 06:00 Berlin = 05:00 UTC; run until 07:10 Berlin, in 30 s steps
+    started_at = None
+    for _ in range(0, 140 * 2):
+        await _tick(hass, freezer, 30)
+        st = hass.states.get(PUMP)
+        if st.state == "on":
+            started_at = dt_util.utcnow()
+            on_since = st.last_changed
+            break
+    assert started_at is not None, (c.data.get("steering_status"), c.data.get("steering_reason"), c.data.get("p_phase"))
+    shot = c._auto_shot
+    assert shot is not None and shot["seconds"] <= c.max_shot_seconds() - 2
+    # pump turns off after the planned seconds, before the watchdog
+    on_for = 0
+    while hass.states.get(PUMP).state == "on" and on_for < c.max_shot_seconds() + 30:
+        await _tick(hass, freezer, 1)
+        on_for += 1
+    assert hass.states.get(PUMP).state == "off"
+    # measured from the state change, not from the polling tick
+    off_after = (hass.states.get(PUMP).last_changed - on_since).total_seconds()
+    # Harness note: the frozen clock reads ~2 s later when the off timer is armed
+    # (after the blocking turn_on call), so allow a small positive offset.
+    assert shot["seconds"] - 1.5 <= off_after <= shot["seconds"] + 3.5, (off_after, shot)
+    assert on_for <= c.max_shot_seconds()
+    assert c.state["irrigation_forced_off"] == 0
+    assert c.state["irrigation_shots"] == 1
+
+
+async def test_tank_empty_blocks_auto_shot(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 4, 50, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path, with_tank=True)
+    c = await _start(hass, entry)
+    await c.async_set_auto_irrigation(True)
+    hass.states.async_set(WEIGHT, "1500")
+    hass.states.async_set(TANK, "on")
+    for _ in range(140 * 2):
+        await _tick(hass, freezer, 30)
+        assert hass.states.get(PUMP).state == "off"
+    assert "reservoir_empty" in c.data["irrigation_lock_reasons"]
+    assert c.data["irrigation_locked"]
+
+
+async def test_max_shot_watchdog_forces_pump_off(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    max_s = c.max_shot_seconds()
+    await hass.services.async_call("input_boolean", "turn_on", {"entity_id": PUMP}, blocking=True)
+    await hass.async_block_till_done()
+    assert c._pump_watchdog_cancel is not None
+    await _tick(hass, freezer, max_s + 1)
+    assert hass.states.get(PUMP).state == "off"
+    assert c.state["irrigation_forced_off"] == 1
+
+
+async def test_pump_already_on_at_setup_arms_watchdog(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path, pump_on=True)
+    assert hass.states.get(PUMP).state == "on"
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    c = entry.runtime_data
+    assert c._pump_watchdog_cancel is not None
+    assert c._guard_ready
+    await _tick(hass, freezer, c.max_shot_seconds() + 1)
+    assert hass.states.get(PUMP).state == "off"
+    # unload cancels the timer without error
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+
+
+def _entity(hass, entry, key):
+    reg = er.async_get(hass)
+    return reg.async_get_entity_id("switch", DOMAIN, f"{entry.entry_id}_{key}")
