@@ -209,6 +209,7 @@ set_phase:
         select:
           translation_key: phase
           options:
+            - seedling
             - clone
             - veg
             - stretch

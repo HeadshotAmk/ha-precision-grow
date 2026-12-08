@@ -13,6 +13,7 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN, PHASES
+from .phase_flow import next_phase
 from .coordinator import PrecisionGrowCoordinator
 
 SERVICE_LOG_RUNOFF = "log_runoff"
@@ -204,8 +205,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
 
     async def _advance_phase(call: ServiceCall) -> None:
         for c in _coordinators(hass, call.data.get(ATTR_ENTRY_ID)):
-            idx = PHASES.index(c.phase) if c.phase in PHASES else 0
-            await c.async_set_phase(PHASES[min(idx + 1, len(PHASES) - 1)])
+            await c.async_set_phase(next_phase(c.phase, PHASES))
 
     async def _set_phase(call: ServiceCall) -> None:
         for c in _coordinators(hass, call.data.get(ATTR_ENTRY_ID)):

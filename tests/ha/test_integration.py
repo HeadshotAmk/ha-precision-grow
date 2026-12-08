@@ -469,3 +469,124 @@ async def test_flush_refused_lights_off(hass, freezer, tmp_path):
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(DOMAIN, "start_flush", {}, blocking=True)
     assert not entry.runtime_data.flush_active()
+
+
+# ---------------------------------------------------------- phase automation #
+
+NOTIFY = "notify.pg_test"
+
+
+def _phase_entry(tmp_path, age_days, **extra):
+    data = _base_data(media_path=str(tmp_path), **extra)
+    data["start_date"] = (dt_util.now().date() - timedelta(days=age_days - 1)).isoformat()
+    return MockConfigEntry(domain=DOMAIN, version=2, title="Phase Grow", data=data,
+                           options={"notify_target": NOTIFY})
+
+
+async def _phase_setup(hass, entry):
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    raw = async_mock_service(hass, "notify", "pg_test")
+    _states(hass)
+    await _setup(hass, entry)
+    return entry.runtime_data, _PhasePushes(raw)
+
+
+class _PhasePushes:
+    """Pushes of the phase automation only (alert escalations filtered out)."""
+
+    def __init__(self, raw):
+        self._raw = raw
+
+    def _items(self):
+        return [c for c in self._raw if " alerts" not in c.data.get("title", "")]
+
+    def __len__(self):
+        return len(self._items())
+
+    def __getitem__(self, idx):
+        return self._items()[idx]
+
+    def __eq__(self, other):
+        return self._items() == other
+
+
+@pytest.mark.parametrize("propagation,age,expected", [
+    ("seed", 5, "seedling"), ("clone", 5, "clone"), ("seed", 30, "veg"),
+])
+async def test_new_grow_start_phase(hass, tmp_path, propagation, age, expected):
+    entry = _phase_entry(tmp_path, age, propagation=propagation, veg_days=60)
+    c, calls = await _phase_setup(hass, entry)
+    assert c.phase == expected
+    assert c.data["phase"] == expected
+    assert calls == []  # the start phase is not a change
+
+
+async def test_seedling_to_veg_pushes_once(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 11, 0, tzinfo=dt_util.UTC))
+    hass.config.language = "de"
+    entry = _phase_entry(tmp_path, 13, propagation="seed", veg_days=60)
+    c, calls = await _phase_setup(hass, entry)
+    assert c.phase == "seedling" and calls == []
+    await _tick(hass, freezer, 24 * 3600)
+    await _tick(hass, freezer, 30)
+    assert c.phase == "veg"
+    assert c.state["veg_first_dryback_pending"] is True
+    assert len(calls) == 1, [x.data for x in calls._items()]
+    assert "Sämling → Wachstum" in calls[0].data["title"]
+    assert "set_phase" in calls[0].data["message"]
+    for _ in range(4):
+        await _tick(hass, freezer, 30)
+    assert len(calls) == 1
+
+
+async def test_flower_switch_possible_push_and_postpone(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 11, 0, tzinfo=dt_util.UTC))
+    entry = _phase_entry(tmp_path, 28, propagation="seed", veg_days=28)
+    c, calls = await _phase_setup(hass, entry)
+    assert c.phase == "veg" and c.data["flower_switch_due"] is True
+    assert len(calls) == 1 and "12/12 possible" in calls[0].data["title"]
+    assert any(a["key"] == "flower_switch_due" for a in c.data["alerts"])
+    await _tick(hass, freezer, 30)
+    assert len(calls) == 1
+    await hass.services.async_call(DOMAIN, "postpone_flower_switch", {}, blocking=True)
+    await hass.async_block_till_done()
+    assert c.data["flower_switch_due"] is False
+    await _tick(hass, freezer, 6 * 24 * 3600)
+    assert len(calls) == 1  # day 34 of 35
+    await _tick(hass, freezer, 24 * 3600)
+    assert c.phase == "veg"  # never switches on time alone
+    assert len(calls) == 2 and "12/12 possible" in calls[1].data["title"]
+
+
+async def test_short_day_detected_push(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 11, 0, tzinfo=dt_util.UTC))
+    entry = _phase_entry(tmp_path, 20, propagation="seed", veg_days=60)
+    c, calls = await _phase_setup(hass, entry)
+    assert calls == []
+    await c.async_set_number("photoperiod_hours", 12.0)
+    await hass.async_block_till_done()
+    assert c.data["short_day_detected"] is True
+    assert len(calls) == 1 and "12/12 detected" in calls[0].data["title"]
+    await _tick(hass, freezer, 30)
+    assert len(calls) == 1 and c.phase == "veg"
+    await hass.services.async_call(DOMAIN, "confirm_flower_switch", {}, blocking=True)
+    await hass.async_block_till_done()
+    assert c.phase == "stretch"
+    assert len(calls) == 2 and "Veg → Stretch" in calls[1].data["title"]
+
+
+async def test_phase_push_not_repeated_after_reload(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 11, 0, tzinfo=dt_util.UTC))
+    entry = _phase_entry(tmp_path, 20, propagation="seed", veg_days=60)
+    c, calls = await _phase_setup(hass, entry)
+    await hass.services.async_call(DOMAIN, "set_phase", {"phase": "stretch"}, blocking=True)
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    msg = calls[0].data["message"]
+    assert "Steering: generative" in msg and "VPD" in msg and "Undo" not in msg
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await _tick(hass, freezer, 30)
+    assert entry.runtime_data.phase == "stretch"
+    assert len(calls) == 1

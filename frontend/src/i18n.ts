@@ -161,7 +161,7 @@ const EN = {
   advance_phase: "Next phase",
   confirm_advance: "Really next phase?",
   flower_switch: "12/12 switch",
-  flower_switch_due: "12/12 switch is due",
+  flower_switch_due: "Switch to 12/12 possible (a few more days at 18 h are fine)",
   confirm_flower: "Switch to 12/12",
   confirm_flower_q: "Really switch to 12/12?",
   postpone_flower: "Postpone",
@@ -223,7 +223,7 @@ const EN = {
     flush: "Flush", harvest_check: "Harvest check",
   } as Record<string, string>,
   phases: {
-    clone: "Clone", veg: "Veg", stretch: "Stretch", bulk: "Bulk",
+    seedling: "Seedling", clone: "Clone", veg: "Veg", stretch: "Stretch", bulk: "Bulk",
     ripen: "Ripen", drying: "Drying",
   } as Record<string, string>,
   alert_text: {
@@ -238,7 +238,8 @@ const EN = {
     no_runoff: "No runoff for {days} days",
     root_zone_wet: "Runoff pH below feed pH: root zone too wet",
     steering_needs_calibration: "Automatic irrigation needs calibration",
-    flower_switch_due: "12/12 flower switch due",
+    flower_switch_due: "Switch to 12/12 possible",
+    short_day_detected: "12/12 detected ({hours} h) – flowering started? Confirm the switch",
     phase_switch_due: "Phase switch due: {phase} → {to}",
   } as Record<string, string>,
   lock_reasons: {
@@ -407,7 +408,7 @@ const DE: typeof EN = {
   advance_phase: "Nächste Phase",
   confirm_advance: "Wirklich nächste Phase?",
   flower_switch: "Umstellung 12/12",
-  flower_switch_due: "Umstellung auf 12/12 ist fällig",
+  flower_switch_due: "Wechsel auf 12/12 möglich (ein paar Tage mehr mit 18 h sind kein Problem)",
   confirm_flower: "Auf 12/12 umstellen",
   confirm_flower_q: "Wirklich auf 12/12?",
   postpone_flower: "Verschieben",
@@ -468,7 +469,7 @@ const DE: typeof EN = {
     flush: "Spülen", harvest_check: "Erntecheck",
   },
   phases: {
-    clone: "Steckling", veg: "Wachstum", stretch: "Stretch", bulk: "Blüte",
+    seedling: "Sämling", clone: "Steckling", veg: "Wachstum", stretch: "Stretch", bulk: "Blüte",
     ripen: "Reife", drying: "Trocknung",
   },
   alert_text: {
@@ -483,7 +484,8 @@ const DE: typeof EN = {
     no_runoff: "Seit {days} Tagen kein Abfluss",
     root_zone_wet: "Abfluss-pH unter Feed-pH: Wurzelzone zu nass",
     steering_needs_calibration: "Automatik braucht Kalibrierung",
-    flower_switch_due: "Umstellung auf 12/12 fällig",
+    flower_switch_due: "Wechsel auf 12/12 möglich",
+    short_day_detected: "12/12 erkannt ({hours} h) – Blüte gestartet? Umstellung bestätigen",
     phase_switch_due: "Phasenwechsel fällig: {phase} → {to}",
   },
   lock_reasons: {
@@ -522,5 +524,6 @@ export function alertText(t: Strings, a: Alert): string {
     phase: t.phases[p.phase] ?? p.phase ?? "",
     to: p.to ? t.phases[p.to] ?? p.to : "–",
     days: p.days != null ? String(p.days) : "",
+    hours: p.hours != null ? String(p.hours) : "",
   });
 }

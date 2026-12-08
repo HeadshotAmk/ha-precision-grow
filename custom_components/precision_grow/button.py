@@ -19,6 +19,7 @@ from .const import (
     PHASES,
 )
 from .coordinator import PrecisionGrowCoordinator
+from .phase_flow import next_phase
 from .entity import PrecisionGrowEntity
 
 
@@ -66,9 +67,7 @@ class AdvancePhaseButton(PrecisionGrowEntity, ButtonEntity):
         self._attr_unique_id = f"{coordinator.entry.entry_id}_advance_phase"
 
     async def async_press(self) -> None:
-        current = self.coordinator.phase
-        idx = PHASES.index(current) if current in PHASES else 0
-        nxt = PHASES[min(idx + 1, len(PHASES) - 1)]
+        nxt = next_phase(self.coordinator.phase, PHASES)
         await self.coordinator.async_set_phase(nxt)
 
 

@@ -30,6 +30,7 @@ from typing import Any
 # Phase keys (same strings as const.PHASE_*; duplicated so this module loads
 # standalone, a test asserts they stay equal)
 # --------------------------------------------------------------------------- #
+PHASE_SEEDLING = "seedling"
 PHASE_CLONE = "clone"
 PHASE_VEG = "veg"
 PHASE_STRETCH = "stretch"
@@ -37,8 +38,8 @@ PHASE_BULK = "bulk"
 PHASE_RIPEN = "ripen"  # = "finish" in the plan
 PHASE_DRYING = "drying"
 FLOWER_PHASES = (PHASE_STRETCH, PHASE_BULK, PHASE_RIPEN)
-# Phases in which the automatic irrigation runs. Clone (dome/cube, re-water on
-# day 5/7/9/11, Athena S. 84) and drying have no shot strategy here.
+# Phases in which the automatic irrigation runs. Seedling/clone (dome/cube,
+# re-water on day 5/7/9/11, Athena S. 84) and drying have no shot strategy here.
 STEERED_PHASES = (PHASE_VEG, PHASE_STRETCH, PHASE_BULK, PHASE_RIPEN)
 
 MODE_VEGETATIVE = "vegetative"
@@ -193,7 +194,7 @@ class SteeringMode:
 
 def steering_mode(phase: str) -> SteeringMode | None:
     """R1, Athena S. 40: veg/bulk vegetative, stretch generative, finish mixed."""
-    if phase in (PHASE_VEG, PHASE_BULK, PHASE_CLONE):
+    if phase in (PHASE_VEG, PHASE_BULK, PHASE_CLONE, PHASE_SEEDLING):
         return SteeringMode(MODE_VEGETATIVE, MODE_VEGETATIVE)
     if phase == PHASE_STRETCH:
         return SteeringMode(MODE_GENERATIVE, MODE_GENERATIVE)

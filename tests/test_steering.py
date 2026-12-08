@@ -51,7 +51,7 @@ def targets(phase="stretch", first=False):
 # Consistency with const.py
 # --------------------------------------------------------------------------- #
 def test_phase_keys_match_const():
-    assert (st.PHASE_CLONE, st.PHASE_VEG, st.PHASE_STRETCH, st.PHASE_BULK,
+    assert (st.PHASE_SEEDLING, st.PHASE_CLONE, st.PHASE_VEG, st.PHASE_STRETCH, st.PHASE_BULK,
             st.PHASE_RIPEN, st.PHASE_DRYING) == tuple(const.PHASES)
 
 
