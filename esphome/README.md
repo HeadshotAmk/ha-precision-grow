@@ -15,7 +15,7 @@ RJ45 pinout on every port: 1 = 3.3 V, 2 = GND, 3 = signal A, 4 = signal B, 5/6/8
 | J3 | Scale 2, HX711 | DOUT GPIO33 | CLK GPIO32 | one 10 kg full-bridge cell |
 | J4 | AJ-SR04M ultrasonic (R7 open) | Trig GPIO26 | Echo GPIO27 | 5 V supply, echo divider on board, blind zone ~25 cm |
 | J5 | I²C spare | SDA GPIO21 | SCL GPIO22 | |
-| J6 | DS18B20 | 1-Wire GPIO4 | – | irrigation tank |
+| J6 | DS18B20 + float switch | 1-Wire GPIO4 | Float GPIO19 | irrigation tank (temperature, tank empty) |
 | J7 (RJ12) | Light dimmer 1-10 V | GPIO25 via PC817 | – | Mars Hydro FC3000, controller box on EXT |
 | J8 (terminal) | Dimmer 2 (spare) | GPIO13 via PC817 | – | e.g. EC exhaust fan |
 | J9 (terminal) | Float switch | GPIO14 | GND | humidifier box empty |
