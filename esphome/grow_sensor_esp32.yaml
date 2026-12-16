@@ -136,6 +136,18 @@ binary_sensor:
     filters:
       - delayed_on_off: 2s
 
+  # Float switch, irrigation tank (J6 signal B: switch between pin 4 and GND, 10k pull-up on the board)
+  - platform: gpio
+    name: "${friendly_name} Irrigation tank empty"
+    id: irrigation_tank_empty
+    pin:
+      number: GPIO19
+      mode:
+        input: true
+      inverted: true
+    filters:
+      - delayed_on_off: 2s
+
 # --- Dimmers: PC817 pulls DIM+ to DIM- while the GPIO is high ---
 # inverted: brightness = share of the period DIM+ stays high (10 V).
 # The lamp's 1-10 V input never switches off: OFF in HA = minimum (~10 %).
