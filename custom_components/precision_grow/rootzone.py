@@ -74,6 +74,7 @@ FEED_MIN_AGE_H = 1.0         # own: the feed of a runoff is the tank fill >= 1 h
 BIAS_MAX = 2                 # own: at most two steps in either direction
 FEED_EC_STEP = 0.2           # own: feed EC recommendation step (mS/cm)
 FEED_PH_STEP = 0.2           # own: feed pH recommendation step
+PH_TOLERANCE = 0.05          # own: pH meters are not more accurate than this
 CLIMATE_OK_FRACTION = 0.7    # own: climate "in range" when >= 70 % of the light samples are
 
 BIAS_VEGETATIVE = "vegetative"
@@ -218,10 +219,10 @@ def ph_delta(runoff_ph: float | None, feed_ph: float | None) -> float | None:
 
 
 def ph_delta_status(delta: float | None) -> str | None:
-    """``too_wet`` for a negative pH delta (R19), else ``ok``."""
+    """``too_wet`` for a pH delta below the meter tolerance (R19), else ``ok``."""
     if delta is None:
         return None
-    return "too_wet" if delta < 0 else "ok"
+    return "too_wet" if delta < -PH_TOLERANCE else "ok"
 
 
 def runoff_trend(
@@ -354,12 +355,12 @@ class RootZoneSummary:
     @property
     def ph_wet(self) -> bool:
         """R19 control: median pot runoff pH below feed pH."""
-        return self.ph_delta is not None and self.ph_delta < 0
+        return self.ph_delta is not None and self.ph_delta < -PH_TOLERANCE
 
     @property
     def ph_wet_warning(self) -> bool:
         """R19 warning: any pot runoff pH below feed pH."""
-        return self.ph_delta_worst is not None and self.ph_delta_worst < 0
+        return self.ph_delta_worst is not None and self.ph_delta_worst < -PH_TOLERANCE
 
 
 def _med(values: list[float | None]) -> float | None:

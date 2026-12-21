@@ -44,6 +44,12 @@ def test_ph_drop_checks_roots():
     assert analyze_runoff(2.0, 1.9, 2.4, 5.5, 5.9)["recommendation"] == "check_roots"
 
 
+def test_ph_difference_within_meter_accuracy_is_no_alarm():
+    r = analyze_runoff(2.4, 2.2, 2.4, 5.96, 5.98)
+    assert r["ph_trend"] == "stable"
+    assert r["recommendation"] == "keep_ec"
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

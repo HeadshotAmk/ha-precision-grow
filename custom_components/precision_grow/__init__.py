@@ -112,6 +112,9 @@ async def async_unload_entry(
 ) -> bool:
     """Unload a config entry."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unload_ok:
+        # A reload (options change) must not lose the changes since the last write
+        await entry.runtime_data.async_save_state()
     # Remove services once the last grow is unloaded.
     if unload_ok and len(hass.config_entries.async_entries(DOMAIN)) <= 1:
         from .services import async_unload_services

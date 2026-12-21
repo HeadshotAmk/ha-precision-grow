@@ -14,6 +14,7 @@ import functools
 import glob
 import json
 import logging
+import math
 import os
 import shutil
 from statistics import median
@@ -23,7 +24,7 @@ from homeassistant.components.persistent_notification import (
     async_create as pn_async_create,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, State
+from homeassistant.core import HomeAssistant, State, callback
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
@@ -147,18 +148,20 @@ from .const import (
     tank_empty_lock_reason,
     calculate_dli,
     calculate_dryback,
+    default_pot_name,
     calculate_lvpd,
     calculate_pore_ec,
     calculate_vpd,
     determine_p_phase,
     next_training_event,
     reservoir_pct_from_distance,
+    STATUS_LOW,
     status_in_range,
     normalize_pots,
     resolve_pot_index,
     wilt_weight_key,
 )
-from . import climate, nutrients, panel_data, phase_flow, rootzone, steering
+from . import climate, dli, nutrients, panel_data, phase_flow, rootzone, steering
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -207,6 +210,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._test_running = False
         self._drain_cancel = None
         self._drain_pending: dict[str, float] | None = None
+        self._save_pending = False  # a delayed state write is scheduled
+        self._pump_on_since: datetime | None = None  # set by the pump guard
         self._drain_weight_before: float | None = None
         self._drain_weights_before: list[float | None] = []
         self._rz_summary: rootzone.RootZoneSummary | None = None
@@ -298,6 +303,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "flower_switch_notified": None,  # phase_flow.flower_switch_key of the last 12/12 push
             "short_day_notified": False, # 12/12 detected push sent (reset when it clears)
             "harvest_notified": None,    # flower_days of the last harvest push
+            "dli_meter": None,           # {key, mol, hours, ts} light of the current day (dli.py)
             "light_meter": None,         # phase_flow.light_meter_step state
             "light_meter_ts": None,      # ISO timestamp of the last light meter sample
             "light_hours_measured": None,  # light-on hours of the last fully sampled day
@@ -324,15 +330,27 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     async def async_save_state(self) -> None:
         """Persist the runtime state immediately (used on explicit mutations)."""
+        self._save_pending = False  # an immediate write drops the delayed one
         await self._store.async_save(self.state)
 
     def _schedule_state_save(self) -> None:
         """Debounced persist for per-cycle mutations (energy, dryback, diary).
 
-        Avoids writing the full state to disk every 30 s (SD-card wear). The
-        delayed save coalesces calls and is flushed on HA shutdown.
+        Avoids writing the full state to disk every 30 s (SD-card wear). Every
+        further ``async_delay_save`` call pushes the write back, and this runs
+        in each 30 s cycle, so the store may only be asked once per write;
+        otherwise nothing is written before a clean HA shutdown.
         """
-        self._store.async_delay_save(lambda: self.state, STATE_SAVE_DEBOUNCE)
+        if self._save_pending:
+            return
+        self._save_pending = True
+        self._store.async_delay_save(self._state_to_save, STATE_SAVE_DEBOUNCE)
+
+    @callback
+    def _state_to_save(self) -> dict[str, Any]:
+        """Data of the delayed write (called when it happens)."""
+        self._save_pending = False
+        return self.state
 
     # ------------------------------------------------------------------ #
     # Helpers
@@ -476,8 +494,17 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return max(1, len(self.pot_configs()))
 
     def pot_names(self) -> list[str]:
-        names = [p["name"] for p in self.pot_configs()]
-        return names or ["Pot 1"]
+        """Pot names; unnamed pots are shown as plants, like the runoff slots."""
+        names = [p["name"] for p in self.pot_configs()] or [default_pot_name(1)]
+        return [
+            self.plant_name(i) if name == default_pot_name(i) else name
+            for i, name in enumerate(names, start=1)
+        ]
+
+    def plant_name(self, index: int) -> str:
+        """Default name of plant ``index`` (1-based) in the server language."""
+        lang = str(getattr(self.hass.config, "language", "") or "")
+        return f"{'Pflanze' if lang.startswith('de') else 'Plant'} {index}"
 
     def runoff_names(self) -> list[str]:
         """Names for runoff logs: the pots, then one entry per further plant.
@@ -488,8 +515,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         names = self.pot_names()
         plants = int(self._opt(CONF_PLANT_COUNT, DEFAULT_PLANT_COUNT) or 1)
         total = min(MAX_RUNOFF_SLOTS, max(len(names), plants))
-        word = "Pflanze" if str(getattr(self.hass.config, "language", "") or "").startswith("de") else "Plant"
-        return names + [f"{word} {k}" for k in range(len(names) + 1, total + 1)]
+        return names + [self.plant_name(k) for k in range(len(names) + 1, total + 1)]
 
     def _pot_state(self, index: int = 0) -> dict[str, Any]:
         """Persisted per-pot steering values (0-based index, one per load cell)."""
@@ -957,8 +983,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Switch 'Climate automation': the integration drives the climate devices."""
         enabled = bool(enabled)
         if enabled != bool(self.state.get("climate_automation")):
+            word = "on" if enabled else "off"
             self._grow_log_event(
-                "climate", "Climate automation " + ("on" if enabled else "off")
+                "climate", f"Climate automation {word}", f"climate_{word}"
             )
         self.state["climate_automation"] = enabled
         mem = self.state.setdefault("climate", {})
@@ -1047,7 +1074,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if enabled:
             self.state["climate"] = decision.memory
             if prev_mode is not None and decision.mode != prev_mode:
-                self._grow_log_event("climate", f"Climate mode: {prev_mode} -> {decision.mode}")
+                self._grow_log_event(
+                    "climate", f"Climate mode: {prev_mode} -> {decision.mode}",
+                    "climate_mode", {"from": prev_mode, "to": decision.mode},
+                )
             elif prev_mode is None:
                 self.state["climate"]["mode"] = decision.mode
         else:
@@ -1548,6 +1578,20 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return manual, "manual"
         return None, "none"
 
+    def _update_dli_meter(self, ppfd: float, key: str, light_on: bool) -> dict[str, Any]:
+        """Integrate the PPFD of the current light period (dli.py)."""
+        now = dt_util.now()
+        old = self.state.get("dli_meter") or {}
+        minutes = None
+        if old.get("ts"):
+            try:
+                minutes = (now - datetime.fromisoformat(old["ts"])).total_seconds() / 60.0
+            except (TypeError, ValueError):
+                minutes = None
+        meter = dli.dli_step(old, key, ppfd, minutes, light_on)
+        self.state["dli_meter"] = {**meter, "ts": now.isoformat()}
+        return meter
+
     def _shot_volume_1pct(self) -> float:
         """1 % des Topfvolumens in mL."""
         pot_ml = float(self._opt(CONF_CONTAINER_SIZE_ML, 3000) or 3000)
@@ -1627,7 +1671,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                          self.entry.title, stored, phase)
             self._apply_phase(phase)
             self.state["phase_change_auto"] = True
-            self._grow_log_event("phase", f"Phase switched automatically: {stored} -> {phase}")
+            self._grow_log_event(
+                "phase", f"Phase switched automatically: {stored} -> {phase}",
+                "phase_auto", {"from": stored, "to": phase},
+            )
             self.hass.async_create_task(self.async_save_state())
 
     def _is_auto(self) -> bool:
@@ -1650,7 +1697,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._apply_phase(nxt)
         self.state["phase_change_auto"] = True
         self.state["phase_override"] = None
-        self._grow_log_event("phase", f"Phase switched automatically: {stored} -> {nxt}")
+        self._grow_log_event(
+            "phase", f"Phase switched automatically: {stored} -> {nxt}",
+            "phase_auto", {"from": stored, "to": nxt},
+        )
         self.hass.async_create_task(self.async_save_state())
 
     # ------------------------------------------------------------------ #
@@ -2267,9 +2317,17 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         feed = data.get("feed_ec") if data.get("feed_ec") is not None else fe.get("target_ec")
         data["flush_recipe"] = nutrients.flush_recipe(
             feed, self.tap_ec(), self.tap_hardness(),
-            info.stage or nutrients.STAGE_BLOOM, self.refill_volume(data)[0], ec_per,
+            info.stage or nutrients.STAGE_BLOOM, self._flush_volume_l(data), ec_per,
             self.pot_ml(),
         )
+
+    def _flush_volume_l(self, data: dict[str, Any]) -> float:
+        """Litres a flush needs: runoff target plus refill to field capacity, all plants."""
+        plants = max(1, int(self._opt(CONF_PLANT_COUNT, DEFAULT_PLANT_COUNT) or 1))
+        fc, weight = self.state.get("field_capacity"), data.get("weight")
+        deficit = max(0.0, fc - weight) if fc and weight else 0.0
+        need = plants * (nutrients.flush_target_ml(self.pot_ml()) + deficit)
+        return float(max(1, math.ceil(need / 1000.0)))
 
     def _flush_state(self) -> dict[str, Any]:
         return self.state.setdefault("flush", {"active": False, "status": "idle"})
@@ -2304,8 +2362,11 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "saucer_ml": self.saucer_ml(),
             "target_ec": recipe.get("target_ec"),
         }
-        self._grow_log_event("flush", "Flush started (target "
-                             f"{self.state['flush']['target_ml']:.0f} mL runoff per pot)")
+        target_ml = round(self.state["flush"]["target_ml"])
+        self._grow_log_event(
+            "flush", f"Flush started (target {target_ml} mL runoff per pot)",
+            "flush_started", {"ml": target_ml},
+        )
         await self.async_save_state()
         await self.async_request_refresh()
 
@@ -2328,6 +2389,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._grow_log_event(
             "flush", f"Flush ended ({status}): {int(fl.get('shots', 0))} shots, "
             f"runoff per pot {runoff} mL",
+            "flush_ended",
+            {"status": status, "shots": int(fl.get("shots", 0)), "ml": runoff},
         )
         await self.async_save_state()
         await self.async_request_refresh()
@@ -2416,11 +2479,16 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         dt_h = (now - datetime.fromisoformat(last_ts)).total_seconds() / 3600
         if dt_h <= 0 or dt_h > 1:  # Lücke/Neustart ignorieren
             return
-        rate = (last_w - weight) / dt_h  # >0 = weight loss (transpiration)
-        rate = max(0.0, rate)            # negative values = irrigation -> 0
-        # EMA-Glättung
         prev = self.state.get("ema_transpiration")
-        ema = rate if prev is None else 0.3 * rate + 0.7 * prev
+        if self._shot_settling():
+            if prev is None:
+                return
+            ema = prev  # water coming in and dripping out: keep the last rate
+        else:
+            rate = (last_w - weight) / dt_h  # >0 = weight loss (transpiration)
+            rate = max(0.0, rate)            # negative values = irrigation -> 0
+            # EMA-Glättung
+            ema = rate if prev is None else 0.3 * rate + 0.7 * prev
         self.state["ema_transpiration"] = ema
         data["transpiration_rate"] = round(ema, 1)
 
@@ -2433,8 +2501,12 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if span and data.get("dryback_source") != "vwc":
             data["dryback_rate"] = round(ema / span * 100.0, 2)
 
-    def _update_vwc_rate(self, vwc: float, data: dict[str, Any]) -> None:
-        """VWC dryback rate (percentage points/h), EMA-smoothed."""
+    def _shot_settling(self) -> bool:
+        """Pump running or runoff still dripping: weight changes are not transpiration."""
+        return self._pump_on_since is not None or self._drain_pending is not None
+
+    def _update_vwc_rate(self, vwc: float, peak: float, data: dict[str, Any]) -> None:
+        """VWC dryback rate (% of the peak per hour, like the dryback), EMA-smoothed."""
         now = dt_util.utcnow()
         last_ts = self.state.get("last_vwc_ts")
         last_v = self.state.get("last_vwc")
@@ -2445,8 +2517,14 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         dt_h = (now - datetime.fromisoformat(last_ts)).total_seconds() / 3600
         if dt_h <= 0 or dt_h > 1:  # gap/restart -> ignore
             return
-        rate = max(0.0, (last_v - vwc) / dt_h)  # >0 = drying down
         prev = self.state.get("ema_vwc_rate")
+        if self._shot_settling():
+            if prev is not None:
+                data["dryback_rate"] = round(prev, 2)
+            return
+        if peak <= 0:
+            return
+        rate = max(0.0, (last_v - vwc) / peak * 100.0 / dt_h)  # >0 = drying down
         ema = rate if prev is None else 0.3 * rate + 0.7 * prev
         self.state["ema_vwc_rate"] = ema
         data["dryback_rate"] = round(ema, 2)
@@ -2513,6 +2591,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         leaf_offset = float(self._opt(CONF_LEAF_OFFSET, DEFAULT_LEAF_OFFSET))
         photoperiod = self.effective_photoperiod(phase)
+        lights_on_at, lights_off_at = self._light_window(dt_util.now(), photoperiod)
+        light_on = lights_on_at <= dt_util.now() < lights_off_at
 
         # --- Climate ---
         if temp is not None and rh is not None:
@@ -2526,9 +2606,14 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["co2"] = co2
         co2_target = targets.get("co2")
         data["co2_target"] = list(co2_target) if co2_target else None
+        data["co2_enriched"] = bool(self.entry.data.get(CONF_DEVICE_CO2_VALVE))
         if co2 is not None and co2_target:
             # R31, Athena S. 117: stretch/bulk 1200-1500, finish 500-800, veg/clone unrated
-            data["co2_status"] = status_in_range(co2, *co2_target)
+            status = status_in_range(co2, *co2_target)
+            # The band is an enrichment target: without a CO2 valve or with the
+            # lights off a normal CO2 level is not a fault.
+            if status != STATUS_LOW or (data["co2_enriched"] and light_on):
+                data["co2_status"] = status
 
         # --- DLI ---
         lo = calculate_dli(targets["ppfd"][0], photoperiod)
@@ -2536,10 +2621,13 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["dli_target_min"] = round(lo, 1)
         data["dli_target_max"] = round(hi, 1)
         if ppfd is not None:
-            dli = calculate_dli(ppfd, photoperiod)
-            data["dli"] = round(dli, 2)
-            data["dli_status"] = status_in_range(dli, lo, hi)
-            data["dli_pct"] = round(min(100.0, dli / hi * 100), 0) if hi > 0 else 0
+            meter = self._update_dli_meter(ppfd, lights_on_at.date().isoformat(), light_on)
+            data["dli"] = round(meter["mol"], 2)
+            data["dli_pct"] = round(min(100.0, meter["mol"] / hi * 100), 0) if hi > 0 else 0
+            projected = dli.dli_projected(meter, photoperiod)
+            if projected is not None:
+                data["dli_projected"] = round(projected, 1)
+                data["dli_status"] = status_in_range(projected, lo, hi)
         data["ppfd"] = ppfd
         data["ppfd_source"] = ppfd_source
         data["brightness_pct"] = self._brightness_pct()
@@ -2561,7 +2649,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 max(0.0, (peak_vwc - vwc) / peak_vwc * 100.0) if peak_vwc > 0 else 0.0, 1
             )
             data["dryback_source"] = "vwc"
-            self._update_vwc_rate(vwc, data)
+            self._update_vwc_rate(vwc, peak_vwc, data)
             sub_ec = self._float_state(CONF_SENSOR_SUBSTRATE_EC)
             if sub_ec is not None:
                 sub_temp = self._float_state(CONF_SENSOR_SUBSTRATE_TEMP)
@@ -2901,7 +2989,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def async_mark_transplanted(self) -> None:
         """Transplanted: wait for the first 50 % dryback in veg (R25, Athena S. 35)."""
         self.state["veg_first_dryback_pending"] = True
-        self._grow_log_event("transplant", "Transplanted: first dryback 50 % before P1")
+        self._grow_log_event(
+            "transplant", "Transplanted: first dryback 50 % before P1", "transplanted"
+        )
         await self.async_save_state()
         await self.async_request_refresh()
 
@@ -3018,7 +3108,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             parts.append("(aged)")
         if note:
             parts.append(f"- {note}")
-        self._grow_log_event("runoff", " ".join(parts))
+        self._grow_log_event("runoff", " ".join(parts), "runoff", {
+            "pot": index, "name": entry["pot_name"], "volume_ml": volume_ml,
+            "ec": runoff_ec, "ph": runoff_ph, "fresh": bool(fresh), "note": note,
+        })
         await self.async_save_state()
         await self.async_request_refresh()
 
@@ -3061,12 +3154,22 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             text += " (" + ", ".join(doses) + ")"
         if note:
             text += f" - {note}"
-        self._grow_log_event("tank_fill", text)
+        self._grow_log_event("tank_fill", text, "tank_fill", {
+            k: entry[k] for k in
+            ("volume_l", "ec", "ph", "micro_ml", "bloom_ml", "calmag_ml", "note")
+        })
         await self.async_save_state()
         await self.async_request_refresh()
 
-    def _grow_log_event(self, kind: str, text: str) -> None:
-        """Add an event line to today's diary entry (shown in the grow log)."""
+    def _grow_log_event(
+        self, kind: str, text: str, key: str | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> None:
+        """Add an event line to today's diary entry (shown in the grow log).
+
+        ``text`` is English (CSV, exports); ``key`` and ``params`` let the panel
+        show the event in the user's language.
+        """
         now = dt_util.now()
         today = now.date().isoformat()
         diary = self.state.setdefault("diary", {})
@@ -3074,7 +3177,11 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             today, {"date": today, "comment": "", "image": "", "snapshot": {}}
         )
         events = entry.setdefault("events", [])
-        events.append({"ts": now.isoformat(), "type": kind, "text": text})
+        event: dict[str, Any] = {"ts": now.isoformat(), "type": kind, "text": text}
+        if key:
+            event["key"] = key
+            event["params"] = params or {}
+        events.append(event)
         del events[:-GROW_LOG_EVENTS_MAX]
 
     # ------------------------------------------------------------------ #

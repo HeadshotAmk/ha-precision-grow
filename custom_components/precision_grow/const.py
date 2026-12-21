@@ -6,6 +6,7 @@ shot volumes and nutrient presets.
 from __future__ import annotations
 
 import math
+import re
 from typing import Final
 
 DOMAIN: Final = "precision_grow"
@@ -602,6 +603,9 @@ def status_in_range(value: float, low: float, high: float) -> str:
     return STATUS_OPTIMAL
 
 
+PH_TOLERANCE: Final = 0.05  # own: pH meters are not more accurate than this
+
+
 def analyze_runoff(
     runoff_ec: float,
     input_ec: float,
@@ -621,10 +625,10 @@ def analyze_runoff(
     else:
         ec_trend = "ec_stacking"
 
-    # pH trend
-    if runoff_ph > input_ph:
+    # pH trend (differences within the meter accuracy are not a trend)
+    if runoff_ph > input_ph + PH_TOLERANCE:
         ph_trend = "normal"
-    elif runoff_ph < input_ph:
+    elif runoff_ph < input_ph - PH_TOLERANCE:
         ph_trend = "check_rootzone"
     else:
         ph_trend = "stable"
@@ -632,7 +636,7 @@ def analyze_runoff(
     # Nutrient recommendation
     if runoff_ec > target_ec + EC_FLUSH_DELTA:
         recommendation = "flush"
-    elif runoff_ph < input_ph:
+    elif ph_trend == "check_rootzone":
         recommendation = "check_roots"
     elif runoff_ec > target_ec + EC_REDUCE_DELTA:
         recommendation = "reduce_ec"
@@ -787,4 +791,9 @@ def resolve_pot_index(value, names: list[str]) -> int | None:
     for i, name in enumerate(names):
         if name.strip().casefold() == text.casefold():
             return i + 1
+    # default names in either language ("Pot 1", "Pflanze 1", "Plant 1")
+    default = re.fullmatch(r"(?:pot|topf|pflanze|plant)\s*(\d+)", text.casefold())
+    if default:
+        idx = int(default.group(1))
+        return idx if 1 <= idx <= count else None
     return None

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ _PKG = Path(__file__).parents[1] / "custom_components" / "precision_grow"
 def _load(name: str, file: str):
     spec = importlib.util.spec_from_file_location(name, _PKG / file)
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod  # dataclasses look the module up
     spec.loader.exec_module(mod)
     return mod
 
@@ -170,6 +172,8 @@ def test_ec_ratio(runoff, feed, ratio):
     [
         (6.2, 5.9, 0.3, "ok"),
         (5.9, 5.9, 0.0, "ok"),
+        (5.96, 5.98, -0.02, "ok"),  # below the accuracy of a pH meter
+        (5.8, 5.9, -0.1, "too_wet"),
         (5.7, 5.9, -0.2, "too_wet"),
         (None, 5.9, None, None),
         (6.0, None, None, None),

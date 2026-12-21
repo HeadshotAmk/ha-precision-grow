@@ -1,141 +1,141 @@
 {
   "config": {
     "abort": {
-      "no_clone_sources": "No templates found — neither active grows nor archives on the Synology.",
+      "no_clone_sources": "Keine Vorlagen gefunden: weder aktive Grows noch Archive auf der Synology.",
       "reconfigure_successful": "Sensorzuordnung gespeichert."
     },
     "error": {
-      "name_exists": "A grow with this name (or the same entity prefix) already exists.",
-      "invalid_name": "This name produces an empty entity prefix — use letters or digits."
+      "name_exists": "Ein Grow mit diesem Namen (oder gleichem Entitäts-Präfix) existiert bereits.",
+      "invalid_name": "Aus diesem Namen entsteht kein Entitäts-Präfix. Bitte Buchstaben oder Ziffern verwenden."
     },
     "step": {
       "user": {
         "title": "Precision Grow",
         "menu_options": {
-          "new": "New grow",
-          "clone": "Clone grow (template/archive)"
+          "new": "Neuer Grow",
+          "clone": "Grow kopieren (Vorlage/Archiv)"
         }
       },
       "clone": {
-        "title": "Choose template",
-        "description": "Use an active grow or an archived grow (Synology) as template.",
-        "data": { "source": "Source" }
+        "title": "Vorlage wählen",
+        "description": "Einen aktiven oder archivierten Grow (Synology) als Vorlage verwenden.",
+        "data": { "source": "Quelle" }
       },
       "clone_finish": {
-        "title": "Clone: {source}",
-        "description": "Copies all settings from template {source} (strain: {strain}). Only set name, propagation and age.",
+        "title": "Kopie von: {source}",
+        "description": "Übernimmt alle Einstellungen der Vorlage {source} (Sorte: {strain}). Nur Name, Herkunft und Alter angeben.",
         "data": {
-          "grow_name": "Grow name",
-          "propagation": "Started from",
-          "plant_age_days": "Plant age (days)"
+          "grow_name": "Name des Grows",
+          "propagation": "Gestartet aus",
+          "plant_age_days": "Alter der Pflanzen (Tage)"
         }
       },
       "new": {
-        "title": "Precision Grow — Basics",
-        "description": "Basic settings for your grow.",
+        "title": "Precision Grow: Grunddaten",
+        "description": "Grundeinstellungen für deinen Grow.",
         "data": {
-          "grow_name": "Grow name",
-          "propagation": "Started from",
-          "plant_age_days": "Plant age (days)",
-          "plant_count": "Number of plants",
-          "substrate": "Substrate",
-          "container_type": "Container / pot size",
-          "container_size_ml": "Container size (mL, for custom)",
-          "lights_on": "Lights-on time",
-          "power_price": "Power price (€/kWh)"
+          "grow_name": "Name des Grows",
+          "propagation": "Gestartet aus",
+          "plant_age_days": "Alter der Pflanzen (Tage)",
+          "plant_count": "Anzahl Pflanzen",
+          "substrate": "Substrat",
+          "container_type": "Topfgröße",
+          "container_size_ml": "Topfgröße (mL, bei „Eigene“)",
+          "lights_on": "Licht an um",
+          "power_price": "Strompreis (€/kWh)"
         }
       },
       "strain": {
-        "title": "Strain",
-        "description": "Enter a strain name for automatic data (Cannlytics). Flowering/veg time is in no API — you confirm it in the next step.",
+        "title": "Sorte",
+        "description": "Sortenname für automatische Daten eingeben (Cannlytics). Blüte- und Wachstumszeit liefert keine API, du bestätigst sie im nächsten Schritt.",
         "data": {
-          "strain": "Strain name",
-          "strain_custom": "Skip lookup / enter manually"
+          "strain": "Sortenname",
+          "strain_custom": "Suche überspringen / von Hand eingeben"
         }
       },
       "strain_confirm": {
-        "title": "Confirm strain data",
+        "title": "Sortendaten bestätigen",
         "description": "{info}",
         "data": {
-          "strain_type": "Type (genetics)",
-          "plant_type": "Plant type",
-          "veg_days": "Veg time (days)",
-          "flower_days": "Flower time (days)",
+          "strain_type": "Typ (Genetik)",
+          "plant_type": "Pflanzentyp",
+          "veg_days": "Wachstumszeit (Tage)",
+          "flower_days": "Blütezeit (Tage)",
           "thc": "THC (%)",
           "cbd": "CBD (%)"
         }
       },
       "nutrients": {
-        "title": "Nutrient profile",
-        "description": "EC/pH targets are pre-filled per preset and editable later.",
-        "data": { "nutrient_preset": "Preset" }
+        "title": "Düngerprofil",
+        "description": "EC- und pH-Ziele werden je Vorlage eingetragen und sind später änderbar.",
+        "data": { "nutrient_preset": "Vorlage" }
       },
       "sensors": {
-        "title": "Sensor mapping (all optional)",
+        "title": "Sensoren zuordnen (alle optional)",
         "data": {
-          "sensor_temp": "Temperature",
-          "sensor_humidity": "Humidity",
-          "sensor_weight": "Weight / load cell",
-          "sensor_vwc": "Substrate VWC % (TDR/capacitive)",
-          "sensor_substrate_ec": "Substrate bulk EC (mS/cm)",
-          "sensor_substrate_temp": "Substrate temperature",
-          "sensor_reservoir": "Reservoir level / distance",
-          "sensor_tank_empty": "Irrigation tank empty (float switch, blocks the pump)",
-          "sensor_co2": "CO2",
+          "sensor_temp": "Temperatur",
+          "sensor_humidity": "Luftfeuchte",
+          "sensor_weight": "Topfgewicht / Wägezelle",
+          "sensor_vwc": "Substratfeuchte % (TDR/kapazitiv)",
+          "sensor_substrate_ec": "Substrat-EC, gemessen (mS/cm)",
+          "sensor_substrate_temp": "Substrattemperatur",
+          "sensor_reservoir": "Tank: Füllstand oder Abstand",
+          "sensor_tank_empty": "Bewässerungstank leer (Schwimmer, sperrt die Pumpe)",
+          "sensor_co2": "CO₂",
           "sensor_ppfd": "PPFD / PAR",
-          "sensor_ec": "EC (inline)",
-          "sensor_ph": "pH (inline)",
-          "sensor_water_temp": "Water temperature",
-          "sensor_brightness": "Light brightness (e.g. Mars Hydro)",
-          "tank_volume_l": "Reservoir volume (L)"
+          "sensor_ec": "EC der Nährlösung",
+          "sensor_ph": "pH der Nährlösung",
+          "sensor_water_temp": "Wassertemperatur",
+          "sensor_brightness": "Lampenhelligkeit (z. B. Mars Hydro)",
+          "tank_volume_l": "Tankvolumen (L)"
         }
       },
       "reconfigure": {
         "title": "Sensorzuordnung ändern",
         "description": "Leere Felder entfernen die Zuordnung. Danach lädt der Grow neu.",
         "data": {
-          "sensor_temp": "Temperature",
-          "sensor_humidity": "Humidity",
-          "sensor_weight": "Weight / load cell",
-          "sensor_vwc": "Substrate VWC % (TDR/capacitive)",
-          "sensor_substrate_ec": "Substrate bulk EC (mS/cm)",
-          "sensor_substrate_temp": "Substrate temperature",
-          "sensor_reservoir": "Reservoir level / distance",
-          "sensor_tank_empty": "Irrigation tank empty (float switch, blocks the pump)",
-          "sensor_co2": "CO2",
+          "sensor_temp": "Temperatur",
+          "sensor_humidity": "Luftfeuchte",
+          "sensor_weight": "Topfgewicht / Wägezelle",
+          "sensor_vwc": "Substratfeuchte % (TDR/kapazitiv)",
+          "sensor_substrate_ec": "Substrat-EC, gemessen (mS/cm)",
+          "sensor_substrate_temp": "Substrattemperatur",
+          "sensor_reservoir": "Tank: Füllstand oder Abstand",
+          "sensor_tank_empty": "Bewässerungstank leer (Schwimmer, sperrt die Pumpe)",
+          "sensor_co2": "CO₂",
           "sensor_ppfd": "PPFD / PAR",
-          "sensor_ec": "EC (inline)",
-          "sensor_ph": "pH (inline)",
-          "sensor_water_temp": "Water temperature",
-          "sensor_brightness": "Light brightness (e.g. Mars Hydro)",
-          "tank_volume_l": "Reservoir volume (L)"
+          "sensor_ec": "EC der Nährlösung",
+          "sensor_ph": "pH der Nährlösung",
+          "sensor_water_temp": "Wassertemperatur",
+          "sensor_brightness": "Lampenhelligkeit (z. B. Mars Hydro)",
+          "tank_volume_l": "Tankvolumen (L)"
         }
       },
       "devices": {
-        "title": "Device mapping (all optional)",
+        "title": "Geräte zuordnen (alle optional)",
         "data": {
-          "device_heater": "Heater",
-          "device_cooler": "Cooler",
-          "device_humidifier": "Humidifier",
-          "device_dehumidifier": "Dehumidifier",
-          "device_pump": "Irrigation pump",
-          "device_light": "Light",
-          "device_exhaust": "Exhaust fan",
-          "device_co2_valve": "CO2 valve",
+          "device_heater": "Heizung",
+          "device_cooler": "Kühlung",
+          "device_humidifier": "Luftbefeuchter",
+          "device_dehumidifier": "Luftentfeuchter",
+          "device_pump": "Bewässerungspumpe",
+          "device_light": "Licht",
+          "device_exhaust": "Abluft",
+          "device_co2_valve": "CO₂-Ventil",
           "device_humidifier_fan": "Befeuchter-Lüfter (Nachlauf nach dem Befeuchter)",
           "sensor_humidifier_tank_empty": "Befeuchter-Tank leer (Binärsensor, an = leer)"
         }
       },
       "power": {
-        "title": "Power monitoring (optional)",
-        "data": { "power_entities": "Power sensors" }
+        "title": "Strommessung (optional)",
+        "data": { "power_entities": "Leistungssensoren (W)" }
       },
       "storage": {
-        "title": "Storage",
+        "title": "Speicherort",
         "data": {
-          "photo_target": "Photo upload target",
-          "media_path": "Media base path (e.g. /media/synology)",
-          "diary_enabled": "Enable grow diary"
+          "photo_target": "Ziel für Fotos",
+          "media_path": "Medienpfad (z. B. /media/synology)",
+          "diary_enabled": "Tagebuch führen"
         }
       }
     }
@@ -146,6 +146,13 @@
       "duplicate_pot_name": "Topfnamen müssen eindeutig sein."
     },
     "step": {
+      "power": {
+        "title": "Strommesser zuordnen",
+        "description": "Leistungssensoren (W) der Steckdosen, z. B. Lampe, Pumpe, Abluft. Daraus werden Verbrauch und Kosten berechnet.",
+        "data": {
+          "power_entities": "Leistungssensoren (W)"
+        }
+      },
       "pots": {
         "title": "Töpfe",
         "description": "Bis zu 4 Töpfe, je mit Name und Wägezelle. Topf 1 ist der Gewichtssensor des Grows. Reihenfolge bestehender Töpfe beibehalten: Kalibrierung und Logs gehören zur Topfposition. Nach dem Hinzufügen eines Topfs Feldkapazität und Trockengewicht neu kalibrieren (die Buttons kalibrieren alle Töpfe).",
@@ -177,36 +184,37 @@
         }
       },
       "init": {
-        "title": "Precision Grow options",
+        "title": "Precision Grow: Optionen",
         "menu_options": {
-          "general": "General settings",
+          "general": "Allgemein",
           "devices": "Geräte (Heizung, Befeuchter, Abluft …)",
+          "power": "Strommesser (Kosten)",
           "pots": "Töpfe und Wägezellen",
-          "targets": "Edit phase targets"
+          "targets": "Phasenziele ändern"
         }
       },
       "general": {
-        "title": "General settings",
+        "title": "Allgemein",
         "data": {
           "plant_count": "Anzahl Pflanzen",
-          "photoperiod_hours": "Photoperiod (h)",
-          "leaf_offset": "Leaf temperature offset (°C)",
-          "power_price": "Power price (€/kWh)",
-          "notify_target": "Push alerts to (notify entity or action, empty = banner only)"
+          "photoperiod_hours": "Photoperiode (h)",
+          "leaf_offset": "Blatt kühler als Luft um (°C)",
+          "power_price": "Strompreis (€/kWh)",
+          "notify_target": "Push-Meldungen an (notify-Entität oder Aktion, leer = nur in Home Assistant)"
         }
       },
       "targets": {
-        "title": "Select phase",
+        "title": "Phase wählen",
         "data": { "phase": "Phase" }
       },
       "edit_targets": {
-        "title": "Targets: {phase}",
-        "description": "Min/max per target for phase {phase}.",
+        "title": "Ziele: {phase}",
+        "description": "Minimum und Maximum je Ziel für die Phase {phase}.",
         "data": {
-          "temp_day_min": "Temp day min (°C)",
-          "temp_day_max": "Temp day max (°C)",
-          "rh_min": "RH min (%)",
-          "rh_max": "RH max (%)",
+          "temp_day_min": "Temperatur Tag min (°C)",
+          "temp_day_max": "Temperatur Tag max (°C)",
+          "rh_min": "Luftfeuchte min (%)",
+          "rh_max": "Luftfeuchte max (%)",
           "vpd_min": "VPD min (kPa)",
           "vpd_max": "VPD max (kPa)",
           "ppfd_min": "PPFD min",
@@ -220,41 +228,41 @@
   "selector": {
     "substrate": {
       "options": {
-        "coco": "Coco", "rockwool": "Rockwool", "soil": "Soil",
+        "coco": "Kokos", "rockwool": "Steinwolle", "soil": "Erde",
         "hydro_dwc": "Hydro DWC", "hydro_rdwc": "Hydro RDWC",
-        "hydro_nft": "Hydro NFT", "aeroponics": "Aeroponics", "custom": "Custom"
+        "hydro_nft": "Hydro NFT", "aeroponics": "Aeroponik", "custom": "Eigenes"
       }
     },
     "container": {
       "options": {
-        "1L_pot": "Pot 1L", "2L_pot": "Pot 2L", "3L_pot": "Pot 3L",
-        "4L_pot": "Pot 4L", "5L_pot": "Pot 5L", "7L_pot": "Pot 7L",
-        "10L_pot": "Pot 10L", "20L_pot": "Pot 20L",
-        "sw_delta65": "Rockwool 10cm Delta6.5", "sw_delta10": "Rockwool 10cm Delta10",
-        "sw_hugo": "Rockwool 15cm Hugo", "sw_unislab": "Rockwool Unislab",
-        "sw_15cm_mat": "Rockwool 15cm mat", "custom": "Custom"
+        "1L_pot": "Topf 1 L", "2L_pot": "Topf 2 L", "3L_pot": "Topf 3 L",
+        "4L_pot": "Topf 4 L", "5L_pot": "Topf 5 L", "7L_pot": "Topf 7 L",
+        "10L_pot": "Topf 10 L", "20L_pot": "Topf 20 L",
+        "sw_delta65": "Steinwolle 10cm Delta6.5", "sw_delta10": "Steinwolle 10cm Delta10",
+        "sw_hugo": "Steinwolle 15cm Hugo", "sw_unislab": "Steinwolle Unislab",
+        "sw_15cm_mat": "Steinwolle 15cm Matte", "custom": "Eigene"
       }
     },
     "nutrient_preset": {
       "options": {
         "lucas_hydro": "Lucas Formula (Hydro)", "lucas_coco": "Lucas Formula (Coco)",
-        "ironhead_gh_coco": "Ironhead / GH Coco", "custom": "Custom"
+        "ironhead_gh_coco": "Ironhead / GH Coco", "custom": "Eigenes"
       }
     },
     "photo_target": {
       "options": {
-        "ha_media": "HA Media", "synology": "Synology Photos",
+        "ha_media": "HA-Medien", "synology": "Synology Photos",
         "webdav": "WebDAV (UGREEN, Nextcloud)"
       }
     },
     "phase": {
       "options": {
-        "seedling": "Sämling", "clone": "Clone", "veg": "Veg", "stretch": "Stretch",
-        "bulk": "Bulk", "ripen": "Ripen", "drying": "Drying"
+        "seedling": "Sämling", "clone": "Steckling", "veg": "Wachstum", "stretch": "Stretch",
+        "bulk": "Blüte", "ripen": "Reife", "drying": "Trocknung"
       }
     },
     "propagation": {
-      "options": { "seed": "Seed", "clone": "Clone" }
+      "options": { "seed": "Samen", "clone": "Steckling" }
     },
     "strain_type": {
       "options": {
@@ -262,7 +270,7 @@
       }
     },
     "plant_type": {
-      "options": { "regular": "Regular (photoperiod)", "auto": "Autoflower" }
+      "options": { "regular": "Photoperiodisch", "auto": "Autoflower" }
     }
   },
   "entity": {
@@ -276,7 +284,7 @@
       "ec_per_ml_learned": { "name": "EC je mL/L (gelernt)" },
       "flush_status": { "name": "Spülung Status", "state": { "idle": "Inaktiv", "running": "Läuft", "complete": "Fertig", "stopped": "Gestoppt", "saucer_full": "Untersetzer voll", "lights_off": "Beendet: Licht aus", "locked": "Beendet: Bewässerung gesperrt", "max_shots": "Beendet: Shot-Limit" } },
       "substrate_ec_estimate": { "name": "Substrat-EC Schätzung" },
-      "ec_ratio": { "name": "Verhältnis Abfluss-/Feed-EC" },
+      "ec_ratio": { "name": "Verhältnis Abfluss-/Zulauf-EC" },
       "ec_ratio_status": {
         "name": "Status EC-Verhältnis",
         "state": {
@@ -295,7 +303,7 @@
       },
       "days_without_runoff": { "name": "Tage ohne Abfluss" },
       "steering_bias": {
-        "name": "Steuerungs-Tendenz",
+        "name": "Steuerungstendenz",
         "state": {
           "vegetative": "Vegetativ (EC senken)",
           "generative": "Generativ (EC stapeln)",
@@ -317,31 +325,31 @@
           "flush": "Spülen empfohlen (2 Abfluss-Logs)"
         }
       },
-      "feed_ec": { "name": "Feed-EC (letzte Tankfüllung)" },
+      "feed_ec": { "name": "Zulauf-EC (letzte Tankfüllung)" },
       "pot_weight": { "name": "{pot} Gewicht" },
       "pot_dryback": { "name": "{pot} Dryback" },
       "pot_runoff_today": { "name": "{pot} Abfluss heute" },
-      "temperature": { "name": "Temperature" },
-      "humidity": { "name": "Humidity" },
-      "co2": { "name": "CO2" },
+      "temperature": { "name": "Temperatur" },
+      "humidity": { "name": "Luftfeuchte" },
+      "co2": { "name": "CO₂" },
       "ppfd": { "name": "PPFD" },
       "vpd": { "name": "VPD" },
-      "lvpd": { "name": "Leaf VPD" },
-      "vpd_status": { "name": "VPD status", "state": { "optimal": "Optimal", "high": "Too high", "low": "Too low" } },
-      "dli": { "name": "DLI" },
-      "dli_status": { "name": "DLI status", "state": { "optimal": "Optimal", "high": "Too high", "low": "Too low" } },
+      "lvpd": { "name": "Blatt-VPD" },
+      "vpd_status": { "name": "VPD-Status", "state": { "optimal": "Im Ziel", "high": "Zu hoch", "low": "Zu niedrig" } },
+      "dli": { "name": "DLI heute" },
+      "dli_status": { "name": "DLI-Status", "state": { "optimal": "Im Ziel", "high": "Zu hoch", "low": "Zu niedrig" } },
       "climate_status": { "name": "Klimaautomatik-Status", "state": { "off": "Aus", "ok": "OK", "heating": "Heizt", "cooling": "Kühlt", "venting": "Lüftet", "dehumidifying": "Entfeuchtet", "humidifying": "Befeuchtet", "night_cooling": "Kühlt für die Nacht ab", "too_warm_no_cooling": "Zu warm, keine Kühlung", "too_cold_no_heater": "Zu kalt, keine Heizung", "too_humid_no_device": "Zu feucht, kein Gerät", "too_dry_no_device": "Zu trocken, kein Befeuchter", "humidifier_tank_empty": "Befeuchter-Tank leer", "water_less": "VPD niedrig: weniger gießen", "sensor_error": "Sensorfehler" } },
       "climate_temp_target": { "name": "Klima-Zieltemperatur" },
       "climate_rh_target": { "name": "Klima-Zielfeuchte" },
-      "co2_status": { "name": "CO2 status", "state": { "optimal": "Optimal", "high": "Too high", "low": "Too low" } },
+      "co2_status": { "name": "CO₂-Status", "state": { "optimal": "Im Ziel", "high": "Zu hoch", "low": "Zu niedrig" } },
       "dryback_pct": { "name": "Dryback" },
-      "dryback_status": { "name": "Dryback-Status", "state": { "optimal": "Optimal", "high": "Zu trocken", "low": "Zu nass", "day": "Tag (Bewertung nachts)", "waiting": "Warte auf Nachtwert" } },
-      "dryback_rate": { "name": "Dryback rate" },
-      "transpiration_rate": { "name": "Transpiration rate" },
-      "p_phase": { "name": "P phase", "state": { "P0": "P0 bis erster Shot", "P1": "P1 Aufbau", "P2": "P2 Halten", "P3": "P3 Rücktrocknung" } },
-      "shot_volume": { "name": "Shot volume" },
-      "drain_last": { "name": "Drain letzter Shot" },
-      "drain_today_pct": { "name": "Drain heute" },
+      "dryback_status": { "name": "Dryback-Status", "state": { "optimal": "Im Ziel", "high": "Zu trocken", "low": "Zu nass", "day": "Tag (Bewertung nachts)", "waiting": "Warte auf Nachtwert" } },
+      "dryback_rate": { "name": "Dryback-Rate" },
+      "transpiration_rate": { "name": "Transpiration" },
+      "p_phase": { "name": "Tagesphase", "state": { "P0": "P0 bis erster Shot", "P1": "P1 Aufbau", "P2": "P2 Halten", "P3": "P3 Rücktrocknung" } },
+      "shot_volume": { "name": "Shot-Menge" },
+      "drain_last": { "name": "Abfluss letzter Shot" },
+      "drain_today_pct": { "name": "Abfluss heute (% der Shots)" },
       "steering_mode": { "name": "Steuerungsart", "state": { "vegetative": "Vegetativ", "generative": "Generativ", "mixed": "EC vegetativ, Dryback generativ" } },
       "steering_status": { "name": "Steuerungsstatus", "state": { "ok": "OK", "wilting": "Welkegefahr", "substrate_wet": "Substrat noch nass", "first_dryback": "Erster Dryback nach Umtopfen", "saturated": "Topf gesättigt", "needs_calibration": "Kalibrierung nötig", "inactive_phase": "In dieser Phase inaktiv", "no_weight": "Kein Gewichtssensor" } },
       "dryback_target_min": { "name": "Dryback-Ziel min" },
@@ -351,54 +359,54 @@
       "next_shot": { "name": "Nächster Shot" },
       "last_shot_planned": { "name": "Geplanter letzter Shot" },
       "flow_learned": { "name": "Durchfluss pro Topf" },
-      "weight": { "name": "Weight" },
-      "reservoir_pct": { "name": "Reservoir" },
-      "reservoir_liters": { "name": "Reservoir liters" },
-      "light_elapsed_pct": { "name": "Light progress" },
-      "light_remaining": { "name": "Light remaining" },
-      "brightness_pct": { "name": "Brightness" },
-      "reservoir_status": { "name": "Reservoir status", "state": { "ok": "OK", "low": "Low", "critical": "Critical" } },
+      "weight": { "name": "Topfgewicht" },
+      "reservoir_pct": { "name": "Tank" },
+      "reservoir_liters": { "name": "Tank Liter" },
+      "light_elapsed_pct": { "name": "Lichttag Fortschritt" },
+      "light_remaining": { "name": "Restlicht" },
+      "brightness_pct": { "name": "Helligkeit" },
+      "reservoir_status": { "name": "Tank-Status", "state": { "ok": "OK", "low": "Niedrig", "critical": "Kritisch" } },
       "ec": { "name": "EC" },
       "ph": { "name": "pH" },
-      "water_temp": { "name": "Water temperature" },
-      "phase": { "name": "Phase", "state": { "seedling": "Sämling", "clone": "Clone", "veg": "Veg", "stretch": "Stretch", "bulk": "Bulk", "ripen": "Ripen", "drying": "Drying" } },
-      "day_total": { "name": "Day total" },
-      "day_in_phase": { "name": "Day in phase" },
-      "week_in_phase": { "name": "Week in phase" },
-      "flower_day": { "name": "Flower day" },
-      "diary_count": { "name": "Diary entries" },
-      "test_status": { "name": "Setup test", "state": { "pass": "Passed", "warning": "Warning", "fail": "Failed", "running": "Running" } },
-      "comparison": { "name": "Comparison" },
-      "next_training_event": { "name": "Next training event", "state": { "lollipopping": "Lollipopping", "defoliation_1": "Defoliation 1", "defoliation_2": "Defoliation 2", "flush": "Flush", "harvest_check": "Harvest check" } },
-      "nutrient_recommendation": { "name": "Nutrient recommendation", "state": { "increase_ec": "Increase EC", "keep_ec": "Keep EC", "reduce_ec": "Reduce EC", "flush": "Flush recommended", "check_roots": "Check roots" } },
-      "energy_total_kwh": { "name": "Energy total" },
-      "extra_costs_total": { "name": "Extra costs" },
-      "alerts": { "name": "Alerts" },
-      "vwc": { "name": "VWC" },
-      "pore_ec": { "name": "Pore EC" },
-      "irrigation_today": { "name": "Irrigation today" },
-      "energy_cost_eur": { "name": "Energy cost" },
-      "daily_cost_eur": { "name": "Daily cost" },
-      "cost_per_gram": { "name": "Cost per gram" }
+      "water_temp": { "name": "Wassertemperatur" },
+      "phase": { "name": "Phase", "state": { "seedling": "Sämling", "clone": "Steckling", "veg": "Wachstum", "stretch": "Stretch", "bulk": "Blüte", "ripen": "Reife", "drying": "Trocknung" } },
+      "day_total": { "name": "Growtag" },
+      "day_in_phase": { "name": "Tag in der Phase" },
+      "week_in_phase": { "name": "Woche in der Phase" },
+      "flower_day": { "name": "Blütetag" },
+      "diary_count": { "name": "Tagebucheinträge" },
+      "test_status": { "name": "Setup-Test", "state": { "pass": "Bestanden", "warning": "Warnung", "fail": "Fehlgeschlagen", "running": "Läuft" } },
+      "comparison": { "name": "Vergleich" },
+      "next_training_event": { "name": "Nächstes Training", "state": { "lollipopping": "Lollipopping", "defoliation_1": "Entlauben 1", "defoliation_2": "Entlauben 2", "flush": "Spülen", "harvest_check": "Erntecheck" } },
+      "nutrient_recommendation": { "name": "Empfehlung letzter Abfluss", "state": { "increase_ec": "EC erhöhen", "keep_ec": "EC beibehalten", "reduce_ec": "EC senken", "flush": "Spülen empfohlen", "check_roots": "Wurzeln prüfen" } },
+      "energy_total_kwh": { "name": "Stromverbrauch" },
+      "extra_costs_total": { "name": "Sonstige Kosten" },
+      "alerts": { "name": "Warnungen" },
+      "vwc": { "name": "Substratfeuchte" },
+      "pore_ec": { "name": "Porenwasser-EC" },
+      "irrigation_today": { "name": "Bewässerung heute" },
+      "energy_cost_eur": { "name": "Stromkosten" },
+      "daily_cost_eur": { "name": "Stromkosten pro Tag (Ø)" },
+      "cost_per_gram": { "name": "Kosten pro Gramm" }
     },
     "binary_sensor": {
       "flush_recommended": { "name": "Spülung empfohlen" },
-      "flower_switch_due": { "name": "Flower switch due" },
-      "phase_switch_due": { "name": "Phase switch due" },
-      "irrigation_locked": { "name": "Irrigation locked" }
+      "flower_switch_due": { "name": "Umstellung 12/12 fällig" },
+      "phase_switch_due": { "name": "Phasenwechsel fällig" },
+      "irrigation_locked": { "name": "Bewässerung gesperrt" }
     },
     "switch": {
       "climate_automation": { "name": "Klimaautomatik" },
-      "irrigation_enabled": { "name": "Irrigation enabled" },
+      "irrigation_enabled": { "name": "Pumpe freigegeben" },
       "auto_irrigation": { "name": "Automatische Bewässerung" }
     },
     "time": {
-      "lights_on": { "name": "Lights on" }
+      "lights_on": { "name": "Licht an" }
     },
     "select": {
-      "phase": { "name": "Phase", "state": { "seedling": "Sämling", "clone": "Clone", "veg": "Veg", "stretch": "Stretch", "bulk": "Bulk", "ripen": "Ripen", "drying": "Drying" } },
-      "compare_a": { "name": "Compare A" },
-      "compare_b": { "name": "Compare B" }
+      "phase": { "name": "Phase", "state": { "seedling": "Sämling", "clone": "Steckling", "veg": "Wachstum", "stretch": "Stretch", "bulk": "Blüte", "ripen": "Reife", "drying": "Trocknung" } },
+      "compare_a": { "name": "Vergleich A" },
+      "compare_b": { "name": "Vergleich B" }
     },
     "number": {
       "night_temp_drop": { "name": "Nachtabsenkung Temperatur (-1 = Phasenvorgabe)" },
@@ -414,28 +422,28 @@
       "saucer_volume_ml": { "name": "Untersetzer-Volumen" },
       "wilt_weight_pot": { "name": "{pot} Welkegewicht (g)" },
       "runoff_pot_input": { "name": "Abfluss Topf (Eingabe)" },
-      "photoperiod": { "name": "Photoperiod (veg)" },
-      "flower_photoperiod": { "name": "Photoperiod (flower)" },
-      "leaf_offset": { "name": "Leaf temperature offset" },
-      "power_price": { "name": "Power price" },
-      "container_size": { "name": "Container size" },
-      "tank_volume": { "name": "Reservoir volume" },
-      "flower_postpone_days": { "name": "Flower postpone (days)" },
-      "runoff_ec_input": { "name": "Runoff EC (input)" },
-      "runoff_ph_input": { "name": "Runoff pH (input)" },
-      "runoff_volume_input": { "name": "Runoff volume (input)" },
-      "runoff_ppm_input": { "name": "Runoff PPM (input)" },
-      "harvest_wet_input": { "name": "Wet weight (input)" },
-      "harvest_dry_input": { "name": "Dry weight (input)" },
-      "harvest_extra_input": { "name": "Extra cost (input)" },
-      "ppfd_at_full": { "name": "PPFD at 100%" },
-      "ppfd_ref_distance": { "name": "PPFD calibration distance" },
-      "light_distance": { "name": "Light distance (current)" },
-      "ppfd_manual": { "name": "PPFD manual" },
-      "max_shot_seconds": { "name": "Max shot duration (s)" },
-      "max_shots_per_day": { "name": "Max shots per day" },
-      "max_daily_runtime": { "name": "Max daily pump runtime (min)" },
-      "max_saturation": { "name": "Max pot saturation (%)" },
+      "photoperiod": { "name": "Photoperiode Wachstum" },
+      "flower_photoperiod": { "name": "Photoperiode Blüte" },
+      "leaf_offset": { "name": "Blatt kühler als Luft um" },
+      "power_price": { "name": "Strompreis" },
+      "container_size": { "name": "Topfgröße" },
+      "tank_volume": { "name": "Tankvolumen" },
+      "flower_postpone_days": { "name": "12/12 verschieben um (Tage)" },
+      "runoff_ec_input": { "name": "Abfluss-EC (Eingabe)" },
+      "runoff_ph_input": { "name": "Abfluss-pH (Eingabe)" },
+      "runoff_volume_input": { "name": "Abfluss-Menge (Eingabe)" },
+      "runoff_ppm_input": { "name": "Abfluss-PPM (Eingabe)" },
+      "harvest_wet_input": { "name": "Nassgewicht (Eingabe)" },
+      "harvest_dry_input": { "name": "Trockengewicht Ernte (Eingabe)" },
+      "harvest_extra_input": { "name": "Sonstige Kosten (Eingabe)" },
+      "ppfd_at_full": { "name": "PPFD bei 100 %" },
+      "ppfd_ref_distance": { "name": "PPFD-Messabstand" },
+      "light_distance": { "name": "Lampenabstand" },
+      "ppfd_manual": { "name": "PPFD manuell" },
+      "max_shot_seconds": { "name": "Max. Shot-Dauer (s)" },
+      "max_shots_per_day": { "name": "Max. Shots pro Tag" },
+      "max_daily_runtime": { "name": "Max. Pumpenlaufzeit pro Tag (min)" },
+      "max_saturation": { "name": "Max. Topfsättigung (%)" },
       "dripper_flow": { "name": "Durchfluss pro Topf (mL/min)" },
       "wilt_weight": { "name": "Welkegewicht (g)" }
     },
@@ -443,28 +451,28 @@
       "start_flush": { "name": "Spülung starten" },
       "stop_flush": { "name": "Spülung stoppen" },
       "transplanted": { "name": "Umgetopft" },
-      "advance_phase": { "name": "Advance phase" },
-      "reset_dryback": { "name": "Reset dryback" },
-      "calibrate_field_capacity": { "name": "Calibrate Field Capacity" },
-      "calibrate_dry_weight": { "name": "Calibrate Dry Weight" },
-      "calibrate_reservoir_empty": { "name": "Calibrate Reservoir Empty" },
-      "calibrate_reservoir_full": { "name": "Calibrate Reservoir Full" },
-      "submit_runoff": { "name": "Submit runoff" },
-      "submit_harvest": { "name": "Submit harvest" },
-      "log_extra_cost": { "name": "Log extra cost" },
-      "mute_alerts": { "name": "Mute alerts" },
-      "export_csv": { "name": "Export CSV" },
-      "save_diary": { "name": "Save diary" },
-      "test_setup": { "name": "Test setup" },
-      "test_pump": { "name": "Test pump" },
-      "archive_grow": { "name": "Archive grow" },
-      "compare_grows": { "name": "Compare grows" },
-      "confirm_flower_switch": { "name": "Confirm flower switch" },
-      "postpone_flower_switch": { "name": "Postpone flower switch" }
+      "advance_phase": { "name": "Nächste Phase" },
+      "reset_dryback": { "name": "Dryback zurücksetzen" },
+      "calibrate_field_capacity": { "name": "Als Feldkapazität speichern" },
+      "calibrate_dry_weight": { "name": "Als Trockengewicht speichern" },
+      "calibrate_reservoir_empty": { "name": "Tank als leer speichern" },
+      "calibrate_reservoir_full": { "name": "Tank als voll speichern" },
+      "submit_runoff": { "name": "Abfluss speichern" },
+      "submit_harvest": { "name": "Ernte speichern" },
+      "log_extra_cost": { "name": "Kosten speichern" },
+      "mute_alerts": { "name": "Warnungen stumm" },
+      "export_csv": { "name": "CSV exportieren" },
+      "save_diary": { "name": "Tagebuch speichern" },
+      "test_setup": { "name": "Setup testen" },
+      "test_pump": { "name": "Pumpe testen" },
+      "archive_grow": { "name": "Grow archivieren" },
+      "compare_grows": { "name": "Grows vergleichen" },
+      "confirm_flower_switch": { "name": "Auf 12/12 umstellen" },
+      "postpone_flower_switch": { "name": "12/12 verschieben" }
     },
     "text": {
-      "diary_comment": { "name": "Diary comment" },
-      "diary_image": { "name": "Diary image (path/URL)" }
+      "diary_comment": { "name": "Tagebuch-Kommentar" },
+      "diary_image": { "name": "Tagebuch-Bild (Pfad/URL)" }
     }
   }
 }

@@ -96,6 +96,8 @@ def _grow_payload(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "phase": phase,
         "targets": targets,
         "dli_target": [data.get("dli_target_min"), data.get("dli_target_max")],
+        "dli_projected": data.get("dli_projected"),
+        "co2_enriched": bool(data.get("co2_enriched")),
         "brightness_target": data.get("brightness_target"),
         "entities": entities,
         "start_date": entry.data.get("start_date"),

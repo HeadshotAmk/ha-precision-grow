@@ -146,6 +146,13 @@
       "duplicate_pot_name": "Pot names must be unique."
     },
     "step": {
+      "power": {
+        "title": "Map power meters",
+        "description": "Power sensors (W) of the smart plugs, e.g. lamp, pump, exhaust. Consumption and costs are calculated from them.",
+        "data": {
+          "power_entities": "Power sensors (W)"
+        }
+      },
       "pots": {
         "title": "Pots",
         "description": "Up to 4 pots, each with a name and its load cell. Pot 1 is the weight sensor of the grow. Keep the order of existing pots: calibration and logs belong to the pot position. Calibrate field capacity and dry weight again after adding a pot (the buttons calibrate all pots).",
@@ -181,6 +188,7 @@
         "menu_options": {
           "general": "General settings",
           "devices": "Devices (heater, humidifier, exhaust …)",
+          "power": "Power meters (costs)",
           "pots": "Pots and load cells",
           "targets": "Edit phase targets"
         }
