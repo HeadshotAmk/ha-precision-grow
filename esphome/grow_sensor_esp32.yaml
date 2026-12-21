@@ -68,7 +68,7 @@ sensor:
     dout_pin: GPIO16
     clk_pin: GPIO17
     gain: 128
-    update_interval: 30s
+    update_interval: 5s
     unit_of_measurement: "g"
     accuracy_decimals: 0
     filters:
@@ -76,9 +76,11 @@ sensor:
       - calibrate_linear:
           - 0.0 -> 0.0
           - 430000.0 -> 1000.0
+      # Mean of 30 s, sent every 30 s: the weight after a shot must not contain
+      # readings from before it.
       - sliding_window_moving_average:
-          window_size: 5
-          send_every: 5
+          window_size: 6
+          send_every: 6
 
   # Scale 2 (J3)
   - platform: hx711
@@ -87,16 +89,18 @@ sensor:
     dout_pin: GPIO33
     clk_pin: GPIO32
     gain: 128
-    update_interval: 30s
+    update_interval: 5s
     unit_of_measurement: "g"
     accuracy_decimals: 0
     filters:
       - calibrate_linear:
           - 0.0 -> 0.0
           - 430000.0 -> 1000.0
+      # Mean of 30 s, sent every 30 s: the weight after a shot must not contain
+      # readings from before it.
       - sliding_window_moving_average:
-          window_size: 5
-          send_every: 5
+          window_size: 6
+          send_every: 6
 
   # Reservoir level (J4, AJ-SR04M with R7 open = trigger/echo mode, 5 V supply,
   # echo divided to 3.3 V on the board). Blind zone ~25 cm: mount the head at

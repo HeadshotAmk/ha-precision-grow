@@ -19,6 +19,7 @@ async def async_setup_entry(
     async_add_entities([
         IrrigationEnabledSwitch(entry.runtime_data),
         AutoIrrigationSwitch(entry.runtime_data),
+        AutoFullSwitch(entry.runtime_data),
         ClimateAutomationSwitch(entry.runtime_data),
     ])
 
@@ -66,6 +67,30 @@ class AutoIrrigationSwitch(PrecisionGrowEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         await self.coordinator.async_set_auto_irrigation(False)
+
+
+class AutoFullSwitch(PrecisionGrowEntity, SwitchEntity):
+    """Full pot from the scale: field capacity and plant weight follow by themselves (default ON).
+
+    Needs runoff that drips off the scale. Off = fixed field capacity.
+    """
+
+    _attr_translation_key = "auto_full"
+    _attr_icon = "mdi:scale-balance"
+
+    def __init__(self, coordinator: PrecisionGrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_auto_full"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.state.get("auto_full", True))
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.coordinator.async_set_auto_full(True)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.coordinator.async_set_auto_full(False)
 
 
 class ClimateAutomationSwitch(PrecisionGrowEntity, SwitchEntity):

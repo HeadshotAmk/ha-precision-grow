@@ -309,6 +309,21 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         value_fn=lambda d: d.get("transpiration_rate"),
     ),
     PGSensorDescription(
+        key="plant_weight",
+        translation_key="plant_weight",
+        native_unit_of_measurement=UnitOfMass.GRAMS,
+        device_class=SensorDeviceClass.WEIGHT,
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:sprout",
+        value_fn=lambda d: d.get("plant_weight"),
+        attrs_fn=lambda c: {
+            "pots": [
+                {"name": p["name"], "plant_g": p.get("plant_g"), "on_scale": p.get("on_scale")}
+                for p in (c.data or {}).get("pots") or []
+            ],
+        },
+    ),
+    PGSensorDescription(
         key="p_phase",
         translation_key="p_phase",
         device_class=SensorDeviceClass.ENUM,
@@ -378,7 +393,8 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=[
             "ok", "wilting", "substrate_wet", "first_dryback", "saturated",
-            "needs_calibration", "inactive_phase", "no_weight", "peak_missed",
+            "needs_calibration", "inactive_phase", "no_weight", "peak_missed", "pot_off",
+            "shot_missing", "drain_blocked",
         ],
         icon="mdi:sprout-outline",
         value_fn=lambda d: d.get("steering_status"),

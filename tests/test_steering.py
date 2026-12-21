@@ -671,3 +671,47 @@ def test_wilting_limit_does_not_sink_with_the_peak():
     half = FC - 600
     assert st.is_wilting(t, summary(pot(limit - 10, w_peak=half))) is True
     assert st.is_wilting(t, summary(pot(limit + 10, w_peak=half))) is False
+
+
+# --------------------------------------------------------------------------- #
+# Full-pot detection in P1
+# --------------------------------------------------------------------------- #
+def _p1(*pots, **kw):
+    now = ON + timedelta(hours=4)
+    base = dict(p1_shots=3, p1_need_ml=600.0, p1_given_ml=270.0,
+                last_shot_at=(now - timedelta(minutes=21)).isoformat())
+    return run(now, targets("stretch"), summary(*pots), day("P1", **{**base, **kw}))
+
+
+def test_p1_goes_on_past_fc_until_the_pot_is_full():
+    assert _p1(pot(FC, full=False)).kind == "p1"
+    assert _p1(pot(FC, full=True)).p1_done
+
+
+def test_p1_waits_for_the_thirsty_pot():
+    assert _p1(pot(FC, full=True), pot(FC - 400, full=False)).kind == "p1"
+    assert _p1(pot(FC, full=True), pot(FC - 40, full=True)).p1_done
+
+
+def test_p1_does_not_wait_for_a_pot_without_water():
+    assert _p1(pot(FC, full=True), pot(FC - 600, full=False, skip=True)).p1_done
+
+
+def test_p1_shot_count_no_longer_ends_an_unfilled_pot():
+    assert _p1(pot(FC - 500, full=False), p1_shots=st.P1_MAX_SHOTS + 2).kind == "p1"
+
+
+def test_p1_water_limit():
+    d = _p1(pot(FC - 500, full=False), p1_given_ml=600 * st.P1_WATER_FACTOR + 0.15 * POT + 1)
+    assert d.p1_done and d.reason == "p1_water_limit" and d.shot_ml == 0
+    first = _p1(pot(FC - 500, full=False, known=False), p1_given_ml=600 * st.P1_WATER_FACTOR + 0.15 * POT + 1)
+    assert first.kind == "p1"  # an unknown plant may be heavy, more room on the first day
+
+
+@pytest.mark.parametrize("missing,uptake,expected", [
+    (300, 0, 90.0), (900, 0, 90.0), (1200, 0, 120.0), (1200, 90, 150.0), (3000, 0, 180.0),
+    (300, 200, 126.7),  # thirsty plant: 67 mL drunk between two shots
+])
+def test_p1_shot_grows_only_when_much_is_missing(missing, uptake, expected):
+    s = st.summarize_pots([st.Pot(4000 - missing, 500, 4000, full=False)], POT)
+    assert st.p1_shot_ml(targets("stretch"), s, POT, uptake) == expected

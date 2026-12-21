@@ -81,6 +81,7 @@ function eventText(c: Ctx, e: LogEvent): string {
   ].filter(Boolean).join(", ");
   return fill(tpl, {
     from: name(p.from), to: name(p.to), shots: p.shots ?? "", ml: p.ml ?? "",
+    pot: p.pot ?? "", g: n(p.g, 0),
     status: t.flush_states[p.status] ?? p.status ?? "", plant: c.plant(p.pot, p.name),
     l: n(p.volume_l, 1), ec: n(p.ec, 2), ph: n(p.ph, 2),
   }) + (extra ? ` (${extra})` : "");

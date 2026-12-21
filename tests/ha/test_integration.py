@@ -431,6 +431,7 @@ async def test_flush_start_stop(hass, freezer, tmp_path):
     # next update queues a flush shot even with automatic irrigation off
     assert not c.state["auto_irrigation"]
     # saturated pot (above W_sat = FC + 3 %): anti-drown would lock, a flush ignores it
+    await c.async_set_auto_full(False)
     hass.states.async_set(WEIGHT, "2100")
     await _tick(hass, freezer, 30)
     assert "pot_saturated" in c.data["irrigation_lock_reasons"]
@@ -1068,8 +1069,155 @@ async def test_new_field_capacity_drops_the_learned_saturation(hass, freezer, tm
     freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
     entry = await _irrigation_entry(hass, tmp_path)
     c = await _start(hass, entry)
+    await c.async_set_auto_full(False)
     c.state.update(field_capacity=5400.0, dry_weight=900.0)
     c._pot_state(0)["w_sat"] = 5455.0
     hass.states.async_set(WEIGHT, "2700")
     await c.async_calibrate_field_capacity()
     assert c.saturation_weight(0) == pytest.approx(2700 + 0.03 * c.pot_ml())
+
+
+# --------------------------------------------------------------------------- #
+# Pots on the scale: pause, plant weight, full pot
+# --------------------------------------------------------------------------- #
+async def _two_pots(hass, tmp_path, freezer, hour=12):
+    freezer.move_to(datetime(2026, 12, 8, hour, 0, tzinfo=dt_util.UTC))
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(hass, "input_boolean", {"input_boolean": {"pump": None}})
+    _states(hass, weight=1900.0, weight2=1900.0)
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="Two Pots", data=_base_data(
+        media_path=str(tmp_path), device_pump=PUMP, plant_count=2,
+        pots=[{"name": "Left", "weight": WEIGHT}, {"name": "Right", "weight": WEIGHT2}],
+    ))
+    entry.add_to_hass(hass)
+    c = await _start(hass, entry)
+    c._pot_state(1).update(w_dry=1000.0, w_fc=2000.0)
+    await c.async_set_phase("stretch")
+    c.state["auto_irrigation"] = True
+    for _ in range(10):
+        await _tick(hass, freezer, 30)
+    return entry, c
+
+
+@pytest.mark.parametrize("lifted", [WEIGHT, WEIGHT2])
+async def test_lifted_pot_pauses_irrigation(hass, freezer, tmp_path, lifted):
+    """A pot taken off the scale is not a dry pot: no emergency shot, nothing at all."""
+    _entry, c = await _two_pots(hass, tmp_path, freezer)
+    shots = c.state["irrigation_shots"]
+    hass.states.async_set(lifted, "180")
+    for _ in range(100):  # 50 minutes
+        await _tick(hass, freezer, 30)
+        assert hass.states.get(PUMP).state == "off"
+    assert c.state["irrigation_shots"] == shots
+    assert c.data["steering_status"] == "pot_off"
+    assert c.data["irrigation_lock_reasons"] == ["pot_off"]
+    alert = next(a for a in c.data["alerts"] if a["key"] == "pot_off")
+    assert alert["severity"] == "info" and "irrigation_locked" not in _keys(c)
+    assert "wilting" not in _keys(c)
+    for _ in range(30):  # forgotten for more than an hour
+        await _tick(hass, freezer, 30)
+    assert next(a for a in c.data["alerts"] if a["key"] == "pot_off")["severity"] == "warning"
+    c.state["auto_irrigation"] = False  # only the pause is tested here
+    hass.states.async_set(lifted, "1880")
+    await _tick(hass, freezer, 30)
+    assert c.data["steering_status"] == "pot_off"  # wait until it stands still
+    for _ in range(8):
+        await _tick(hass, freezer, 30)
+    assert c.data["steering_status"] != "pot_off" and not c.data["irrigation_locked"]
+
+
+async def test_lifting_a_pot_stops_a_running_shot(hass, freezer, tmp_path):
+    _entry, c = await _two_pots(hass, tmp_path, freezer)
+    await hass.services.async_call("input_boolean", "turn_on", {"entity_id": PUMP}, blocking=True)
+    await _tick(hass, freezer, 5)
+    assert hass.states.get(PUMP).state == "on"
+    hass.states.async_set(WEIGHT2, "180")
+    await c.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(PUMP).state == "off"
+
+
+async def test_cut_outside_the_tent_lowers_the_plant_weight(hass, freezer, tmp_path):
+    _entry, c = await _two_pots(hass, tmp_path, freezer, hour=20)  # lights off, no shots
+    c._pot_state(0)["plant_g"] = 300.0
+    hass.states.async_set(WEIGHT, "2200")
+    for _ in range(12):
+        await _tick(hass, freezer, 30)
+    before = c.data["weight"]
+    assert before == pytest.approx(1900)
+    hass.states.async_set(WEIGHT, "180")
+    for _ in range(20):
+        await _tick(hass, freezer, 30)
+    assert c.data.get("weight") is None
+    hass.states.async_set(WEIGHT, "2020")  # 180 g of leaves gone
+    for _ in range(10):
+        await _tick(hass, freezer, 30)
+    assert c.plant_weight(0) == pytest.approx(120, abs=15)
+    assert c.data["weight"] == pytest.approx(before, abs=15)  # the water did not change
+
+
+async def test_only_the_dry_weight_is_needed(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    await c.async_set_phase("stretch")
+    c.state["field_capacity"] = None
+    await c.async_refresh()
+    assert c.data["steering_status"] != "needs_calibration"
+    assert c._pot_cal(0)[0] == 1000 + 0.6 * c.pot_ml() and not c._fc_measured(0)
+    c._learn_full(0, "2026-12-08", 2950.0)
+    assert c.state["field_capacity"] == 2950 and c.plant_weight(0) == 0
+    await c.async_set_auto_full(False)
+    c.state["field_capacity"] = None
+    await c.async_refresh()
+    assert c.data["steering_status"] == "needs_calibration"
+
+
+async def test_too_high_field_capacity_corrects_itself(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    c.state["field_capacity"] = 2700.0
+    c._learn_full(0, "2026-12-08", 2300.0)
+    assert c.state["field_capacity"] == 2300 and c.plant_weight(0) == 0
+
+
+async def test_heavy_plant_is_not_a_blocked_drain(hass, freezer, tmp_path):
+    """Installed in the middle of a grow: no limit before the plant was weighed once."""
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    assert c._full_guard(0) is None and c.saturation_weight(0) is None
+    hass.states.async_set(WEIGHT, "2600")
+    await c.async_refresh()
+    assert "pot_saturated" not in c.data["irrigation_lock_reasons"]
+    c._pot_state(0)["full_log"] = [{"date": "2026-12-08", "g": 0.0}]
+    await c.async_refresh()
+    assert "pot_saturated" in c.data["irrigation_lock_reasons"]
+
+
+async def test_dry_weight_of_another_pot_starts_over(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    c.state["field_capacity"] = 5400.0
+    c._pot_state(0).update(plant_g=250.0, full_log=[{"date": "2026-12-07", "g": 250.0}])
+    hass.states.async_set(WEIGHT, "900")
+    await c.async_calibrate_dry_weight()
+    assert c.state["dry_weight"] == 900 and c.plant_weight(0) == 0
+    assert c.state["field_capacity"] is None  # belonged to the old pot
+    assert not c.pots_off_scale()
+
+
+async def test_touching_the_pot_does_not_change_the_transpiration(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    c.state.update(last_weight=None, ema_transpiration=None)
+    for i in range(60):
+        await _weigh(hass, freezer, c, 1900 - i)
+    before = c.state["ema_transpiration"]
+    for i in range(20):
+        await _weigh(hass, freezer, c, 1840 - 400 - i)
+    assert c.state["ema_transpiration"] == pytest.approx(before, rel=0.1)

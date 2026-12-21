@@ -34,7 +34,7 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
   target is reached at lights-on. Safety: emergency 2 % shot + alarm at the wilting point
   (dryback > target max + 10 % or below the wilting weight, also at night), P1 delay of up to
   4 h when the substrate is still wet, no single shot above 6 %. The flow per pot is learned
-  from the weight rise of shots. Needs a calibrated field capacity and dry weight. Disable the
+  from the weight rise of shots. Needs the dry weight of the pot, weighed once before planting. Disable the
   `dryback_irrigation` blueprint when the automatic is on. Stretch starts P1 at lights-on
   + 2 h (CCI, inside Athena's 30 min–2 h).
 - **Climate automation:** switch *Climate automation* (default off) drives heater, cooler,
@@ -42,8 +42,16 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
   temperature before humidity, VPD as outer check, CCI night drop from bulk on, heater
   boost and "water less" on persistent low VPD, compressor/lock/tank/run-on protections,
   safe state on sensor loss). Replaces the `vpd_climate_control` blueprint — do not run both.
-- **Field Capacity (hybrid):** automatic daily peak + optional manual calibration
-  (field capacity / dry weight) for true substrate water content
+- **Full pot from the scale:** P1 waters until a shot no longer makes the pot heavier. That weight
+  is the field capacity of the day, what it gained since the first one is the plant. So the
+  plant weight never counts as water, a defoliation is noticed, and nothing has to be calibrated
+  again during the grow. Works with up to four scales on one pump: P1 waits for every pot,
+  dryback uses the median, the emergency shot the driest pot. The runoff has to drip off beside the
+  scale (switch *Full pot detection*, default on; off = fixed field capacity)
+- **Pause when a pot is taken out:** a pot that is not on its scale stops the irrigation, also a
+  running shot. It goes on after all pots stood still for three minutes; alert after an hour
+- **Alerts from the scales:** no water arrives at a pot, runoff does not leave the scale, two pots
+  dry back very differently (thirst or dripper)
 - **PPFD without a PAR sensor:** estimate from light brightness % with a one-time
   calibration (PPFD @ 100 % + distance, inverse-square corrected), or enter it manually
 - **Auto vs regular:** plant type aware. Regular plants get a **manual 12/12 confirmation
@@ -180,7 +188,7 @@ several, and eight tabs:
 - **Reports:** daily report (coming), energy cost, kWh per device, extra costs and harvest.
 - **Settings:** lights-on time and photoperiods, PPFD estimate (reference PPFD and
   distances), phase (select, next phase, 12/12 confirm/postpone), calibration (reservoir
-  empty/full, field capacity, dry weight, dryback reset, leaf offset) with the current raw
+  empty/full, dry weight, field capacity, dryback reset, leaf offset) with the current raw
   value, irrigation safety limits, grow data, and tools (setup test, pump test, CSV export,
   mute alerts, archive). Risky actions need a second click within 5 s.
 

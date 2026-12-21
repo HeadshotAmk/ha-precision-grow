@@ -83,8 +83,9 @@ function calibrationCard(c: Ctx): Tpl {
       <p class="muted">${t.cal_pot_hint}</p>
       <div class="kv">
         <span>${t.measured_now}</span><b>${sourceValue(c, "sensor_weight")}</b>
-        <span>${t.cal_fc} ${t.stored}</span><b>${stored(c, "field_capacity", "g")}</b>
+        <span>${t.cal_fc} ${t.stored}</span><b>${c.grow.pots?.[0]?.fc_measured === false && c.grow.pots[0].dry_weight != null ? t.ui.fc_learned : stored(c, "field_capacity", "g")}</b>
         <span>${t.cal_dry} ${t.stored}</span><b>${stored(c, "dry_weight", "g")}</b>
+        ${(c.grow.pots ?? []).filter((p) => p.plant_g != null).map((p) => html`<span>${t.ui.plant_est}${(c.grow.pots?.length ?? 0) > 1 ? ` ${p.name}` : ""}</span><b>${c.number(p.plant_g!, 0)} g</b>`)}
       </div>
       <div class="actions">
         ${pressButton(c, "cal_fc", t.save_fc, `${t.cal_fc}: ${sourceValue(c, "sensor_weight")}?`)}

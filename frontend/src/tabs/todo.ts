@@ -51,8 +51,9 @@ export function todos(c: Ctx): Todo[] {
     out.push({ severity: "critical", title: u.todo_wilting, why: u.todo_wilting_why, covers: ["wilting"],
       action: html`<button class="action" @click=${() => c.goTab("irrigation")}>${u.details}</button>` });
   }
-  if (on(c, "irrigation_locked")) {
-    const reasons = (c.state("irrigation_locked")?.attributes.reasons ?? []) as string[];
+  const reasons = (c.state("irrigation_locked")?.attributes.reasons ?? []) as string[];
+  // a pot taken out only pauses, that has its own entry
+  if (on(c, "irrigation_locked") && reasons.join() !== "pot_off") {
     out.push({ severity: "critical", title: u.locked, covers: ["irrigation_locked"],
       why: reasons.map((r) => t.lock_reasons[r] ?? r).join(", "),
       action: html`<button class="action" @click=${() => c.moreInfo("irrigation_locked")}>${u.details}</button>` });

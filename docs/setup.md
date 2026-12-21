@@ -157,11 +157,15 @@ under Developer Tools → States.
 
 ## 10. Calibration checklist
 
-- **Field capacity:** water to runoff, let drain ~20–30 min, press *Calibrate Field Capacity*
-  (calibrates every pot at once).
-- **Dry weight:** press *Calibrate Dry Weight* at your driest acceptable point (all pots) →
-  unlocks the relative dryback. Field capacity and dry weight are required for
-  *Automatic irrigation*.
+- **Dry weight:** weigh the pots once with dry substrate, before planting, with saucer and pot feet
+  on the scale, and press *Calibrate Dry Weight* (all pots at once). This is all *Automatic
+  irrigation* needs.
+- **Field capacity:** with *Full pot detection* (switch, default on) it is measured by itself on the
+  first day and follows the growing plant. The runoff has to drip off beside the scale: keep
+  the drain hole of the saucer open. With the switch off, water to runoff, let drain ~20–30 min and
+  press *Calibrate Field Capacity*, and again whenever the plant has become heavier.
+- **Taking plants out** (defoliation, lollipopping): just lift the pots. Take the pot on a scale
+  first and put it back last: irrigation pauses while a scale is empty. Nothing has to be entered.
 - **Automatic irrigation:** turn on the switch *Automatic irrigation* and disable the
   `dryback_irrigation` blueprint. The flow per pot is learned from the first shots;
   optionally set *Wilting weight (g)* as a hard lower limit.
