@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ _PKG = Path(__file__).parents[1] / "custom_components" / "precision_grow"
 def _load(name: str, file: str):
     spec = importlib.util.spec_from_file_location(name, _PKG / file)
     mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod  # dataclasses look the module up
     spec.loader.exec_module(mod)
     return mod
 

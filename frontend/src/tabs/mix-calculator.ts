@@ -25,9 +25,12 @@ export interface MixResult {
   notes: MixItem[];
 }
 
-export function itemText(t: Strings, it: MixItem): string {
+export function itemText(t: Strings, it: MixItem, lang: string): string {
   const tpl = t.mix_items[it.key];
-  return tpl ? fill(tpl, it.params ?? {}) : it.text;
+  if (!tpl) return it.text;
+  const params = Object.fromEntries(Object.entries(it.params ?? {}).map(([k, v]) =>
+    [k, typeof v === "number" ? v.toLocaleString(lang, { maximumFractionDigits: 2 }) : v]));
+  return fill(tpl, params);
 }
 
 export class PgMixCalculator extends LitElement {
@@ -56,7 +59,8 @@ export class PgMixCalculator extends LitElement {
   }
 
   private _n(v: number | null | undefined, d = 1): string {
-    return v == null ? "–" : v.toLocaleString(this.lang, { maximumFractionDigits: d });
+    return v == null ? "–"
+      : v.toLocaleString(this.lang, { maximumFractionDigits: d, minimumFractionDigits: d > 1 ? d : 0 });
   }
 
   private async _calc(ev: Event): Promise<void> {
@@ -91,27 +95,27 @@ export class PgMixCalculator extends LitElement {
     return html`
       <form @submit=${this._calc}>
         <label>${t.mix_volume}<input name="volume_l" inputmode="decimal" required
-          pattern="[0-9]+([.,][0-9]+)?" .value=${String(this.initial?.volume_l ?? "")}></label>
+          pattern="[0-9]+([.,][0-9]+)?" .value=${this.initial?.volume_l == null ? "" : this._n(this.initial.volume_l)}></label>
         <button type="submit" ?disabled=${this._busy}>${t.mix_calculate}</button>
       </form>
       ${this._error ? html`<div class="alert critical">${this._error}</div>` : nothing}
       <div class="kv">
-        <span>${t.mix_stage}</span><b>${t.mix_stages[r.stage] ?? r.stage} · ${r.dose_pct} %</b>
+        <span>${t.mix_stage}</span><b>${t.mix_stages[r.stage] ?? r.stage}, ${r.dose_pct} % ${t.mix_dose}</b>
         <span>${t.target_ec}</span><b>${this._n(r.target_ec, 2)} mS/cm${reason ? ` (${reason})` : ""}</b>
-        <span>${t.mix_volume}</span><b>${this._n(r.volume_l)} L</b>
+        <span>${t.mix_amount}</span><b>${this._n(r.volume_l)} L</b>
       </div>
       <div class="tiles">
-        <div class="tile static"><span class="tlabel">CalMag</span><span class="tval">${this._n(r.calmag_ml)} mL</span></div>
-        <div class="tile static"><span class="tlabel">Micro</span><span class="tval">${this._n(r.micro_ml)} mL</span></div>
-        <div class="tile static"><span class="tlabel">Bloom</span><span class="tval">${this._n(r.bloom_ml)} mL</span></div>
+        <div class="tile static"><span class="tlabel">CalMag</span><span class="tval">${this._n(r.calmag_ml)}<small>mL</small></span></div>
+        <div class="tile static"><span class="tlabel">Micro</span><span class="tval">${this._n(r.micro_ml)}<small>mL</small></span></div>
+        <div class="tile static"><span class="tlabel">Bloom</span><span class="tval">${this._n(r.bloom_ml)}<small>mL</small></span></div>
         <div class="tile static"><span class="tlabel">${t.mix_expected_ec}</span>
-          <span class="tval">${this._n(r.expected_ec, 2)}</span>
-          <span class="tsub">${t.mix_estimate} (${this._n(r.ec_per_mlpl, 2)} mS/mL/L)</span></div>
+          <span class="tval">${this._n(r.expected_ec, 2)}<small>mS/cm</small></span>
+          <span class="tsub">${fill(t.mix_estimate, { v: this._n(r.ec_per_mlpl, 2) })}</span></div>
       </div>
-      ${r.warnings.map((w) => html`<div class="alert warning">${itemText(t, w)}</div>`)}
+      ${r.warnings.map((w) => html`<div class="alert warning">${itemText(t, w, this.lang)}</div>`)}
       <h3>${t.mix_order}</h3>
-      <ol>${r.order.map((o) => html`<li>${itemText(t, o)}</li>`)}</ol>
-      ${r.notes.map((n) => html`<p class="muted">${itemText(t, n)}</p>`)}`;
+      <ol>${r.order.map((o) => html`<li>${itemText(t, o, this.lang)}</li>`)}</ol>
+      ${r.notes.map((n) => html`<p class="muted">${itemText(t, n, this.lang)}</p>`)}`;
   }
 }
 

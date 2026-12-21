@@ -114,12 +114,16 @@ export class PgVpdMap extends LitElement {
           <circle class="now" cx=${x(cur.t)} cy=${y(cur.rh)} r="5"></circle>` : nothing}
       </svg>
       <div class="legend">
-        ${this.band ? html`<span><i class="sw zone"></i>${this.labels.zone} ${this.band[0]}–${this.band[1]} kPa</span>` : nothing}
+        ${this.band ? html`<span><i class="sw zone"></i>${this.labels.zone} ${this._kpa(this.band[0])}–${this._kpa(this.band[1])} kPa</span>` : nothing}
         <span><i class="sw trail"></i>${this.labels.trail}</span>
         ${cur ? html`<span><i class="sw now"></i>${this.labels.now}
           <b>${cur.t.toLocaleString(this.lang, { maximumFractionDigits: 1 })} °C · ${Math.round(cur.rh)} % ·
-          ${cv!.toLocaleString(this.lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kPa</b></span>` : nothing}
+          ${this._kpa(cv!)} kPa</b></span>` : nothing}
       </div>`;
+  }
+
+  private _kpa(v: number): string {
+    return v.toLocaleString(this.lang, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
 
   static styles = css`

@@ -197,6 +197,19 @@ def _device_schema(current: dict[str, Any] | None = None) -> vol.Schema:
     return vol.Schema(fields)
 
 
+def _power_schema(current: list[str] | None = None) -> vol.Schema:
+    """Power meter form; ``current`` pre-fills the mapped sensors (options)."""
+    marker = (
+        vol.Optional(CONF_POWER_ENTITIES, description={"suggested_value": current})
+        if current else vol.Optional(CONF_POWER_ENTITIES)
+    )
+    return vol.Schema({
+        marker: selector.EntitySelector(
+            selector.EntitySelectorConfig(domain="sensor", device_class="power", multiple=True)
+        ),
+    })
+
+
 def _sensor_schema(
     tank_volume: float, current: dict[str, Any] | None = None
 ) -> vol.Schema:
@@ -575,18 +588,7 @@ class PrecisionGrowConfigFlow(ConfigFlow, domain=DOMAIN):
             self._data.update(user_input)
             return await self.async_step_storage()
 
-        schema = vol.Schema(
-            {
-                vol.Optional(CONF_POWER_ENTITIES): selector.EntitySelector(
-                    selector.EntitySelectorConfig(
-                        domain="sensor",
-                        device_class="power",
-                        multiple=True,
-                    )
-                ),
-            }
-        )
-        return self.async_show_form(step_id="power", data_schema=schema)
+        return self.async_show_form(step_id="power", data_schema=_power_schema())
 
     # ----- Step 6: storage ---------------------------------------------- #
     async def async_step_storage(
@@ -654,7 +656,7 @@ class PrecisionGrowOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         return self.async_show_menu(
-            step_id="init", menu_options=["general", "devices", "pots", "targets"]
+            step_id="init", menu_options=["general", "devices", "power", "pots", "targets"]
         )
 
     # ----- Devices (re-map; e.g. add a heater for the climate automation) - #
@@ -672,6 +674,23 @@ class PrecisionGrowOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="devices", data_schema=_device_schema(dict(self.config_entry.data))
         )
+
+    # ----- Power meters (costs) ------------------------------------------- #
+    async def async_step_power(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Map the power sensors after the setup. An empty list removes them."""
+        current = self.config_entry.data.get(CONF_POWER_ENTITIES) or []
+        if isinstance(current, str):
+            current = [current]
+        if user_input is not None:
+            data = {k: v for k, v in self.config_entry.data.items() if k != CONF_POWER_ENTITIES}
+            if user_input.get(CONF_POWER_ENTITIES):
+                data[CONF_POWER_ENTITIES] = user_input[CONF_POWER_ENTITIES]
+            # Data change reloads the entry (update listener)
+            self.hass.config_entries.async_update_entry(self.config_entry, data=data)
+            return self.async_create_entry(title="", data=dict(self.config_entry.options))
+        return self.async_show_form(step_id="power", data_schema=_power_schema(current))
 
     # ----- Pots (multi-pot: name + load cell per pot) --------------------- #
     async def async_step_pots(

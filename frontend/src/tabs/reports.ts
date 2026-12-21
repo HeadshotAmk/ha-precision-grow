@@ -1,4 +1,4 @@
-// Reports: the daily report arrives with the next step; cost and harvest live here.
+// Reports: cost and harvest. The daily report is planned, the note says so.
 
 import { html } from "lit";
 import type { Ctx, Tpl } from "../ctx";
@@ -8,10 +8,6 @@ export const REPORTS_HISTORY = ENERGY_HISTORY;
 
 export function reportsTab(c: Ctx): Tpl {
   const u = c.t.ui;
-  return html`
-    <section class="card wide soon">
-      <h2>${u.report_title}</h2>
-      <p class="muted">${u.report_soon}</p>
-    </section>
-    ${energyTab(c)}`;
+  return html`${energyTab(c)}
+    <p class="note wide">${u.report_soon}</p>`;
 }

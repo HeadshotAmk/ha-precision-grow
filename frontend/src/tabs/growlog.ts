@@ -8,6 +8,10 @@ export const PHASE_COLORS: Record<string, string> = {
   seedling: "#b2dfdb", clone: "#90caf9", veg: "#81c784", stretch: "#fff176", bulk: "#ffb74d", ripen: "#e57373", drying: "#a1887f",
 };
 
+function dayCount(c: Ctx, n: number): string {
+  return n === 1 ? c.t.one_day : `${c.number(n, 0)} ${c.t.days}`;
+}
+
 function dayStart(iso: string): number {
   return new Date(`${iso}T00:00:00`).getTime();
 }
@@ -37,7 +41,7 @@ function timeline(c: Ctx): Tpl {
         <span class="swatch" style="background:${PHASE_COLORS[p.phase!] ?? "#bdbdbd"}"></span>
         <span class="grow">${c.t.phases[p.phase!] ?? p.phase}</span>
         <span>${c.t.since} ${c.date(new Date(p.from).toISOString())}</span>
-        <span>${days(p.to - p.from)} d</span></li>`)}
+        <span>${dayCount(c, days(p.to - p.from))}</span></li>`)}
     </ul>`;
 }
 
@@ -46,7 +50,7 @@ function nextEvent(c: Ctx): Tpl {
   if (!st || st.state === "unknown" || st.state === "unavailable") return nothing;
   const n = st.attributes.in_days;
   const when = n == null ? "" : n <= 0 ? c.t.today : n === 1 ? c.t.ui.tomorrow : fill(c.t.in_days, { n });
-  return c.tile("next_training_event", c.t.next_event, { value: c.t.training[st.state] ?? st.state, sub: when });
+  return c.tile("next_training_event", c.t.ui.next_training, { value: c.t.training[st.state] ?? st.state, sub: when });
 }
 
 interface DiaryEntry {
@@ -54,7 +58,32 @@ interface DiaryEntry {
   comment?: string;
   thumb?: string | null;
   snapshot?: Record<string, number | string | null>;
-  events?: { ts?: string; type?: string; text: string }[];
+  events?: LogEvent[];
+}
+
+interface LogEvent { ts?: string; type?: string; text: string; key?: string; params?: Record<string, any> }
+
+/** Log event in the panel language; entries from older versions keep their English text. */
+function eventText(c: Ctx, e: LogEvent): string {
+  const tpl = e.key ? c.t.events[e.key] : undefined;
+  if (!tpl) return e.text;
+  const t = c.t;
+  const p = e.params ?? {};
+  const name = (v: unknown) => t.phases[v as string] ?? (v === "auto" ? t.ui.climate_mode_auto : t.climate_states[v as string]) ?? String(v ?? "");
+  const n = (v: unknown, d: number) => (typeof v === "number" ? c.number(v, d, d === 2) : "–");
+  const doses = ([["CalMag", p.calmag_ml], ["Micro", p.micro_ml], ["Bloom", p.bloom_ml]] as const)
+    .filter(([, v]) => v).map(([k, v]) => `${k} ${n(v, 1)}`).join(" · ");
+  const extra = [
+    e.key === "runoff" && p.volume_ml ? `${n(p.volume_ml, 0)} mL` : "",
+    e.key === "tank_fill" && doses ? `${doses} mL` : "",
+    e.key === "runoff" && !p.fresh ? t.ui.aged : "",
+    p.note ?? "",
+  ].filter(Boolean).join(", ");
+  return fill(tpl, {
+    from: name(p.from), to: name(p.to), shots: p.shots ?? "", ml: p.ml ?? "",
+    status: t.flush_states[p.status] ?? p.status ?? "", plant: c.plant(p.pot, p.name),
+    l: n(p.volume_l, 1), ec: n(p.ec, 2), ph: n(p.ph, 2),
+  }) + (extra ? ` (${extra})` : "");
 }
 
 function snapshotLine(c: Ctx, s: DiaryEntry["snapshot"]): string {
@@ -74,11 +103,11 @@ function diaryList(c: Ctx): Tpl {
   if (!entries.length) return html`<p class="muted">${c.t.no_entries}</p>`;
   return html`<div class="diary">
     ${entries.map((e) => html`<div class="entry">
-      ${e.thumb ? html`<img src=${e.thumb} alt="" loading="lazy">` : html`<div class="noimg"></div>`}
+      ${e.thumb ? html`<img src=${e.thumb} alt="" loading="lazy">` : nothing}
       <div>
         <div class="edate">${c.date(e.date)}</div>
         ${e.comment ? html`<div>${e.comment}</div>` : nothing}
-        ${(e.events ?? []).map((ev) => html`<div class="small">${ev.ts?.slice(11, 16) ?? ""} ${ev.text}</div>`)}
+        ${(e.events ?? []).map((ev) => html`<div class="ev"><span>${ev.ts?.slice(11, 16) ?? ""}</span><span>${eventText(c, ev)}</span></div>`)}
         <div class="muted small">${snapshotLine(c, e.snapshot)}</div>
       </div>
     </div>`)}
@@ -96,9 +125,9 @@ export function growLogTab(c: Ctx): Tpl {
     <div class="card">
       <h2>${t.phase_timeline}</h2>
       ${timeline(c)}
-      <div class="tiles" style="margin-top:12px">
+      <div class="tiles two">
         ${nextEvent(c)}
-        ${c.tile("flower_day", c.t.flower_day, { decimals: 0 })}
+        ${c.num("flower_day") !== null ? c.tile("flower_day", c.t.flower_day, { value: c.number(c.num("flower_day")!, 0) }) : nothing}
       </div>
     </div>
 

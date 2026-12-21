@@ -774,7 +774,7 @@ async def test_runoff_per_plant_without_own_load_cell(hass: HomeAssistant, tmp_p
     c = entry.runtime_data
     await c.async_refresh()
     assert [s["index"] for s in c.data["runoff_slots"]] == [1, 2, 3]
-    assert c.data["runoff_slots"][0]["name"] == "Pot 1"
+    assert c.data["runoff_slots"][0]["name"] == "Plant 1"  # unnamed pot = plant
     before = len(c.state.get("pot_state") or [])
     await hass.services.async_call(
         DOMAIN, "log_runoff", {"pot": 3, "ec": 2.4, "ph": 6.1, "volume_ml": 150}, blocking=True
@@ -782,9 +782,215 @@ async def test_runoff_per_plant_without_own_load_cell(hass: HomeAssistant, tmp_p
     await hass.async_block_till_done()
     log = c.state["runoff_log"]
     assert log[-1]["pot"] == 3 and log[-1]["pot_name"] == "Plant 3"
+    # the old default name keeps working in service calls
+    await hass.services.async_call(
+        DOMAIN, "log_runoff", {"pot": "Pot 1", "ec": 2.4, "ph": 6.1}, blocking=True
+    )
+    assert c.state["runoff_log"][-1]["pot"] == 1
     assert len(c.state.get("pot_state") or []) == before  # no phantom pot state
     from homeassistant.exceptions import ServiceValidationError
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             DOMAIN, "log_runoff", {"pot": 4, "ec": 2.0, "ph": 6.0}, blocking=True
         )
+
+
+# ------------------------------------------------ persistence, light, costs #
+
+def _stored(hass_storage, entry):
+    return next(
+        (v["data"] for k, v in hass_storage.items() if entry.entry_id in k and "data" in v), None
+    )
+
+
+async def test_cycle_changes_are_written_while_running(hass, freezer, hass_storage, tmp_path):
+    """Every 30 s cycle asks for a delayed write: it must happen, not be pushed back forever."""
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    await c.async_save_state()
+    c.state["energy_kwh"] = {"sensor.lamp": 1.5}  # changed by a cycle, no explicit save
+    for _ in range(24):  # 12 minutes
+        await _tick(hass, freezer, 30)
+    assert _stored(hass_storage, entry)["energy_kwh"] == {"sensor.lamp": 1.5}
+    # and again after an explicit save, which drops the scheduled write
+    await c.async_save_state()
+    c.state["energy_kwh"] = {"sensor.lamp": 2.5}
+    for _ in range(24):
+        await _tick(hass, freezer, 30)
+    assert _stored(hass_storage, entry)["energy_kwh"] == {"sensor.lamp": 2.5}
+
+
+async def test_reload_keeps_diary_snapshots(hass, freezer, tmp_path):
+    """Changing an option reloads the entry: days without a manual entry must survive."""
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    await c.async_save_state()
+    for day in ("2026-12-05", "2026-12-06", "2026-12-07"):
+        c.state["diary"][day] = {"date": day, "comment": "", "image": "", "snapshot": {"vpd": 1.1}}
+    await c.async_refresh()
+    days = set(c.state["diary"])
+    assert len(days) == 4
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data is not c
+    assert days <= set(entry.runtime_data.state["diary"])
+
+
+async def test_dli_sums_up_and_is_not_low_at_night(hass, freezer, tmp_path):
+    """DLI = light since lights-on; the total stays after lights-off."""
+    freezer.move_to(datetime(2026, 12, 8, 4, 59, tzinfo=dt_util.UTC))  # 05:59 Berlin
+    hass.states.async_set("sensor.par", "0")
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    _states(hass)
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="Light Grow",
+                            data=_base_data(media_path=str(tmp_path), sensor_ppfd="sensor.par"))
+    await _setup(hass, entry)
+    c = entry.runtime_data
+    await c.async_refresh()
+    photoperiod = c.effective_photoperiod(c.phase)
+    ppfd = 450.0
+    hass.states.async_set("sensor.par", str(ppfd))
+    await _tick(hass, freezer, 60)
+    for _ in range(12 * 5):  # 5 h in 5 min steps
+        freezer.tick(timedelta(minutes=5))
+        await c.async_refresh()
+    assert c.data["dli"] == pytest.approx(ppfd * 3600 * 5 / 1e6, rel=0.03)
+    assert c.data["dli_projected"] == pytest.approx(ppfd * 3600 * photoperiod / 1e6, rel=0.03)
+    assert c.data["dli_status"] == "optimal"
+    for _ in range(int((photoperiod - 5) * 12) + 6):
+        freezer.tick(timedelta(minutes=5))
+        await c.async_refresh()
+    hass.states.async_set("sensor.par", "0")
+    total = c.data["dli"]
+    for _ in range(12):  # 1 h dark
+        freezer.tick(timedelta(minutes=5))
+        await c.async_refresh()
+    assert c.data["light_on"] is False
+    assert c.data["dli"] == total > 0
+    assert c.data["dli_status"] == "optimal"
+    assert not any(a["key"].startswith("dli_") for a in c.data["alerts"])
+
+
+@pytest.mark.parametrize(
+    ("co2", "valve", "hour", "expected"),
+    [
+        (800, False, 12, None),    # no enrichment: a normal level is not a fault
+        (800, True, 12, "low"),
+        (800, True, 23, None),     # lights off
+        (1300, False, 12, "optimal"),
+        (1900, False, 23, "high"),
+    ],
+)
+async def test_co2_low_only_with_enrichment(hass, freezer, tmp_path, co2, valve, hour, expected):
+    freezer.move_to(datetime(2026, 12, 8, hour - 1, 0, tzinfo=dt_util.UTC))
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    _states(hass)
+    hass.states.async_set("sensor.co2", str(co2))
+    extra = {"sensor_co2": "sensor.co2"}
+    if valve:
+        extra["device_co2_valve"] = "switch.co2"
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="CO2 Grow",
+                            data=_base_data(media_path=str(tmp_path), **extra))
+    await _setup(hass, entry)
+    c = entry.runtime_data
+    await c.async_set_phase("stretch")
+    await hass.async_block_till_done()
+    assert c.data.get("co2_status") == expected
+    assert c.data["co2_enriched"] is valve
+
+
+async def _weigh(hass, freezer, c, weight, seconds=30):
+    hass.states.async_set(WEIGHT, str(weight))
+    freezer.tick(timedelta(seconds=seconds))
+    await c.async_refresh()
+
+
+async def test_transpiration_is_not_inflated_by_load_cell_noise(hass, freezer, tmp_path):
+    """120 g/h with +-2 g noise has to read about 120 g/h."""
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    c.state.update(last_weight=None, ema_transpiration=None)
+    rates = []
+    for i in range(240):  # 2 h in 30 s cycles, 1 g per cycle
+        noise = (0, 2, -1, -2, 1)[i % 5]
+        await _weigh(hass, freezer, c, 1900 - i + noise)
+        rates.append(c.data.get("transpiration_rate"))
+    assert rates[-1] == pytest.approx(120, abs=15)
+    assert all(r == pytest.approx(120, abs=30) for r in rates if r is not None)
+
+
+async def test_dripping_is_not_transpiration(hass, freezer, tmp_path):
+    """Weight lost while a shot drains must not show up as transpiration."""
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    c.state.update(last_weight=None, ema_transpiration=None)
+    weight = 1900.0
+    for _ in range(50):
+        weight -= 1.0  # 1 g per 30 s = 120 g/h
+        await _weigh(hass, freezer, c, weight)
+    before = c.data["transpiration_rate"]
+    assert before == pytest.approx(120, rel=0.05)
+    c._drain_pending = {"runtime_s": 60.0}  # shot over, runoff still dripping
+    for _ in range(6):
+        weight -= 20.0
+        await _weigh(hass, freezer, c, weight)
+    assert c.data["transpiration_rate"] == before
+    c._drain_pending = None
+    for _ in range(25):  # the next window starts after the dripping
+        weight -= 1.0
+        await _weigh(hass, freezer, c, weight)
+    assert c.data["transpiration_rate"] == pytest.approx(120, rel=0.05)
+
+
+async def test_options_flow_maps_power_meters(hass, tmp_path):
+    """Power sensors can be added and removed after the setup."""
+    _states(hass)
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="Power Grow",
+                            data=_base_data(media_path=str(tmp_path)))
+    await _setup(hass, entry)
+
+    async def submit(user_input):
+        r = await hass.config_entries.options.async_init(entry.entry_id)
+        assert "power" in r["menu_options"]
+        r = await hass.config_entries.options.async_configure(r["flow_id"], {"next_step_id": "power"})
+        assert r["step_id"] == "power"
+        r = await hass.config_entries.options.async_configure(r["flow_id"], user_input)
+        assert r["type"] == "create_entry"
+        await hass.async_block_till_done()
+        assert entry.state is ConfigEntryState.LOADED
+
+    await submit({"power_entities": ["sensor.lamp_power"]})
+    assert entry.data["power_entities"] == ["sensor.lamp_power"]
+    assert entry.data["sensor_weight"] == WEIGHT  # the rest stays
+    await submit({})
+    assert "power_entities" not in entry.data
+
+
+async def test_log_events_carry_translation_keys(hass, tmp_path):
+    _states(hass)
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="Log Grow",
+                            data=_base_data(media_path=str(tmp_path)))
+    await _setup(hass, entry)
+    c = entry.runtime_data
+    await hass.services.async_call(
+        DOMAIN, "log_tank_fill", {"volume_l": 20, "ec": 2.1, "ph": 5.9, "micro_ml": 21}, blocking=True
+    )
+    await c.async_set_climate_automation(True)
+    events = c.state["diary"][dt_util.now().date().isoformat()]["events"]
+    assert [e["key"] for e in events] == ["tank_fill", "climate_on"]
+    assert events[0]["params"]["ec"] == 2.1 and events[0]["text"].startswith("Tank fill")
+
+
+async def test_flush_recipe_volume_covers_all_plants(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "plant_count": 4})
+    c = await _start(hass, entry)
+    hass.states.async_set(WEIGHT, "1500")  # 500 g below field capacity
+    await c.async_refresh()
+    # 4 plants x (750 mL runoff + 500 mL refill) = 5 L
+    assert c.data["flush_recipe"]["mix"]["volume_l"] == 5.0

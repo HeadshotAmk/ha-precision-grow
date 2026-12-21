@@ -96,6 +96,8 @@ def _grow_payload(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
         "phase": phase,
         "targets": targets,
         "dli_target": [data.get("dli_target_min"), data.get("dli_target_max")],
+        "dli_projected": data.get("dli_projected"),
+        "co2_enriched": bool(data.get("co2_enriched")),
         "brightness_target": data.get("brightness_target"),
         "entities": entities,
         "start_date": entry.data.get("start_date"),
@@ -107,6 +109,7 @@ def _grow_payload(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             for key, value in entry.data.items()
             if key.startswith(("sensor_", "device_")) and isinstance(value, str) and value
         },
+        "power_mapped": bool(entry.data.get("power_entities")),
         "calibration": {
             key: coordinator.state.get(key)
             for key in ("field_capacity", "dry_weight", "res_dist_empty", "res_dist_full")

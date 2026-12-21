@@ -18,6 +18,9 @@ import { settingsTab } from "./tabs/settings";
 import type { Grow, History, HomeAssistant } from "./types";
 
 const REFRESH_MS = 5 * 60 * 1000;
+const HOUR_MS = 3600 * 1000;
+// The recorder keeps states for 10 days by default; longer charts start with statistics.
+const STATES_HOURS = 9 * 24;
 const STORAGE_GROW = "precision_grow_panel_grow";
 const STORAGE_TAB = "precision_grow_panel_tab";
 
@@ -61,6 +64,7 @@ class PrecisionGrowPanel extends LitElement {
   private _error: string | null = null;
   private _history: History = {};
   private _timer?: number;
+  private _shownTab?: HTMLElement;
 
   constructor() {
     super();
@@ -89,6 +93,13 @@ class PrecisionGrowPanel extends LitElement {
 
   protected updated(): void {
     this.toggleAttribute("dark", !!this.hass?.themes?.darkMode);
+    // Phones show four of eight tabs: bring the active one into view
+    const active = this.renderRoot.querySelector<HTMLElement>(".tabs button.active");
+    if (active && active !== this._shownTab) {
+      this._shownTab = active;
+      const bar = active.parentElement!;
+      bar.scrollLeft = active.offsetLeft - (bar.clientWidth - active.offsetWidth) / 2;
+    }
   }
 
   private get _t(): Strings {
@@ -130,21 +141,49 @@ class PrecisionGrowPanel extends LitElement {
     }
     const end = Date.now();
     try {
-      const parts = await Promise.all([...byHours.entries()].map(([hours, ids]) =>
-        this.hass.callWS<History>({
+      const parts = await Promise.all([...byHours.entries()].map(async ([hours, ids]) => {
+        const states = await this.hass.callWS<History>({
           type: "history/history_during_period",
-          start_time: new Date(end - hours * 3600 * 1000).toISOString(),
+          start_time: new Date(end - Math.min(hours, STATES_HOURS) * HOUR_MS).toISOString(),
           end_time: new Date(end).toISOString(),
           entity_ids: ids,
           minimal_response: true,
           no_attributes: true,
           significant_changes_only: false,
-        })));
+        });
+        return hours > STATES_HOURS ? this._withStatistics(states, ids, end - hours * HOUR_MS) : states;
+      }));
       this._history = Object.assign({}, ...parts);
     } catch {
       // history integration missing or recorder disabled: charts show their empty state
       this._history = {};
     }
+  }
+
+  /** Put the hourly long-term statistics in front of the recorded states. */
+  private async _withStatistics(states: History, ids: string[], start: number): Promise<History> {
+    let stats: Record<string, { start: number; mean?: number | null; state?: number | null }[]> = {};
+    try {
+      stats = await this.hass.callWS({
+        type: "recorder/statistics_during_period",
+        start_time: new Date(start).toISOString(),
+        statistic_ids: ids,
+        period: "hour",
+        types: ["mean", "state"],
+      });
+    } catch {
+      return states; // no recorder statistics: show what the states cover
+    }
+    const out: History = { ...states };
+    for (const id of ids) {
+      const known = states[id] ?? [];
+      const first = known.length ? known[0].lu : Infinity;
+      const older = (stats[id] ?? [])
+        .map((r) => ({ s: String(r.mean ?? r.state ?? ""), lu: r.start / 1000 }))
+        .filter((r) => r.s !== "" && r.lu < first);
+      out[id] = [...older, ...known];
+    }
+    return out;
   }
 
   private _select(ev: Event): void {
@@ -206,7 +245,7 @@ class PrecisionGrowPanel extends LitElement {
         </div>
         <div class="chips">
           ${mode ? html`<button class="chip" @click=${() => c.moreInfo("steering_mode")}>${t.modes[mode] ?? mode}</button>` : nothing}
-          ${pPhase ? html`<button class="chip" title=${u.p_desc[pPhase] ?? ""} @click=${() => c.moreInfo("p_phase")}>${t.p_phase} ${pPhase}</button>` : nothing}
+          ${pPhase ? html`<button class="chip" title=${u.p_desc[pPhase] ?? ""} @click=${() => c.moreInfo("p_phase")}>${pPhase} ${u.p_short[pPhase] ?? ""}</button>` : nothing}
           ${auto ? html`<button class="chip ${locked ? "critical" : auto.state === "on" ? "on" : ""}"
             @click=${() => c.goTab("irrigation")}><span class="led"></span>${locked ? u.locked : auto.state === "on" ? u.auto_on : u.auto_off}</button>` : nothing}
           ${alert ? html`<button class="chip ${alert.state}" @click=${() => c.moreInfo("alert_level")}>
@@ -228,21 +267,24 @@ class PrecisionGrowPanel extends LitElement {
     const night = now >= dp.off || now < dp.on;
     const planned = c.grow.history?.day?.planned_last_shot_at;
     const plannedMs = planned ? Date.parse(planned) : NaN;
+    const showPlan = !night && !isNaN(plannedMs) && plannedMs > dp.on && plannedMs < dp.off;
     return html`<div class="daystrip ${night ? "night" : ""}">
       <div class="dbar">
         ${dp.phases.map((p) => {
           const cur = !night && now >= p.start && now < p.end;
           return html`<div class="pseg ${p.end >= dp.off ? "last" : ""} ${cur ? "cur" : ""} ${p.future && !night ? "future" : ""} ${p.end <= now || night ? "past" : ""}"
             style="left:${pct(p.start)}%;width:calc(${pct(p.end) - pct(p.start)}% - ${p.end < dp.off ? 2 : 0}px)" title=${`${p.phase}: ${u.p_desc[p.phase]}`}>
-            <span>${p.phase}</span></div>`;
+            ${pct(p.end) - pct(p.start) > 6 ? html`<span>${p.phase}</span>` : nothing}</div>`;
         })}
+        ${showPlan ? html`<div class="plan" style="left:${pct(plannedMs)}%"></div>` : nothing}
         ${!night ? html`<div class="now" style="left:${pct(now)}%"><span>${u.now}</span></div>` : nothing}
       </div>
       <div class="times">
         <span>${u.lights_on} ${clock(dp.on)}</span>
-        ${!isNaN(plannedMs) ? html`<span class="mid">${u.last_shot} ${clock(plannedMs)}</span>` : nothing}
-        <span>${night ? `${u.night} · ` : ""}${u.lights_off} ${clock(dp.off)}</span>
+        ${night ? html`<span>${u.night}</span>` : nothing}
+        <span>${u.lights_off} ${clock(dp.off)}</span>
       </div>
+      ${showPlan ? html`<div class="planrow"><span style="left:clamp(84px, ${pct(plannedMs)}%, calc(100% - 84px))">${fill(u.planned_last, { time: clock(plannedMs) })}</span></div>` : nothing}
     </div>`;
   }
 
@@ -282,6 +324,8 @@ class PrecisionGrowPanel extends LitElement {
       --pg-s1: #257de0; --pg-s2: #f47230; --pg-s3: #00b894; --pg-s4: #f2a600; --pg-s5: #ee7fac; --pg-s6: #6a4ce2;
       --pg-good-area: color-mix(in srgb, var(--success-color, #43a047) 16%, transparent);
       --pg-radius: var(--ha-card-border-radius, 12px);
+      /* inset tiles: a light tint keeps secondary text readable in every theme */
+      --pg-inset: color-mix(in srgb, var(--secondary-background-color) 35%, var(--card-background-color));
       accent-color: var(--primary-color);
     }
     :host([dark]) {
@@ -314,6 +358,10 @@ class PrecisionGrowPanel extends LitElement {
     .content { container-type: inline-size; display: grid; gap: 12px; padding: 16px; max-width: 1360px; margin: 0 auto; box-sizing: border-box;
       grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); align-items: start; }
     .wide { grid-column: 1 / -1; }
+    /* two stacks of cards: short cards do not leave a hole next to a tall one */
+    .cols { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+    .col { display: grid; gap: 12px; min-width: 0; }
+    @container (min-width: 880px) { .cols { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .msg { padding: 24px 16px; color: var(--secondary-text-color); }
 
     /* status tag */
@@ -338,7 +386,8 @@ class PrecisionGrowPanel extends LitElement {
     .chip.warning { background: color-mix(in srgb, var(--warning-color, #ffa000) 22%, transparent);
       border-color: color-mix(in srgb, var(--warning-color, #ffa000) 60%, transparent); }
 
-    .daystrip { margin-top: 14px; }
+    .daystrip { margin-top: 26px; }
+    .daystrip.night { margin-top: 14px; }
     .dbar { position: relative; height: 26px; border-radius: 6px; background: var(--secondary-background-color); }
     .pseg { position: absolute; top: 0; bottom: 0; box-sizing: border-box;
       background: color-mix(in srgb, var(--primary-text-color) 9%, transparent); display: flex; align-items: center;
@@ -348,12 +397,15 @@ class PrecisionGrowPanel extends LitElement {
     .pseg.future { background: transparent; border: 1px dashed var(--divider-color); }
     .pseg.cur { background: color-mix(in srgb, var(--primary-color) 22%, transparent); color: var(--primary-text-color); font-weight: 500; }
     .now { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--primary-color); transform: translateX(-1px); }
-    .now span { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); font-size: 11px; color: var(--primary-color);
-      font-weight: 500; margin-top: 2px; white-space: nowrap; }
+    .now span { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); font-size: 11px; color: var(--primary-color);
+      font-weight: 500; margin-bottom: 1px; white-space: nowrap; }
+    .plan { position: absolute; top: 0; bottom: -5px; width: 0; border-left: 1px dashed var(--primary-text-color); }
     .daystrip.night .pseg { opacity: 0.6; }
     .times { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--secondary-text-color);
       margin-top: 6px; font-variant-numeric: tabular-nums; }
-    .times .mid { margin-left: auto; margin-right: auto; padding-top: 12px; }
+    .planrow { position: relative; height: 16px; margin-top: 2px; font-size: 12px; color: var(--primary-text-color);
+      font-variant-numeric: tabular-nums; }
+    .planrow span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
 
     /* cards */
     .card { background: var(--card-background-color); border-radius: var(--pg-radius);
@@ -365,8 +417,7 @@ class PrecisionGrowPanel extends LitElement {
     .muted { color: var(--secondary-text-color); font-size: 13px; line-height: 1.45; margin: 0 0 8px; }
     .empty { color: var(--secondary-text-color); font-size: 13px; line-height: 1.45; margin: 4px 0; padding: 12px;
       border: 1px dashed var(--divider-color); border-radius: 8px; }
-    .note { color: var(--secondary-text-color); font-size: 13px; margin: -4px 4px 0; }
-    .soon { border-style: dashed; background: transparent; box-shadow: none; }
+    .note { color: var(--secondary-text-color); font-size: 13px; margin: 0 4px; }
     .small { font-size: 12px; }
 
     /* to do */
@@ -393,40 +444,47 @@ class PrecisionGrowPanel extends LitElement {
     }
 
     /* overview: to do beside the readings on wide screens */
-    .ov { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+    .ov { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
     .ov .todo ul { display: block; }
     @container (min-width: 880px) {
       .ov:not(.calm) { grid-template-columns: minmax(300px, 1fr) minmax(0, 2fr); }
       .ov .ov-read { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-      .ov.calm .ov-read { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
     }
 
     /* readings: the care scale */
     .readings, .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 168px), 1fr)); gap: 8px; }
     .readings.wide { gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr)); }
-    .card .readings.steer { grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); }
-    @container (min-width: 880px) { .card .readings.steer { grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); } }
-    .readings.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .card .readings, .card .tiles { margin-bottom: 4px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr)); }
+    @container (min-width: 880px) {
+      .card .readings.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .readings.wide.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    @container (max-width: 520px) {
+      /* two per row: an odd last tile takes the full row */
+      .readings > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+    }
     .reading, .tile { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px; min-width: 0;
       padding: 12px 14px; border-radius: var(--pg-radius); background: var(--card-background-color);
       border: 1px solid var(--divider-color); cursor: pointer; transition: border-color 0.15s ease-out; }
-    .card .reading, .card .tile { background: var(--secondary-background-color); border-color: transparent; }
+    /* some themes give the inset surface (almost) the card colour: keep an outline */
+    .card .reading, .card .tile { background: var(--pg-inset);
+      border-color: color-mix(in srgb, var(--divider-color) 70%, transparent); }
     .reading:hover { border-color: var(--secondary-text-color); }
     .reading:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     .tile.static { cursor: default; }
-    .rhead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+    .rhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 8px; }
     .rlabel, .tlabel { font-size: 12px; color: var(--secondary-text-color); line-height: 1.3; }
     .rstate { font-size: 12px; color: var(--secondary-text-color); white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; }
     .rstate::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--success-color, #43a047); }
-    .reading.off .rstate { color: var(--primary-text-color); font-weight: 500; }
+    .reading.neutral .rstate::before { background: var(--disabled-text-color, #9e9e9e); }
+    .reading.off .rstate, .reading.warning .rstate { color: var(--primary-text-color); font-weight: 500; }
     .reading.off .rstate::before, .reading.warning .rstate::before { background: var(--warning-color, #ffa000); }
     .reading.critical .rstate::before { background: var(--error-color, #db4437); }
     .reading.critical { border-color: var(--error-color, #db4437); }
     .rval, .tval { font-size: 24px; line-height: 1.15; font-variant-numeric: tabular-nums; letter-spacing: -0.01em;
       overflow-wrap: anywhere; }
     .rval.txt { font-size: 17px; line-height: 1.3; }
-    .rval small { font-size: 13px; color: var(--secondary-text-color); margin-left: 4px; letter-spacing: 0; }
+    .rval small, .tval small { font-size: 13px; color: var(--secondary-text-color); margin-left: 4px; letter-spacing: 0; }
     .tval.small { font-size: 16px; }
     .rsub, .tsub { font-size: 12px; color: var(--secondary-text-color); line-height: 1.35; }
     .scale { position: relative; height: 6px; border-radius: 3px; margin: 4px 0 2px;
@@ -438,7 +496,7 @@ class PrecisionGrowPanel extends LitElement {
       background: color-mix(in srgb, var(--success-color, #43a047) 45%, transparent); }
     .scale .mark { position: absolute; top: -4px; width: 4px; height: 14px; border-radius: 2px; transform: translateX(-50%);
       background: var(--primary-text-color); box-shadow: 0 0 0 2px var(--card-background-color); }
-    .card .scale .mark { box-shadow: 0 0 0 2px var(--secondary-background-color); }
+    .card .scale .mark { box-shadow: 0 0 0 2px var(--pg-inset); }
     .reading.ok .mark { background: var(--success-color, #43a047); }
     .reading.off .mark, .reading.warning .mark { background: var(--warning-color, #ffa000); }
     .reading.critical .mark { background: var(--error-color, #db4437); }
@@ -449,7 +507,8 @@ class PrecisionGrowPanel extends LitElement {
     /* controls */
     .switches { display: grid; gap: 0; margin: -4px 0 12px; }
     .row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--divider-color); }
-    .row span:first-child { flex: 1; }
+    .row > span:first-child { flex: 1; }
+    .row small { display: block; font-size: 12px; color: var(--secondary-text-color); line-height: 1.35; margin-top: 1px; }
     .badge { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: var(--secondary-background-color); }
     .badge.critical { background: var(--error-color, #db4437); color: #fff; }
     .potsel { display: inline-flex; border: 1px solid var(--divider-color); border-radius: 8px; overflow: hidden; }
@@ -459,10 +518,16 @@ class PrecisionGrowPanel extends LitElement {
     .potsel button:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
     .tbl { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; font-variant-numeric: tabular-nums; }
     .tbl th { text-align: left; font-weight: 500; color: var(--secondary-text-color); padding: 6px 8px 6px 0; }
-    .tbl td { padding: 6px 8px 6px 0; border-top: 1px solid var(--divider-color); }
+    .tbl td { padding: 8px 8px 8px 0; border-top: 1px solid var(--divider-color); vertical-align: top; }
+    .tbl:first-child, h2 + .tbl { margin-top: 0; }
+    .tbl small { display: block; font-size: 11px; color: var(--secondary-text-color); }
+    .tbl td:first-child { white-space: nowrap; }
+    .tbl .off { font-weight: 500; }
+    .tbl .off small { color: var(--primary-text-color); font-weight: 400; }
+    .tbl .off small::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+      background: var(--warning-color, #ffa000); margin-right: 4px; vertical-align: 1px; }
+    .tbl + .muted { margin: 10px 0 0; }
 
-    .progress { height: 6px; border-radius: 3px; background: var(--secondary-background-color); margin: 0 0 12px; overflow: hidden; }
-    .progress div { height: 100%; background: var(--pg-s4); }
     form { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; align-items: end; }
     label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--secondary-text-color); }
     label.wide { grid-column: 1 / -1; }
@@ -471,9 +536,12 @@ class PrecisionGrowPanel extends LitElement {
     input, textarea { font: inherit; font-size: 15px; color: var(--primary-text-color);
       background: var(--secondary-background-color); border: 1px solid var(--divider-color);
       border-radius: 8px; padding: 8px 10px; box-sizing: border-box; width: 100%; }
+    input:not([type=checkbox]), select.input { height: 40px; }
     input:focus, textarea:focus, select.input:focus { outline: 2px solid var(--primary-color); outline-offset: -1px; border-color: transparent; }
     input:user-invalid { border-color: var(--error-color, #db4437); }
-    form button { font: inherit; cursor: pointer; padding: 9px 18px; border: none; border-radius: 8px;
+    .card .tiles.two { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 12px; }
+    .readings + .empty { margin-top: 12px; }
+    form button { font: inherit; cursor: pointer; height: 40px; padding: 0 18px; border: none; border-radius: 8px;
       background: var(--primary-color); color: var(--text-primary-color, #fff); justify-self: start; font-weight: 500; }
     form button:disabled { opacity: 0.5; cursor: default; }
     .bars { display: flex; flex-direction: column; gap: 6px; }
@@ -490,14 +558,21 @@ class PrecisionGrowPanel extends LitElement {
     .swatch { width: 10px; height: 10px; border-radius: 2px; }
     .timeline { display: flex; height: 14px; border-radius: 7px; overflow: hidden; margin-bottom: 8px; gap: 2px; }
     .timeline .seg { min-width: 2px; }
-    .diary { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); }
-    .entry { display: flex; gap: 10px; font-size: 14px; }
-    .entry img, .noimg { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; flex: none;
+    .diary { display: grid; gap: 20px 32px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); }
+    .entry { display: flex; gap: 12px; font-size: 14px; line-height: 1.45; }
+    .entry .ev { display: grid; grid-template-columns: 38px 1fr; font-size: 13px; font-variant-numeric: tabular-nums; }
+    .entry .ev span:first-child { color: var(--secondary-text-color); }
+    .entry img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; flex: none;
       background: var(--secondary-background-color); }
     .edate { font-weight: 500; }
-    .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; }
-    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
-    .hint { font-size: 11px; color: var(--secondary-text-color); }
+    .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 0 12px; }
+    /* label, input and hint share their rows across the grid: inputs line up under long labels */
+    .field { display: grid; grid-row: span 3; grid-template-rows: subgrid; gap: 4px; margin-bottom: 10px; }
+    .field label { display: contents; }
+    .field .ftext { font-size: 12px; color: var(--secondary-text-color); align-self: end; line-height: 1.3; }
+    .field.solo { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+    .field.solo label { display: flex; width: 100%; }
+    .hint { font-size: 12px; color: var(--secondary-text-color); line-height: 1.35; }
     .actions.isolated { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--divider-color); }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
     button.action { font: inherit; font-size: 14px; cursor: pointer; padding: 7px 14px; border-radius: 8px;
@@ -508,8 +583,8 @@ class PrecisionGrowPanel extends LitElement {
     button.action:disabled { opacity: 0.5; cursor: default; }
     select.input { font: inherit; font-size: 15px; color: var(--primary-text-color);
       background: var(--secondary-background-color); border: 1px solid var(--divider-color);
-      border-radius: 8px; padding: 8px; }
-    .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; margin: 6px 0; }
+      border-radius: 8px; padding: 8px; box-sizing: border-box; width: 100%; }
+    .kv { display: grid; grid-template-columns: fit-content(45%) 1fr; gap: 4px 12px; font-size: 13px; margin: 6px 0; }
     .kv span { color: var(--secondary-text-color); }
     .kv b { font-weight: 500; font-variant-numeric: tabular-nums; }
     .alert { padding: 8px 12px; border-radius: 8px; margin-top: 6px; font-size: 14px;

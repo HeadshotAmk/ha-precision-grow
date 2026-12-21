@@ -118,6 +118,7 @@ SENSORS: tuple[PGSensorDescription, ...] = (
             "target_min": (c.data or {}).get("dli_target_min"),
             "target_max": (c.data or {}).get("dli_target_max"),
             "percent_of_target": (c.data or {}).get("dli_pct"),
+            "projected": (c.data or {}).get("dli_projected"),
         },
     ),
     PGSensorDescription(

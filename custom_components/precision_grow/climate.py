@@ -4,7 +4,7 @@ One call of :func:`decide` per coordinator update (30 s) returns the wanted
 on/off state of every mapped climate device plus a reason, the status of the
 automation and the new memory (persisted by the coordinator).
 
-Rules (plan decisions, Dominic 2026-12):
+Rules (plan decisions, 2026-12):
 
 * Control target = band centre, the band is the dead band: a device switches
   on when the value leaves the band and off again at the centre (hysteresis),

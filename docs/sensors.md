@@ -20,9 +20,9 @@ device name + entity name (examples below use the `grow1` prefix).
 | `vpd` | kPa | room VPD |
 | `lvpd` | kPa | leaf VPD (leaf = air − offset) |
 | `vpd_status` | enum | optimal / high / low (air VPD vs phase target; leaf VPD is informational) |
-| `dli` | mol/m²/d | attributes: `target_min`, `target_max`, `percent_of_target` |
-| `dli_status` | enum | optimal / high / low |
-| `co2_status` | enum | optimal / high / low |
+| `dli` | mol/m²/d | light collected since lights-on, kept overnight; attributes: `target_min`, `target_max`, `percent_of_target`, `projected` (whole day at the average pace so far) |
+| `dli_status` | enum | optimal / high / low, judged on `projected` once a quarter of the light period is measured |
+| `co2_status` | enum | optimal / high / low; `low` only with a mapped CO₂ valve and lights on (the band is an enrichment target) |
 | `climate_status` | enum | climate automation: off / ok / heating / cooling / venting / dehumidifying / humidifying / night_cooling (warm at night, passive drop, no alert) / too_warm_no_cooling / too_cold_no_heater / too_humid_no_device / too_dry_no_device / humidifier_tank_empty / water_less / sensor_error. Attributes: `advice` (what it would do while off), `targets` (active and day/night bands, heater target and boost), `devices` (per device: state, desired, reason), `problems`, `water_less` |
 | `climate_temp_target` | °C | heater target now (band centre, + up to 2 °C on low VPD); attributes day/night bands, `night_drop` |
 | `climate_rh_target` | % | centre of the active RH band; attributes day/night bands |
@@ -32,8 +32,8 @@ device name + entity name (examples below use the `grow1` prefix).
 |---|---|---|
 | `dryback_pct` | % | relative: (W_peak − W) / (W_peak − W_dry), W_peak = weight after the last shot (needs FC + dry weight; else vs daily peak/trough) |
 | `dryback_status` | enum | the P3 band judges only the night dryback (measured right before the first shot): optimal / high (too dry) / low (too wet). Without a night value of the last or current light day: `day` (lights on) or `waiting` (night); the live day dryback never raises an alert |
-| `dryback_rate` | %/h | from the weight time series |
-| `transpiration_rate` | g/h | smoothed weight loss during the photoperiod |
+| `dryback_rate` | %/h | from the weight or VWC series, 10 min samples, runoff after a shot excluded |
+| `transpiration_rate` | g/h | smoothed weight loss per pot, 10 min samples, runoff after a shot excluded |
 | `weight` | g | load cell |
 | `p_phase` | enum | P0 lights-on until first shot · P1 ramp · P2 hold · P3 last shot until lights-on (state machine; time-based fallback without calibration) |
 | `shot_volume` | mL | next planned shot (P1 = 3 % of the substrate, P2 = measured dryback, 1–6 %) |

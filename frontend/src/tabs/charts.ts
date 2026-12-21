@@ -113,14 +113,14 @@ export function weightChart(c: Ctx, pot = 0, height = 240, perPot = false): Tpl 
   if (dp) {
     // previous light period and the nights around it (no phase times stored for yesterday)
     spans.push({ start: dp.off - DAY, end: dp.on, label: u.night, shade: 3 });
-    spans.push({ start: dp.on - DAY, end: dp.off - DAY, label: u.lights_on, shade: 0 });
+    spans.push({ start: dp.on - DAY, end: dp.off - DAY, label: u.dryback_day, shade: 0 });
     for (const p of dp.phases) spans.push({ start: p.start, end: p.end, label: p.phase, title: u.p_desc[p.phase], shade: p.phase === "P1" ? 1 : 0 });
     spans.push({ start: dp.off, end: dp.on + DAY, label: u.night, shade: 3 });
   }
 
   const markers: PlotMarker[] = (c.grow.history?.shots ?? []).map((s) => ({
     t: Date.parse(s.ts),
-    label: fill(u.shot_tip, { kind: s.kind?.toUpperCase?.() ?? "", ml: c.number(s.ml, 0) }),
+    label: `${u.shot_kinds[s.kind] ?? u.shot} ${c.number(s.ml, 0)} mL`,
   }));
 
   return html`<pg-plot .series=${series} .areas=${areas} .rules=${rules} .spans=${spans} .markers=${markers}
@@ -158,7 +158,7 @@ export function runoffDaysChart(c: Ctx): Tpl {
   const start = Math.min(pts[0][0], Date.now() - 14 * DAY);
   const end = pts[pts.length - 1][0] + DAY;
   return html`<pg-plot days zero .series=${[{
-    label: c.t.runoff_today, color: SERIES.s1, points: pts, kind: "bars",
+    label: u.runoff_day, color: SERIES.s1, points: pts, kind: "bars",
     inBand: (v: number) => !band || (v >= band[0] && v <= band[1]),
   }]} .areas=${band ? [{ label: c.t.target, points: [[start, band[0], band[1]], [end, band[0], band[1]]] }] : []}
     .start=${start} .end=${end} .height=${170} unit="%" .decimals=${1} .lang=${c.lang}></pg-plot>`;
