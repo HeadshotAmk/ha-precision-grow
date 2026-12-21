@@ -106,9 +106,89 @@ Manual install: copy `custom_components/precision_grow` into your `config/custom
    Change the sensor mapping later via **Reconfigure** on the integration entry.
 5. **Storage:** set the media base path (e.g. your Synology mount `/media/synology`).
 6. The **blueprints** are installed automatically on startup (see below); add the **dashboard**.
+7. **Calibrate each pot once** (Settings tab of the panel, details in [First run](#first-run-with-load-cells)):
+   empty pot on the scale → *Save empty pot*, enter *Substrate per pot, as bought*, plant,
+   water until runoff → *Pot is full*.
+8. **Alerts on your phone:** set *Push alerts to* to your phone (see [Alerts on your phone](#alerts-on-your-phone)).
+9. **Pump safety outside Home Assistant:** give the pump plug its own auto-off (see
+   [Pump safety](#pump-safety-outside-home-assistant)). Then turn on *Automatic irrigation*.
 
 See [docs/setup.md](docs/setup.md) for the full walkthrough and [docs/sensors.md](docs/sensors.md)
 for the complete entity reference.
+
+---
+
+## First run with load cells
+
+**Build.** Each scale carries the pot, its saucer and the pot feet. The saucer needs a drain
+hole: the runoff has to drip off *beside* the scale (into a tray or bucket). Runoff that stays on
+the scale hides when a pot is full and blocks *Full pot detection*. Keep the cable and the
+HX711 dry. With several plants on one pump, put the thirstiest and the most frugal plant on the
+scales; plants without a scale get the same water but are not watched.
+
+**Calibrate, once per pot and grow:**
+
+1. Put the **empty pot** with saucer and pot feet on its scale and press **Save empty pot**.
+2. Enter **Substrate per pot, as bought**: the coco brick and perlite *before* soaking, your share
+   for one pot (e.g. a 5 kg brick for 20 pots = 250 g, plus the perlite). Nothing has to be dried.
+   Empty pot + substrate is the dry weight; without the entry nothing is estimated and
+   *Automatic irrigation* waits.
+3. Plant, water until runoff, let it drip and press **Pot is full**.
+
+That is all. From then on *Full pot detection* (switch, default on) waters P1 until a shot no
+longer makes the pot heavier. That weight is the field capacity of the day; what it gained
+since the first one is the plant. Field capacity, dry weight and wilting limit follow the
+growing plant, also a net or clips pulling on it. After repotting, start again at step 1.
+
+**Plant work** (defoliating, lollipopping, training, taking plants out of the tent):
+
+- Press **Start plant work** first, **Plant work done** at the end. Irrigation pauses in between,
+  for all plants, also a running shot. Forgotten: it goes on 2 hours after the last movement
+  on the scales.
+- Best after the morning refill, when the pots are full. A long pause before the first shot of
+  the day lets the pots dry back too far.
+- Whatever the pots on the scales lost beyond normal drinking counts as plant, not as water.
+- Without the button a pot lifted off its scale pauses the irrigation as well, until 30 minutes
+  after the last pot is back. No decision is made while a scale moves.
+
+**Runoff bucket:** enter its size (*Runoff bucket*). The level is estimated from the runoff of
+the weighed pots and warns at 75 %; press **Runoff bucket emptied** after emptying it. Only a real
+sensor at the bucket (*Runoff bucket full*, mapped under Reconfigure) stops the pump.
+
+**When a scale fails:** an alert names the scale and the other scales go on steering. Without
+any scale for an hour, *Automatic irrigation* repeats yesterday's shots at 70 % while the lights
+are on, with an alert, until a scale is back.
+
+**ESPHome:** use the config from this repository. Since v0.12.0 the scales send the mean of
+30 s every 30 s; older configs sent a value only every 150 s, too slow for the weight after a shot.
+
+---
+
+## Pump safety outside Home Assistant
+
+The integration switches the pump off after every shot and has its own watchdog, but both run
+in Home Assistant. If Home Assistant hangs or restarts in the middle of a shot, only the pump
+plug itself can stop it. Set this once on the plug, e.g. a Shelly Plus Plug S (app or web
+interface):
+
+- **Auto off** after about 300 s. The longest regular shot (6 % of a 3 L pot) takes under 3
+  minutes; a longer run is never intended.
+- **Power on default / Action on power on: Off**, so the pump does not start by itself after a
+  power cut.
+
+Test it once with the hose in a bucket. Optionally let an external uptime monitor watch Home
+Assistant itself: a `rest_command` that calls the monitor's push URL every minute (keep the URL in
+`secrets.yaml`) alerts you when Home Assistant, its host or the internet at home is down.
+
+---
+
+## Alerts on your phone
+
+The simplest way is the **Home Assistant Companion app**: it registers a notify entity
+(`notify.<phone>`). Enter it in the integration options (Configure → General settings → **Push
+alerts to**). The messages go out through the app's push service, so they also reach you away
+from home without a VPN or open ports; only opening the dashboard needs access to Home
+Assistant. Telegram works as well, see below.
 
 ---
 
@@ -219,7 +299,7 @@ Replace the `grow1` prefix with your grow's slug.
 
 ---
 
-## Telegram alerts (no open ports)
+## Telegram alerts (alternative, no open ports)
 
 All Precision Grow alerts (irrigation safety, pump watchdog, setup/pump tests, CSV export,
 archive, comparisons — plus every blueprint notification) can be pushed to a Telegram bot.
