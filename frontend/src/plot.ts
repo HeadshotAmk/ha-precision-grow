@@ -44,6 +44,12 @@ const M = { l: 44, r: 10, t: 20, b: 22 };
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
 
+/** Decimals a tick step needs: 2.5 -> 1, 0.25 -> 2, 5 -> 0. */
+export function stepDecimals(step: number): number {
+  for (let d = 0; d < 3; d++) if (Math.abs(step * 10 ** d - Math.round(step * 10 ** d)) < 1e-6) return d;
+  return 3;
+}
+
 function niceStep(raw: number): number {
   const p = Math.pow(10, Math.floor(Math.log10(raw)));
   const f = raw / p;
@@ -121,7 +127,8 @@ export class PgPlot extends LitElement {
     if (!isFinite(lo)) return [0, 1, 0.5];
     if (hi - lo < 1e-6) { lo -= 1; hi += 1; }
     const pad = (hi - lo) * 0.08;
-    lo -= this.zero && lo >= 0 ? 0 : pad;
+    // quantities that are never negative keep an axis that starts at 0
+    lo = lo >= 0 ? Math.max(0, this.zero ? lo : lo - pad) : lo - pad;
     hi += pad;
     const step = niceStep((hi - lo) / 4);
     return [Math.floor(lo / step) * step, Math.ceil(hi / step) * step, step];
@@ -200,7 +207,7 @@ export class PgPlot extends LitElement {
 
     const yTicks: number[] = [];
     for (let v = ylo; v <= yhi + ystep / 2; v += ystep) yTicks.push(v);
-    const yDec = ystep < 0.1 ? 2 : ystep < 1 ? 1 : 0;
+    const yDec = stepDecimals(ystep);
 
     const spans = this.spans.map((s) => {
       const x0 = Math.max(M.l, x(s.start));
@@ -319,7 +326,7 @@ export class PgPlot extends LitElement {
   static styles = css`
     :host { display: block; position: relative; min-width: 0; }
     svg { display: block; touch-action: pan-y; overflow: visible; font-family: inherit; }
-    .readout { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; min-height: 20px;
+    .readout { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; min-height: 20px;
       font-size: 12px; color: var(--secondary-text-color); margin-bottom: 6px; }
     .readout b { color: var(--primary-text-color); font-weight: 500; font-variant-numeric: tabular-nums; margin-left: 4px; }
     .when { color: var(--primary-text-color); font-variant-numeric: tabular-nums; min-width: 0; }

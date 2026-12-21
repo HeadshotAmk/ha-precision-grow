@@ -5,7 +5,7 @@ import { html, nothing, type TemplateResult } from "lit";
 import "../confirm-button";
 import { pressButton, type Ctx, type Tpl } from "../ctx";
 import { alertText, fill, type Alert } from "../i18n";
-import { climateNeedsAttention } from "./climate";
+import { climateNeedsAttention, climateStatusText } from "./climate";
 
 type Severity = "critical" | "warning" | "info";
 
@@ -15,6 +15,8 @@ interface Todo {
   why?: string;
   action?: Tpl;
   covers?: string[];
+  /** The automation already works on it: shown apart, not counted as a task. */
+  auto?: boolean;
 }
 
 const RANK: Record<Severity, number> = { critical: 0, warning: 1, info: 2 };
@@ -117,9 +119,26 @@ export function todos(c: Ctx): Todo[] {
   for (const a of alerts) {
     if (a.key && covered.has(a.key)) continue;
     out.push({ severity: a.severity === "critical" ? "critical" : a.severity === "warning" ? "warning" : "info",
-      title: alertText(t, a) });
+      title: alertText(t, a), ...explain(c, a.key ?? "") });
   }
   return out.sort((a, b) => RANK[a.severity] - RANK[b.severity]);
+}
+
+/** Why an alert matters: what the automation does about it, or what to do by hand. */
+function explain(c: Ctx, key: string): { why?: string; auto?: boolean } {
+  const t = c.t;
+  const u = t.ui;
+  const steering = c.state("auto_irrigation")?.state === "on" && c.state("irrigation_locked")?.state !== "on";
+  if (key === "vpd_high" || key === "vpd_low") {
+    const st = c.state("climate_status")?.state;
+    if (st && st !== "off" && !climateNeedsAttention(c)) {
+      return { auto: true, why: `${u.climate_auto}: ${climateStatusText(c)}` };
+    }
+  }
+  if (steering && (key === "dryback_high" || key === "dryback_low")) return { auto: true, why: u.why_dryback_auto };
+  if (steering && key === "substrate_wet") return { auto: true };
+  if (key === "root_zone_wet") return { auto: steering, why: u.why_root_zone_wet };
+  return { why: u.why[key] };
 }
 
 export function todoList(c: Ctx): Tpl {
@@ -130,17 +149,25 @@ export function todoList(c: Ctx): Tpl {
       <span class="sev ok"></span><span>${u.todo_none}</span>
     </section>`;
   }
+  const mine = items.filter((i) => !i.auto);
+  const auto = items.filter((i) => i.auto);
   return html`<section class="card todo" aria-label=${u.todo}>
-    <h2>${u.todo} <span class="count">${items.length}</span></h2>
-    <ul>
-      ${items.map((i) => html`<li class=${i.severity}>
-        <span class="sev ${i.severity}" aria-hidden="true"></span>
-        <div class="what">
-          <div class="ttl">${i.title}</div>
-          ${i.why ? html`<div class="why">${i.why}</div>` : nothing}
-        </div>
-        ${i.action ? html`<div class="do">${i.action}</div>` : nothing}
-      </li>`)}
-    </ul>
+    ${mine.length
+      ? html`<h2>${u.todo} <span class="count">${mine.length}</span></h2>${rows(mine)}`
+      : html`<h2><span class="sev ok"></span>${u.todo_none}</h2>`}
+    ${auto.length ? html`<h3>${u.todo_auto}</h3>${rows(auto)}` : nothing}
   </section>`;
+}
+
+function rows(items: Todo[]): TemplateResult {
+  return html`<ul>
+    ${items.map((i) => html`<li class=${i.severity}>
+      <span class="sev ${i.auto ? "info" : i.severity}" aria-hidden="true"></span>
+      <div class="what">
+        <div class="ttl">${i.title}</div>
+        ${i.why ? html`<div class="why">${i.why}</div>` : nothing}
+      </div>
+      ${i.action ? html`<div class="do">${i.action}</div>` : nothing}
+    </li>`)}
+  </ul>`;
 }

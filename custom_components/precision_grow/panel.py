@@ -109,6 +109,7 @@ def _grow_payload(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             for key, value in entry.data.items()
             if key.startswith(("sensor_", "device_")) and isinstance(value, str) and value
         },
+        "power_mapped": bool(entry.data.get("power_entities")),
         "calibration": {
             key: coordinator.state.get(key)
             for key in ("field_capacity", "dry_weight", "res_dist_empty", "res_dist_full")

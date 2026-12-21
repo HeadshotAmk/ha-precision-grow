@@ -8,7 +8,8 @@
 # CUSTOMIZE:
 #   All entities use the "grow1" prefix. Replace "grow1" with the
 #   slug of your grow (find/replace). Check the real entity IDs under
-#   Developer Tools → States (object ID = device + entity name).
+#   Developer Tools → States (object ID = device + entity name). With German as
+#   the server language new grows get German names and IDs.
 # ---------------------------------------------------------------------------
 title: Precision Grow
 views:

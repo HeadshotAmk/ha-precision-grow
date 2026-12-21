@@ -2,6 +2,7 @@ import { html, nothing } from "lit";
 import type { Series } from "../chart";
 import "../confirm-button";
 import { numberField, pressButton, type Ctx, type Status, type Tpl } from "../ctx";
+import { fill } from "../i18n";
 import { chartRange } from "./common";
 import { SERIES } from "./charts";
 import { itemText, type MixResult } from "./mix-calculator";
@@ -71,13 +72,15 @@ function flushCard(c: Ctx): Tpl {
     ${rec.target_ec != null ? html`
       <h3>${t.flush_recipe}</h3>
       <div class="kv">
-        <span>${t.target_ec}</span><b>${c.number(rec.target_ec, 2)} mS/cm (${t.feed} ${rec.feed_ec != null ? c.number(rec.feed_ec, 2) : "–"} − ${c.number(0.5, 1)})</b>
-        <span>pH</span><b>${rec.ph_band?.[0]}–${rec.ph_band?.[1]}</b>
+        <span>${t.target_ec}</span><b>${c.number(rec.target_ec, 2, true)} mS/cm (${t.feed} ${rec.feed_ec != null ? c.number(rec.feed_ec, 2, true) : "–"} − ${c.number(0.5, 1)})</b>
+        <span>pH</span><b>${rec.ph_band ? `${c.number(rec.ph_band[0], 1, true)}–${c.number(rec.ph_band[1], 1, true)}` : "–"}</b>
         <span>${t.flush_runoff_target}</span><b>${rec.runoff_target_pct} % = ${c.number(rec.runoff_target_ml ?? 0, 0)} mL</b>
-        ${rec.mix ? html`<span>${c.number(rec.mix.volume_l, 1)} L</span>
+        ${rec.mix ? html`<span>${t.flush_need}</span>
+          <b>${fill(t.flush_need_value, { l: c.number(rec.mix.volume_l, 1), n: c.grow.runoff_slots?.length ?? 1 })}</b>
+          <span>${t.flush_mix}</span>
           <b>CalMag ${c.number(rec.mix.calmag_ml)} · Micro ${c.number(rec.mix.micro_ml)} · Bloom ${c.number(rec.mix.bloom_ml)} mL</b>` : nothing}
       </div>
-      ${(rec.notes ?? []).map((n: any) => html`<p class="muted">${itemText(t, n)}</p>`)}` : nothing}
+      ${(rec.notes ?? []).filter((n: any) => n.key !== "flush_ph").map((n: any) => html`<p class="muted">${itemText(t, n, c.lang)}</p>`)}` : nothing}
     <div class="fields">${numberField(c, "saucer_volume_ml", t.saucer_volume)}</div>
   </div>`;
 }
@@ -89,17 +92,26 @@ export function nutrientsTab(c: Ctx): Tpl {
     { label: t.ph, unit: "", color: SERIES.s2, points: c.points("ph"), decimals: 2 },
   ];
   const [start, end] = chartRange(feed, 24 * 7);
+  // targets of the calculator: EC of the next fill, pH band of the last mixing step
+  const ecTarget = c.num("mix_target_ec");
+  const ph = ((c.state("mix_micro_ml")?.attributes.order ?? []) as { key: string; params?: Record<string, number> }[])
+    .find((o) => o.key === "adjust_ph")?.params;
   return html`
+    <div class="cols wide"><div class="col">
     <div class="card">
       <h2>${t.feed}</h2>
-      <div class="tiles">
-        ${c.tile("ec", t.ec, { decimals: 2 })}
-        ${c.tile("ph", t.ph, { decimals: 2 })}
+      <div class="readings">
+        ${c.reading({ key: "ec", label: t.ec, value: c.num("ec"), decimals: 2,
+          sub: ecTarget ? `${t.target} ${c.number(ecTarget, 2, true)}` : undefined })}
+        ${c.reading({ key: "ph", label: t.ph, value: c.num("ph"), decimals: 2, unit: "",
+          band: ph?.low != null && ph?.high != null ? [ph.low, ph.high] : null })}
       </div>
       <h3>${t.chart_feed}</h3>
       <pg-chart .series=${feed} .start=${start} .end=${end} .lang=${c.lang} no-data=${t.no_data}></pg-chart>
     </div>
 
+    ${flushCard(c)}
+    </div><div class="col">
     ${calculatorCard(c)}
-    ${flushCard(c)}`;
+    </div></div>`;
 }

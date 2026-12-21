@@ -2,21 +2,18 @@
 // the last runoff and the runoff log form.
 
 import { html, nothing } from "lit";
-import { formValues, toNumber, type Ctx, type Status, type Tpl } from "../ctx";
+import { bandPos, formValues, toNumber, type Ctx, type Tpl } from "../ctx";
 import { fill } from "../i18n";
 import type { PlotArea, PlotSeries } from "../plot";
+import type { RunoffLog } from "../types";
 import "../plot";
 import { POT_COLORS, SERIES } from "./charts";
 import { onSubmit } from "./common";
-import { substrateReading } from "./overview";
+import { runoffEcBand, substrateReading } from "./overview";
 
 export const ROOTZONE_HISTORY: Record<string, number> = { ec: 24 * 14, ph: 24 * 14, substrate_ec_estimate: 24 * 14 };
 
 const DAY = 24 * 3600 * 1000;
-
-const REC_STATUS: Record<string, Status> = {
-  keep_ec: "ok", increase_ec: "warning", reduce_ec: "warning", flush: "critical", check_roots: "critical",
-};
 
 function window(c: Ctx): [number, number] {
   const end = Date.now();
@@ -40,7 +37,7 @@ function potSeries(c: Ctx, field: "runoff_ec" | "runoff_ph"): PlotSeries[] {
   const byPot = new Map<number, { name: string; pts: [number, number][] }>();
   for (const l of logs) {
     if (l[field] == null) continue;
-    const e = byPot.get(l.pot) ?? { name: l.pot_name, pts: [] };
+    const e = byPot.get(l.pot) ?? { name: c.plant(l.pot, l.pot_name), pts: [] };
     e.pts.push([Date.parse(l.ts), l[field]]);
     byPot.set(l.pot, e);
   }
@@ -57,9 +54,15 @@ function ecChart(c: Ctx): Tpl {
   if (!runoff.length) return html`<p class="empty">${u.missing_runoff_chart}</p>`;
   const series: PlotSeries[] = [feedSeries(c, "ec", u.feed_ec), ...runoff,
     { label: u.substrate_est, color: SERIES.s6, points: c.points("substrate_ec_estimate"), kind: "step", dashed: true }];
-  const ref = c.state("substrate_ec_estimate")?.attributes.athena_reference_band;
-  const areas: PlotArea[] = Array.isArray(ref)
-    ? [{ label: `${u.substrate_est} ${c.t.target}`, points: [[start, ref[0], ref[1]], [end, ref[0], ref[1]]] }] : [];
+  // runoff target = phase ratio x feed EC, so it steps with every tank fill
+  const fills = (c.grow.history?.tank_log ?? []).filter((f) => f.ec != null);
+  const points: [number, number, number][] = [];
+  fills.forEach((f, i) => {
+    const band = runoffEcBand(c, f.ec);
+    const to = i + 1 < fills.length ? Date.parse(fills[i + 1].ts) : end;
+    if (band && to > start) points.push([Math.max(start, Date.parse(f.ts)), ...band], [to, ...band]);
+  });
+  const areas: PlotArea[] = points.length ? [{ label: u.runoff_ec_target, points }] : [];
   return html`<pg-plot .series=${series} .areas=${areas} .start=${start} .end=${end} days
     .height=${220} unit="mS/cm" .decimals=${2} .lang=${c.lang}></pg-plot>`;
 }
@@ -76,23 +79,34 @@ function phChart(c: Ctx): Tpl {
     .start=${start} .end=${end} days .height=${200} unit="" .decimals=${2} .lang=${c.lang}></pg-plot>`;
 }
 
+/** Newest runoff log of every plant, each value with its direction when it is off. */
 function lastRunoff(c: Ctx): Tpl {
-  const t = c.t;
-  const st = c.state("nutrient_recommendation");
-  const a = st?.attributes ?? {};
-  if (!st || a.runoff_ec == null) return html`<p class="empty">${t.ui.missing_runoff_log}. ${t.ui.todo_runoff_why}</p>`;
-  const rec = st.state;
-  return html`
-    <div class="readings">
-      ${c.reading({ key: "nutrient_recommendation", label: t.recommendation, text: t.recommendations[rec] ?? rec,
-        status: REC_STATUS[rec], sub: c.date(a.ts) })}
-      ${c.reading({ label: t.runoff_ec, value: a.runoff_ec, decimals: 2, unit: "",
-        sub: `${t.target_ec} ${c.number(a.target_ec, 2)}` })}
-      ${c.reading({ label: t.runoff_ph, value: a.runoff_ph, decimals: 2, unit: "",
-        sub: `${t.trend}: ${t.trends[a.ph_trend] ?? a.ph_trend ?? "–"}` })}
-      ${c.reading({ label: t.ec_vs_feed, text: t.trends[a.ec_trend] ?? a.ec_trend ?? "–" })}
-    </div>
-    ${a.note ? html`<p class="muted">${t.note}: ${a.note}</p>` : nothing}`;
+  const u = c.t.ui;
+  const latest = new Map<number, RunoffLog>();
+  for (const l of c.grow.history?.runoff_log ?? []) if (l.runoff_ec != null) latest.set(l.pot, l);
+  if (!latest.size) return html`<p class="empty">${u.missing_runoff_log}. ${u.todo_runoff_why}</p>`;
+  const rows = [...latest.values()].sort((a, b) => a.pot - b.pot);
+  const ratioBand = c.state("ec_ratio")?.attributes.target_band as [number, number] | undefined;
+  const phBand = c.state("runoff_ph_delta")?.attributes.runoff_ph_target as [number, number] | undefined;
+  const cell = (v: number | null, dec: number, band: [number, number] | undefined, unit = "") => {
+    const pos = bandPos(v, band ?? null);
+    const off = pos === "above" ? u.above : pos === "below" ? u.below : "";
+    return html`<td class=${off ? "off" : ""}>${v == null ? "–" : `${c.number(v, dec, true)}${unit}`}
+      ${off ? html`<small>${off}</small>` : nothing}</td>`;
+  };
+  return html`<table class="tbl">
+    <thead><tr><th>${u.plant}</th><th>${u.measured_on}</th><th>EC</th><th>${u.times_feed}</th><th>pH</th><th>mL</th></tr></thead>
+    <tbody>${rows.map((l) => html`<tr>
+      <td>${c.plant(l.pot, l.pot_name)}</td>
+      <td>${c.shortDate(l.ts)}${l.fresh ? nothing : html`<small>${u.aged}</small>`}</td>
+      ${cell(l.runoff_ec, 2, undefined)}
+      ${cell(l.ec_ratio, 1, ratioBand, " ×")}
+      ${cell(l.runoff_ph, 2, phBand)}
+      <td>${l.volume_ml == null ? "–" : c.number(l.volume_ml, 0)}</td></tr>`)}</tbody>
+  </table>
+  ${ratioBand && phBand ? html`<p class="muted">${fill(u.runoff_targets, {
+    r: `${c.number(ratioBand[0], 1, true)}–${c.number(ratioBand[1], 1, true)}`,
+    p: `${c.number(phBand[0], 1, true)}–${c.number(phBand[1], 1, true)}` })}</p>` : nothing}`;
 }
 
 function logForm(c: Ctx): Tpl {
@@ -115,7 +129,7 @@ function logForm(c: Ctx): Tpl {
   });
   return html`<form @submit=${submit}>
     ${slots.length > 1 ? html`<label>${t.ui.pot}<select class="input" name="pot">
-      ${slots.map((p) => html`<option value=${p.index}>${p.name}</option>`)}</select></label>` : nothing}
+      ${slots.map((p) => html`<option value=${p.index}>${c.plant(p.index, p.name)}</option>`)}</select></label>` : nothing}
     <label>${t.runoff_ec}<input name="runoff_ec" inputmode="decimal" required pattern="[0-9]+([.,][0-9]+)?"></label>
     <label>${t.runoff_ph}<input name="runoff_ph" inputmode="decimal" required pattern="[0-9]+([.,][0-9]+)?"></label>
     <label>${t.volume_ml}<input name="volume_ml" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?"></label>
@@ -141,9 +155,10 @@ export function rootzoneTab(c: Ctx): Tpl {
         band: Array.isArray(ratioBand) ? [ratioBand[0], ratioBand[1]] : null,
         missing: ratio === null ? { title: u.missing_runoff_log, hint: u.missing_runoff_log_hint } : null })}
       ${c.reading({ key: "runoff_ph_delta", label: u.ph_delta, value: c.num("runoff_ph_delta"), decimals: 2, unit: "",
+        sub: u.ph_delta_sub, signed: true,
         status: c.state("runoff_ph_status")?.state === "too_wet" ? "warning" : undefined,
         missing: c.num("runoff_ph_delta") === null ? { title: u.missing_runoff_log, hint: u.missing_runoff_log_hint } : null })}
-      ${c.reading({ key: "days_without_runoff", label: u.days_no_runoff, value: noRunoff, decimals: 0, unit: "",
+      ${c.reading({ key: "days_without_runoff", label: u.days_no_runoff, value: noRunoff, decimals: 0, unit: "", sub: u.days_no_runoff_sub,
         status: noRunoff !== null && noRunoff >= 2 ? "warning" : undefined })}
       ${c.reading({ key: "steering_bias", label: u.bias,
         text: bias ? (bias === "neutral" ? u.neutral : t.modes[bias] ?? bias) : undefined })}

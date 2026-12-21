@@ -27,11 +27,14 @@ export interface Grow {
   phase: string;
   targets: Record<string, number | [number, number]>;
   dli_target: [number | null, number | null];
+  dli_projected?: number | null;
+  co2_enriched?: boolean;
   brightness_target: number | null;
   entities: Record<string, string>;
   start_date?: string | null;
   phase_timeline?: { phase: string; date: string }[];
   sources?: Record<string, string>;
+  power_mapped?: boolean;
   calibration?: Record<string, number | null>;
   saturation_weight?: number | null;
   pots?: PotInfo[];

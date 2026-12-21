@@ -167,6 +167,7 @@ _LOGGER = logging.getLogger(__name__)
 
 UPDATE_INTERVAL_SECONDS = 30
 STORAGE_VERSION = 1
+RATE_WINDOW_MIN = 10.0  # own: minutes between two transpiration/dryback rate samples
 STATE_SAVE_DEBOUNCE = 300  # seconds; debounced disk write for per-cycle mutations
 
 SHOT_LOG_MAX = 300        # own: keep the last 300 shots (~2 weeks) in the state store
@@ -2459,6 +2460,36 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             out["light_remaining_min"] = (24 * 60) - elapsed  # until next lights-on
         return out
 
+    def _shot_settling(self) -> bool:
+        """Pump running or runoff still dripping: weight changes are not transpiration."""
+        return self._pump_on_since is not None or self._drain_pending is not None
+
+    def _drying_rate(self, value: float, last_key: str, ts_key: str, ema_key: str) -> float | None:
+        """Smoothed loss per hour of a value that dries down (None before the first sample).
+
+        Sampled every RATE_WINDOW_MIN minutes. Between two 30 s cycles a pot loses
+        about 1 g, less than the noise of a load cell; with gains cut off to 0 that
+        noise adds up to a rate far too high.
+        """
+        now = dt_util.utcnow()
+        prev = self.state.get(ema_key)
+        last = self.state.get(last_key)
+        try:
+            minutes = (now - datetime.fromisoformat(self.state[ts_key])).total_seconds() / 60.0
+        except (KeyError, TypeError, ValueError):
+            minutes = None
+        settling = self._shot_settling()
+        if last is not None and minutes is not None and not settling and 0 <= minutes < RATE_WINDOW_MIN:
+            return prev
+        self.state[last_key] = value
+        self.state[ts_key] = now.isoformat()
+        if settling or last is None or minutes is None or not 0 < minutes <= 60:
+            return prev  # shot, first sample, gap or restart: only a new start point
+        rate = max(0.0, (last - value) / (minutes / 60.0))  # gains = watering by hand
+        ema = rate if prev is None else 0.3 * rate + 0.7 * prev
+        self.state[ema_key] = ema
+        return ema
+
     def _update_transpiration(
         self,
         weight: float,
@@ -2469,27 +2500,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         trough: float | None,
     ) -> None:
         """Transpiration (g/h) + dryback rate (%/h) from weight change."""
-        now = dt_util.utcnow()
-        last_ts = self.state.get("last_weight_ts")
-        last_w = self.state.get("last_weight")
-        self.state["last_weight"] = weight
-        self.state["last_weight_ts"] = now.isoformat()
-        if last_ts is None or last_w is None:
+        ema = self._drying_rate(weight, "last_weight", "last_weight_ts", "ema_transpiration")
+        if ema is None:
             return
-        dt_h = (now - datetime.fromisoformat(last_ts)).total_seconds() / 3600
-        if dt_h <= 0 or dt_h > 1:  # Lücke/Neustart ignorieren
-            return
-        prev = self.state.get("ema_transpiration")
-        if self._shot_settling():
-            if prev is None:
-                return
-            ema = prev  # water coming in and dripping out: keep the last rate
-        else:
-            rate = (last_w - weight) / dt_h  # >0 = weight loss (transpiration)
-            rate = max(0.0, rate)            # negative values = irrigation -> 0
-            # EMA-Glättung
-            ema = rate if prev is None else 0.3 * rate + 0.7 * prev
-        self.state["ema_transpiration"] = ema
         data["transpiration_rate"] = round(ema, 1)
 
         # Dryback-Rate %/h relativ zur Spanne
@@ -2501,37 +2514,23 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if span and data.get("dryback_source") != "vwc":
             data["dryback_rate"] = round(ema / span * 100.0, 2)
 
-    def _shot_settling(self) -> bool:
-        """Pump running or runoff still dripping: weight changes are not transpiration."""
-        return self._pump_on_since is not None or self._drain_pending is not None
-
     def _update_vwc_rate(self, vwc: float, peak: float, data: dict[str, Any]) -> None:
-        """VWC dryback rate (% of the peak per hour, like the dryback), EMA-smoothed."""
-        now = dt_util.utcnow()
-        last_ts = self.state.get("last_vwc_ts")
-        last_v = self.state.get("last_vwc")
-        self.state["last_vwc"] = vwc
-        self.state["last_vwc_ts"] = now.isoformat()
-        if last_ts is None or last_v is None:
-            return
-        dt_h = (now - datetime.fromisoformat(last_ts)).total_seconds() / 3600
-        if dt_h <= 0 or dt_h > 1:  # gap/restart -> ignore
-            return
-        prev = self.state.get("ema_vwc_rate")
-        if self._shot_settling():
-            if prev is not None:
-                data["dryback_rate"] = round(prev, 2)
-            return
-        if peak <= 0:
-            return
-        rate = max(0.0, (last_v - vwc) / peak * 100.0 / dt_h)  # >0 = drying down
-        ema = rate if prev is None else 0.3 * rate + 0.7 * prev
-        self.state["ema_vwc_rate"] = ema
-        data["dryback_rate"] = round(ema, 2)
+        """VWC dryback rate (% of the peak per hour, like the dryback)."""
+        ema = self._drying_rate(vwc, "last_vwc", "last_vwc_ts", "ema_vwc_rate")
+        if ema is not None and peak > 0:
+            data["dryback_rate"] = round(ema / peak * 100.0, 2)
 
     # ------------------------------------------------------------------ #
     # Energy integration
     # ------------------------------------------------------------------ #
+    def _energy_days(self) -> int:
+        """Days with power metering (at least 1)."""
+        try:
+            since = date.fromisoformat(str(self.state.get("energy_since")))
+        except ValueError:
+            return max(1, self._day_total())
+        return max(1, (dt_util.now().date() - since).days + 1)
+
     def _accumulate_energy(self) -> None:
         power_entities = self.entry.data.get(CONF_POWER_ENTITIES) or []
         if isinstance(power_entities, str):
@@ -2544,6 +2543,12 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if dt_hours <= 0 or dt_hours > 1:  # Lücke ignorieren (Neustart etc.)
             return
+        if power_entities and not self.state.get("energy_since"):
+            # Meters mapped later: the cost per day counts from here. Grows that
+            # already have consumption were measured from the start.
+            self.state["energy_since"] = (
+                self.entry.data.get(CONF_START_DATE) if self.state["energy_kwh"] else None
+            ) or dt_util.now().date().isoformat()
         for ent in power_entities:
             st = self.hass.states.get(ent)
             if st is None or st.state in ("unknown", "unavailable", ""):
@@ -2790,8 +2795,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         price = float(self._opt(CONF_POWER_PRICE, DEFAULT_POWER_PRICE))
         data["energy_total_kwh"] = round(total_kwh, 3)
         data["energy_cost_eur"] = round(total_kwh * price, 2)
-        days = max(1, data["day_total"])
-        data["daily_cost_eur"] = round(total_kwh * price / days, 2)
+        data["daily_cost_eur"] = round(total_kwh * price / self._energy_days(), 2)
         data["energy_by_device"] = {
             k: round(v, 3) for k, v in self.state["energy_kwh"].items()
         }

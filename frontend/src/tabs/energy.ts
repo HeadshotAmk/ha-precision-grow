@@ -6,6 +6,10 @@ import { SERIES } from "./charts";
 
 export const ENERGY_HISTORY: Record<string, number> = { energy_cost_eur: 24 * 30 };
 
+function noMeter(c: Ctx): string {
+  return `${c.t.ui.no_power}. ${c.t.ui.no_power_hint}`;
+}
+
 function perDevice(c: Ctx): Tpl {
   const attrs = c.state("energy_total_kwh")?.attributes ?? {};
   const rows = Object.entries(attrs)
@@ -16,7 +20,7 @@ function perDevice(c: Ctx): Tpl {
       kwh: kwh as number,
     }))
     .sort((a, b) => b.kwh - a.kwh);
-  if (!rows.length) return html`<p class="muted">${c.t.no_data}</p>`;
+  if (!rows.length) return html`<p class="empty">${c.grow.power_mapped ? c.t.no_data : noMeter(c)}</p>`;
   const max = rows[0].kwh || 1;
   return html`<div class="bars">
     ${rows.map((r) => html`
@@ -36,7 +40,7 @@ function recentCosts(c: Ctx): Tpl {
     <ul class="list">
       ${[...entries].reverse().slice(0, 8).map((e) => html`
         <li><span>${c.date(e.date)}</span><span class="grow">${e.note || "–"}</span>
-          <span>${c.number(e.amount, 2)} €</span></li>`)}
+          <span>${c.money(e.amount)}</span></li>`)}
     </ul>`;
 }
 
@@ -71,23 +75,27 @@ export function energyTab(c: Ctx): Tpl {
     return c.service("set_harvest", { wet_g: wet, dry_g: dry, extra_cost: toNumber(v.extra_cost) ?? 0 });
   });
 
+  // a grow measured before the meters were removed keeps its numbers
+  const metered = c.grow.power_mapped !== false || (c.num("energy_total_kwh") ?? 0) > 0;
+  const euro = (key: string, label: string) =>
+    c.reading({ key, label, text: c.num(key) === null ? undefined : c.money(c.num(key)!) });
   return html`
+    <div class="cols wide"><div class="col">
     <div class="card">
       <h2>${t.ui.costs}</h2>
-      <div class="tiles">
-        ${c.tile("daily_cost_eur", t.cost_today, { decimals: 2 })}
-        ${c.tile("energy_cost_eur", t.cost_total, { decimals: 2 })}
-        ${c.tile("energy_total_kwh", t.kwh_total, { decimals: 1 })}
-        ${c.tile("extra_costs_total", t.extras, { decimals: 2 })}
-        ${c.tile("cost_per_gram", t.cost_per_gram, { decimals: 2 })}
+      <div class="readings">
+        ${metered ? html`
+          ${euro("energy_cost_eur", t.cost_total)}
+          ${euro("daily_cost_eur", t.cost_today)}
+          ${c.reading({ key: "energy_total_kwh", label: t.kwh_total, value: c.num("energy_total_kwh"), unit: "kWh" })}` : nothing}
+        ${euro("extra_costs_total", t.extras)}
+        ${c.num("cost_per_gram") === null
+          ? c.reading({ label: t.cost_per_gram, missing: { title: t.ui.after_harvest } })
+          : euro("cost_per_gram", t.cost_per_gram)}
       </div>
-      <h3>${t.chart_cost}</h3>
-      <pg-chart .series=${cost} .start=${start} .end=${end} .lang=${c.lang} no-data=${t.no_data}></pg-chart>
-    </div>
-
-    <div class="card">
-      <h2>${t.kwh_per_device}</h2>
-      ${perDevice(c)}
+      ${metered ? html`<h3>${t.chart_cost}</h3>
+        <pg-chart .series=${cost} .start=${start} .end=${end} .lang=${c.lang} no-data=${t.no_data}></pg-chart>`
+        : html`<p class="empty">${noMeter(c)}</p>`}
     </div>
 
     <div class="card">
@@ -99,6 +107,11 @@ export function energyTab(c: Ctx): Tpl {
       </form>
       ${recentCosts(c)}
     </div>
+    </div><div class="col">
+    ${metered ? html`<div class="card">
+      <h2>${t.kwh_per_device}</h2>
+      ${perDevice(c)}
+    </div>` : nothing}
 
     <div class="card">
       <h2>${t.harvest}</h2>
@@ -109,5 +122,6 @@ export function energyTab(c: Ctx): Tpl {
         <label>${t.extra_cost}<input name="extra_cost" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?"></label>
         <button type="submit">${t.save}</button>
       </form>
-    </div>`;
+    </div>
+    </div></div>`;
 }

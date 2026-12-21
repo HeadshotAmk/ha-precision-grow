@@ -30,7 +30,8 @@ You first choose:
    plus the reservoir tank volume (L).
 5. **Device mapping** (all optional) — heater, cooler, humidifier, dehumidifier,
    irrigation pump, light, exhaust fan, CO₂ valve.
-6. **Power monitoring** — pick the power sensors to track energy/cost.
+6. **Power monitoring** — pick the power sensors to track energy/cost. Can be changed later
+   under *Configure → Power meters (costs)*; the cost per day counts from the first mapping.
 7. **Storage** — photo target and the **media base path** (e.g. `/media/synology`).
 
 ### Several pots (up to 4)

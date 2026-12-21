@@ -2,7 +2,7 @@
 
 import { html } from "lit";
 import { fill } from "../i18n";
-import type { Ctx, Status, Tpl } from "../ctx";
+import { bandPos, type Ctx, type Status, type Tpl } from "../ctx";
 import { weightChart } from "./charts";
 import { todoList, todos } from "./todo";
 
@@ -23,7 +23,15 @@ export function timeOf(c: Ctx, key: string): string | null {
   if (!st || st.state === "unknown" || st.state === "unavailable") return null;
   const d = new Date(st.state);
   if (isNaN(d.getTime())) return null;
-  return d.toLocaleTimeString(c.lang, { hour: "2-digit", minute: "2-digit" });
+  const time = d.toLocaleTimeString(c.lang, { hour: "2-digit", minute: "2-digit" });
+  const tomorrow = new Date();
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return d.toDateString() === tomorrow.toDateString() ? `${c.t.ui.tomorrow} ${time}` : time;
+}
+
+/** Lights on right now (undefined without a light schedule). */
+export function lightOn(c: Ctx): boolean | undefined {
+  return c.state("light_elapsed_pct")?.attributes.light_on;
 }
 
 function clock(c: Ctx, iso: string | null | undefined): string | null {
@@ -44,8 +52,8 @@ export function drybackReading(c: Ctx): Tpl {
   const last = c.grow.history?.day?.p3_dryback ?? c.num("p3_dryback");
   // The P3 band judges only the night dryback (measured at lights-on). The
   // live value is shown against it for orientation, never as "below target".
-  const lightOn = c.state("light_elapsed_pct")?.attributes.light_on;
-  const night = lightOn === false || (lightOn == null && c.state("dryback_status")?.state === "waiting");
+  const light = lightOn(c);
+  const night = light === false || (light == null && c.state("dryback_status")?.state === "waiting");
   const steer = c.state("steering_status")?.state;
   const sub = [
     band ? fill(u.night_target, { lo: c.number(band[0], 0), hi: c.number(band[1], 0) }) : "",
@@ -61,22 +69,41 @@ export function drybackReading(c: Ctx): Tpl {
   });
 }
 
+/** "Target 1–7 % of the substrate": the runoff percentages need their reference. */
+export function runoffTarget(c: Ctx): string | undefined {
+  const b = c.band("runoff_pct");
+  return b ? fill(c.t.ui.runoff_target, { lo: c.number(b[0], 0), hi: c.number(b[1], 0) }) : undefined;
+}
+
 export function runoffReading(c: Ctx): Tpl {
   const u = c.t.ui;
   const v = c.num("runoff_today_pct");
   return c.reading({
     key: "runoff_today_pct", label: c.t.runoff_today, value: v, unit: "%", band: c.band("runoff_pct"),
+    sub: runoffTarget(c),
     missing: v === null ? { title: u.missing_runoff_today, hint: u.missing_runoff_today_hint } : null,
   });
+}
+
+/**
+ * Runoff/substrate EC target: the phase ratio times the feed EC. Athena's absolute
+ * substrate band belongs to its own 3.0 feed and is not reachable with other lines.
+ */
+export function runoffEcBand(c: Ctx, feed: number | null = c.num("feed_ec")): [number, number] | null {
+  const r = c.state("ec_ratio")?.attributes.target_band;
+  return Array.isArray(r) && feed ? [r[0] * feed, r[1] * feed] : null;
 }
 
 export function substrateReading(c: Ctx): Tpl {
   const u = c.t.ui;
   const v = c.num("substrate_ec_estimate");
-  const ref = c.state("substrate_ec_estimate")?.attributes.athena_reference_band as [number, number] | undefined;
+  const feed = c.num("feed_ec");
+  const ratio = c.num("ec_ratio");
+  // the ratio uses the feed that produced this runoff, not a tank filled since then
+  const band = runoffEcBand(c, v !== null && ratio ? v / ratio : feed);
   return c.reading({
-    key: "substrate_ec_estimate", label: u.substrate_ec, value: v, unit: "mS/cm", decimals: 2,
-    band: Array.isArray(ref) ? [ref[0], ref[1]] : null,
+    key: "substrate_ec_estimate", label: u.substrate_ec, value: v, unit: "mS/cm", decimals: 2, band,
+    sub: band ? fill(u.substrate_target, { lo: c.number(band[0], 1, true), hi: c.number(band[1], 1, true) }) : undefined,
     missing: v === null ? { title: u.missing_runoff_log, hint: u.missing_runoff_log_hint, tab: "rootzone" } : null,
   });
 }
@@ -92,16 +119,23 @@ export function tempRhReading(c: Ctx): Tpl {
   const u = c.t.ui;
   const temp = c.num("temperature");
   const rh = c.num("humidity");
-  const tb = c.band("temp_day");
-  const rb = c.band("rh");
+  const tb = c.climateBand("temp");
+  const rb = c.climateBand("rh");
+  // one tile, two values: name the one that is off
+  const off = ([[u.temp_short, bandPos(temp, tb)], [u.rh_short, bandPos(rh, rb)]] as const)
+    .filter(([, p]) => p === "above" || p === "below")
+    .map(([name, p]) => `${name} ${p === "above" ? u.above : u.below}`);
+  const rhOff = !["in", null].includes(bandPos(rh, rb));
   const sub = [
     tb ? `${c.number(tb[0], 1)}–${c.number(tb[1], 1)} °C` : "",
     rb ? `${c.number(rb[0], 0)}–${c.number(rb[1], 0)} %` : "",
   ].filter(Boolean).join(" · ");
   return c.reading({
-    key: "temperature", label: u.temp_rh, value: temp, band: tb,
+    key: "temperature", label: u.temp_rh, value: temp, band: tb, tab: "climate",
+    status: off.length ? "warning" : tb || rb ? "ok" : undefined,
+    word: off.length > 1 ? u.both_off : off[0] ?? (tb || rb ? u.in_band : ""),
     text: temp === null ? undefined
-      : html`${c.number(temp, 1)}<small>°C</small> · ${rh === null ? "–" : c.number(rh, 0)}<small>%</small>`,
+      : html`${c.number(temp, 1)}<small>°C</small> · ${rh === null ? "–" : c.number(rh, rhOff ? 1 : 0)}<small>%</small>`,
     sub: sub ? `${c.t.target} ${sub}` : undefined,
     missing: temp === null ? { title: u.missing_sensor } : null,
   });
@@ -113,11 +147,15 @@ export function dliReading(c: Ctx): Tpl {
   const [lo, hi] = c.grow.dli_target;
   const left = c.num("light_remaining");
   const band: [number, number] | null = lo != null && hi != null ? [lo, hi] : null;
+  // Judged is the day at the pace so far, not the part collected until now.
+  const forecast = (c.state("dli")?.attributes.projected ?? null) as number | null;
+  const on = lightOn(c) === true;
   return c.reading({
-    key: "dli", label: u.dli_so_far, value: v, unit: "mol/m²", band,
-    status: mapStatus(c, "dli_status"),
+    key: "dli", label: u.dli_today, value: v, unit: "mol/m²", band, scaleValue: forecast,
+    neutral: forecast === null, status: forecast === null ? undefined : mapStatus(c, "dli_status"),
     sub: [band ? `${c.t.target} ${c.number(lo!, 0)}–${c.number(hi!, 0)}` : "",
-      left != null && left > 0 ? fill(u.light_left, { h: c.number(left, 1) }) : ""].filter(Boolean).join(" · "),
+      on && forecast !== null ? fill(u.dli_forecast, { v: c.number(forecast, 0) }) : "",
+      on && left != null && left > 0 ? fill(u.light_left, { d: c.duration(left) }) : ""].filter(Boolean).join(" · "),
     missing: v === null ? { title: u.missing_dli, hint: u.missing_dli_hint, tab: "settings" } : null,
   });
 }
@@ -132,6 +170,7 @@ export function tankReading(c: Ctx): Tpl {
     text: pct === null ? undefined
       : html`${c.number(pct, 0)}<small>%</small>${l !== null ? html` · ${c.number(l, 1)}<small>L</small>` : ""}`,
     status: s === "critical" ? "critical" : s === "low" || s === "warning" ? "warning" : undefined,
+    word: s === "critical" ? u.tank_empty : s === "low" || s === "warning" ? u.tank_low : undefined,
     sub: c.num("water_temp") !== null ? `${c.t.water_temp} ${c.fmt("water_temp")}` : undefined,
     missing: pct === null ? { title: u.missing_sensor } : null,
   });

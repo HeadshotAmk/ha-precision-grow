@@ -17,6 +17,8 @@ export interface ReadingOpts {
   key?: string;
   label: string;
   value?: number | null;
+  /** Value on the scale and for the judgement when it differs from the shown one (forecast). */
+  scaleValue?: number | null;
   text?: string | TemplateResult;
   unit?: string;
   /** 0-100 fill instead of a target scale (tank level). */
@@ -34,6 +36,10 @@ export interface ReadingOpts {
    */
   neutral?: boolean;
   word?: string;
+  /** Always show ``decimals`` places (EC, pH, VPD, money): values stay comparable. */
+  fixed?: boolean;
+  /** Show the plus sign (differences). */
+  signed?: boolean;
 }
 
 /** in / above / below a target band (null without value or band). */
@@ -73,17 +79,44 @@ export class Ctx {
     return isFinite(v) ? v : null;
   }
 
-  number(v: number, decimals = 1): string {
-    return v.toLocaleString(this.lang, { maximumFractionDigits: decimals });
+  number(v: number, decimals = 1, fixed = false): string {
+    return v.toLocaleString(this.lang, {
+      maximumFractionDigits: decimals, minimumFractionDigits: fixed ? decimals : 0,
+    });
   }
 
-  fmt(key: string, decimals = 1): string {
+  money(v: number): string {
+    return `${this.number(v, 2, true)} €`;
+  }
+
+  /** Minutes as "1 h 6 min" / "45 min". */
+  duration(minutes: number): string {
+    const m = Math.max(0, Math.round(minutes));
+    const h = Math.floor(m / 60);
+    return h ? `${h} h${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`;
+  }
+
+  /**
+   * Climate target valid right now: the night values while the lights are off.
+   * The day band alone would flag the planned night drop as a fault.
+   */
+  climateBand(kind: "temp" | "rh"): [number, number] | null {
+    const b = (this.state("climate_status")?.attributes.targets ?? {})[kind];
+    return Array.isArray(b) ? [b[0], b[1]] : this.band(kind === "temp" ? "temp_day" : "rh");
+  }
+
+  /** Display name of plant ``index`` (1-based), independent of the name stored in old logs. */
+  plant(index: number, fallback = ""): string {
+    return this.grow.runoff_slots?.find((s) => s.index === index)?.name ?? fallback;
+  }
+
+  fmt(key: string, decimals = 1, fixed = false): string {
     const st = this.state(key);
     if (!st || st.state === "unknown" || st.state === "unavailable") return "–";
     const v = parseFloat(st.state);
     const unit = st.attributes.unit_of_measurement ?? "";
     if (!isFinite(v)) return st.state;
-    const n = this.number(v, decimals);
+    const n = this.number(v, decimals, fixed);
     return unit ? `${n} ${unit}` : n;
   }
 
@@ -106,6 +139,12 @@ export class Ctx {
     const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
     if (isNaN(d.getTime())) return iso;
     return d.toLocaleDateString(this.lang, { day: "2-digit", month: "2-digit", year: "numeric" });
+  }
+
+  /** Day and month, for tables. */
+  shortDate(iso: string): string {
+    const d = new Date(iso);
+    return isNaN(d.getTime()) ? iso : d.toLocaleDateString(this.lang, { day: "2-digit", month: "2-digit" });
   }
 
   moreInfo(key: string): void {
@@ -173,7 +212,8 @@ export class Ctx {
    */
   reading(o: ReadingOpts): Tpl {
     const t = this.t;
-    const dec = o.decimals ?? 1;
+    let dec = o.decimals ?? 1;
+    const fixed = o.fixed ?? dec >= 2;
     const click = () => {
       if (o.missing?.tab) this.goTab(o.missing.tab);
       else if (o.tab) this.goTab(o.tab);
@@ -187,30 +227,36 @@ export class Ctx {
         ${m.hint ? html`<span class="rsub">${m.hint}</span>` : nothing}
       </button>`;
     }
-    const judged = bandPos(o.value, o.band);
+    const sv = o.scaleValue !== undefined ? o.scaleValue : o.value;
+    const judged = bandPos(sv, o.band);
     const pos = o.neutral ? null : judged;
     const status = o.neutral ? o.status : o.status ?? (pos === "in" ? "ok" : pos ? "warning" : undefined);
     const word = o.word ?? (status === "critical"
       ? (pos === "below" ? t.ui.below : pos === "above" ? t.ui.above : "")
       : pos === "in" ? t.ui.in_band : pos === "above" ? t.ui.above : pos === "below" ? t.ui.below : "");
     const unit = o.unit ?? (o.key ? this.unitOf(o.key) : "");
-    const valueText = o.text ?? this.number(o.value as number, dec);
+    // "60 %" next to "below 60 %" reads like a mistake: show the digit that decides
+    if (pos && pos !== "in" && o.band && dec < 2 && sv === o.value) {
+      const r = Number((o.value as number).toFixed(dec));
+      if (r >= o.band[0] && r <= o.band[1]) dec += 1;
+    }
+    const valueText = o.text ?? `${o.signed && (o.value as number) > 0 ? "+" : ""}${this.number(o.value as number, dec, fixed)}`;
     let scale: Tpl = nothing;
     if (o.meter != null) {
       scale = html`<span class="scale meter" aria-hidden="true"><span class="fillbar" style="width:${Math.min(100, Math.max(0, o.meter))}%"></span></span>`;
-    } else if (o.band && o.value != null) {
+    } else if (o.band && sv != null) {
       const [b0, b1] = o.band;
       const w = Math.max(b1 - b0, Math.abs(b1) * 0.1, 0.1);
-      const lo = Math.min(b0 - w * 0.75, o.value - w * 0.1);
-      const hi = Math.max(b1 + w * 0.75, o.value + w * 0.1);
+      const lo = Math.min(b0 - w * 0.75, sv - w * 0.1);
+      const hi = Math.max(b1 + w * 0.75, sv + w * 0.1);
       const pct = (v: number) => ((v - lo) / (hi - lo)) * 100;
       scale = html`<span class="scale" aria-hidden="true">
         <span class="zone" style="left:${pct(b0)}%;width:${pct(b1) - pct(b0)}%"></span>
-        <span class="mark" style="left:${pct(o.value)}%"></span>
+        <span class="mark" style="left:${pct(sv)}%"></span>
       </span>`;
     }
-    const sub = o.sub ?? (o.band ? fillBand(t.ui.target_band, o.band, unit, this) : "");
-    return html`<button class="reading ${status ?? ""} ${pos && pos !== "in" ? "off" : ""}" @click=${click}>
+    const sub = o.sub ?? (o.band ? fillBand(t.ui.target_band, o.band, unit, this, fixed ? dec : 0) : "");
+    return html`<button class="reading ${status ?? ""} ${pos && pos !== "in" ? "off" : ""} ${o.neutral ? "neutral" : ""}" @click=${click}>
       <span class="rhead"><span class="rlabel">${o.label}</span>
         ${word ? html`<span class="rstate">${word}</span>` : nothing}</span>
       <span class="rval ${typeof valueText === "string" && valueText.length > 12 ? "txt" : ""}">${valueText}${unit && !o.text ? html`<small>${unit}</small>` : nothing}</span>
@@ -228,8 +274,9 @@ export class Ctx {
   }
 }
 
-function fillBand(tpl: string, band: [number, number], unit: string, c: Ctx): string {
-  return tpl.replace("{lo}", c.number(band[0], 2)).replace("{hi}", c.number(band[1], 2)).replace("{unit}", unit).trim();
+function fillBand(tpl: string, band: [number, number], unit: string, c: Ctx, fixedDec = 0): string {
+  const n = (v: number) => c.number(v, fixedDec || 2, fixedDec > 0);
+  return tpl.replace("{lo}", n(band[0])).replace("{hi}", n(band[1])).replace("{unit}", unit).trim();
 }
 
 // --- entity-bound controls (settings tab) ----------------------------------
@@ -252,9 +299,15 @@ async function entityCall(c: Ctx, domain: string, service: string, entityId: str
 
 function fieldWrap(label: string, control: TemplateResult, hint?: string): TemplateResult {
   return html`<div class="field">
-    <label>${label}${control}</label>
-    ${hint ? html`<div class="hint">${hint}</div>` : nothing}
+    <label><span class="ftext">${label}</span>${control}</label>
+    <div class="hint">${hint ?? nothing}</div>
   </div>`;
+}
+
+/** Entity state for an input: "18.0" -> "18". */
+function plainNumber(state: string): string {
+  const v = parseFloat(state);
+  return isFinite(v) ? String(v) : "";
 }
 
 /** Number entity as an input; saved on change (blur / enter). */
@@ -263,19 +316,20 @@ export function numberField(c: Ctx, key: string, label: string, opts: FieldOpts 
   const st = id ? c.hass.states[id] : undefined;
   if (!id || !st) return nothing;
   const a = st.attributes;
-  const unit = a.unit_of_measurement ? ` (${a.unit_of_measurement})` : "";
+  const u = a.unit_of_measurement === "d" ? c.t.days : a.unit_of_measurement;
+  const unit = u ? ` (${u})` : "";
   const onChange = (ev: Event) => {
     const input = ev.target as HTMLInputElement;
     const v = toNumber(input.value);
     if (v === undefined || !input.checkValidity()) {
-      input.value = st.state;
+      input.value = plainNumber(st.state);
       return;
     }
     entityCall(c, "number", "set_value", id, { value: v });
   };
   return fieldWrap(`${label}${unit}`, html`<input type="number" inputmode="decimal"
     min=${a.min ?? ""} max=${a.max ?? ""} step=${a.step ?? "any"}
-    .value=${st.state === "unknown" || st.state === "unavailable" ? "" : st.state}
+    .value=${plainNumber(st.state)}
     @change=${onChange}>`, opts.hint);
 }
 
@@ -310,7 +364,7 @@ export function selectApply(c: Ctx, key: string, label: string, names: Record<st
   if (!id || !st) return nothing;
   let chosen = st.state;
   const options = (st.attributes.options ?? []) as string[];
-  return html`<div class="field">
+  return html`<div class="field solo">
     <label>${label}
       <select class="input" @change=${(ev: Event) => (chosen = (ev.target as HTMLSelectElement).value)}>
         ${options.map((o) => html`<option value=${o} ?selected=${o === st.state}>${names[o] ?? o}</option>`)}

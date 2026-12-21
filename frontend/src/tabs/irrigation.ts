@@ -6,7 +6,7 @@ import type { Ctx, Tpl } from "../ctx";
 import { fill } from "../i18n";
 import "../plot";
 import { SERIES, nightsChart, runoffDaysChart, weightChart, weightHistoryKeys } from "./charts";
-import { drybackReading, mapStatus, runoffReading, shotsReading, timeOf } from "./overview";
+import { drybackReading, lightOn, mapStatus, runoffReading, runoffTarget, shotsReading, timeOf } from "./overview";
 
 export function irrigationHistory(c: { grow: { entities: Record<string, string>; pots?: unknown[] } }): Record<string, number> {
   const out: Record<string, number> = { dryback_rate: 24 };
@@ -16,12 +16,12 @@ export function irrigationHistory(c: { grow: { entities: Record<string, string>;
 
 let selectedPot = 0;
 
-export function toggle(c: Ctx, key: string, label: string, extra: Tpl = nothing): Tpl {
+export function toggle(c: Ctx, key: string, label: string, hint = "", extra: Tpl = nothing): Tpl {
   const id = c.grow.entities[key];
   const st = id ? c.hass.states[id] : undefined;
   if (!id || !st) return nothing;
   return html`<div class="row">
-    <span>${label}</span>${extra}
+    <span>${label}${hint ? html`<small>${hint}</small>` : nothing}</span>${extra}
     <ha-switch .checked=${st.state === "on"} aria-label=${label}
       @change=${() => c.hass.callService("switch", "toggle", { entity_id: id })}></ha-switch>
   </div>`;
@@ -33,20 +33,17 @@ function steeringCard(c: Ctx): Tpl {
   const locked = c.state("irrigation_locked")?.state === "on";
   const mode = c.state("steering_mode")?.state;
   const steer = c.state("steering_status")?.state;
-  const planned = timeOf(c, "last_shot_planned");
+  // after lights-off the plan belongs to the day that is over
+  const planned = lightOn(c) === false ? null : timeOf(c, "last_shot_planned");
   const flow = c.num("flow_learned");
   return html`<section class="card wide">
     <h2>${t.steering}</h2>
     <div class="switches">
-      ${toggle(c, "auto_irrigation", t.auto_irrigation)}
-      ${toggle(c, "irrigation_enabled", t.irrigation_enabled,
+      ${toggle(c, "auto_irrigation", t.auto_irrigation, u.auto_irrigation_hint)}
+      ${toggle(c, "irrigation_enabled", t.irrigation_enabled, u.irrigation_enabled_hint,
         locked ? html`<span class="badge critical">${t.irrigation_locked}</span>` : nothing)}
     </div>
-    <div class="readings steer">
-      ${c.reading({ key: "steering_mode", label: t.steering_mode, text: mode ? t.modes[mode] ?? mode : undefined })}
-      ${c.reading({ key: "steering_status", label: t.steering_status,
-        text: steer ? t.steering_states[steer] ?? steer : undefined,
-        status: steer === "wilting" ? "critical" : steer === "ok" ? "ok" : steer ? "warning" : undefined })}
+    <div class="readings three">
       ${drybackReading(c)}
       ${c.reading({ key: "p3_dryback", label: t.p3_dryback, value: c.num("p3_dryback"), unit: "%",
         band: c.band("dryback_p3"), status: mapStatus(c, "dryback_status"),
@@ -56,7 +53,11 @@ function steeringCard(c: Ctx): Tpl {
       ${c.reading({ key: "last_shot_planned", label: t.last_shot_planned, text: planned ?? undefined,
         missing: planned ? null : { title: u.planned_none } })}
       ${c.reading({ key: "drain_last", label: t.drain_last, value: c.num("drain_last"), decimals: 0,
-        sub: c.num("drain_today_pct") !== null ? `${t.drain_today} ${c.fmt("drain_today_pct", 0)}` : undefined })}
+        sub: c.num("drain_today_pct") !== null ? fill(u.drain_today, { v: c.number(c.num("drain_today_pct")!, 0) }) : undefined })}
+      ${c.reading({ key: "steering_mode", label: t.steering_mode, text: mode ? t.modes[mode] ?? mode : undefined })}
+      ${c.reading({ key: "steering_status", label: t.steering_status,
+        text: steer ? t.steering_states[steer] ?? steer : undefined,
+        status: steer === "wilting" ? "critical" : steer === "ok" ? "ok" : steer ? "warning" : undefined })}
       ${c.reading({ key: "flow_learned", label: t.flow_learned, value: flow, decimals: 0,
         missing: flow === null ? { title: u.flow_unlearned, hint: u.flow_hint } : null })}
     </div>
@@ -93,16 +94,16 @@ function ratesCard(c: Ctx): Tpl {
   const pts = c.points("dryback_rate");
   const now = Date.now();
   const rate = (k: string, label: string) => c.reading({
-    label, value: r[k] ?? null, unit: "%/h", decimals: 2,
+    label, value: r[k] ?? null, unit: "%/h", decimals: 1, fixed: true,
     missing: r[k] == null ? { title: u.missing_rates } : null,
   });
-  return html`<section class="card">
+  return html`<section class="card wide">
     <h2>${u.chart_rates}</h2>
     ${has ? html`<div class="readings three">${rate("day", u.rate_day)}${rate("night", u.rate_night)}${rate("p0", u.rate_p0)}</div>
       <p class="muted">${u.rates_hint}</p>` : html`<p class="empty">${u.missing_rates}</p>`}
     <h3>${u.chart_rate_24h}</h3>
-    <pg-plot .series=${[{ label: c.t.dryback, color: SERIES.s1, points: pts, kind: "step" }]}
-      .start=${now - 24 * 3600 * 1000} .end=${now} .height=${150} unit="%/h" .decimals=${2} .lang=${c.lang}
+    <pg-plot .series=${[{ label: u.rate, color: SERIES.s1, points: pts, kind: "step" }]}
+      .start=${now - 24 * 3600 * 1000} .end=${now} .height=${150} unit="%/h" .decimals=${1} .lang=${c.lang}
       no-data=${c.has("dryback_rate") ? u.missing_history : u.missing_sensor}></pg-plot>
   </section>`;
 }
@@ -112,7 +113,7 @@ export function irrigationTab(c: Ctx): Tpl {
   const pots = c.grow.pots ?? [];
   const pot = pots.length > 1 ? Math.min(selectedPot, pots.length - 1) : 0;
   const band = c.band("dryback_p3");
-  const rband = c.band("runoff_pct");
+  const rtarget = runoffTarget(c);
   return html`
     ${steeringCard(c)}
     <section class="card wide">
@@ -127,7 +128,7 @@ export function irrigationTab(c: Ctx): Tpl {
     </section>
     <section class="card">
       <h2>${u.chart_runoff_days}</h2>
-      ${rband ? html`<p class="muted">${fill(u.target_band, { lo: c.number(rband[0], 0), hi: c.number(rband[1], 0), unit: "%" })}</p>` : nothing}
+      ${rtarget ? html`<p class="muted">${rtarget}</p>` : nothing}
       ${runoffDaysChart(c)}
     </section>
     ${ratesCard(c)}`;

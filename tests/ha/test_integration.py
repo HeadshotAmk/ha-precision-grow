@@ -901,34 +901,49 @@ async def test_co2_low_only_with_enrichment(hass, freezer, tmp_path, co2, valve,
     assert c.data["co2_enriched"] is valve
 
 
+async def _weigh(hass, freezer, c, weight, seconds=30):
+    hass.states.async_set(WEIGHT, str(weight))
+    freezer.tick(timedelta(seconds=seconds))
+    await c.async_refresh()
+
+
+async def test_transpiration_is_not_inflated_by_load_cell_noise(hass, freezer, tmp_path):
+    """120 g/h with +-2 g noise has to read about 120 g/h."""
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    c.state.update(last_weight=None, ema_transpiration=None)
+    rates = []
+    for i in range(240):  # 2 h in 30 s cycles, 1 g per cycle
+        noise = (0, 2, -1, -2, 1)[i % 5]
+        await _weigh(hass, freezer, c, 1900 - i + noise)
+        rates.append(c.data.get("transpiration_rate"))
+    assert rates[-1] == pytest.approx(120, abs=15)
+    assert all(r == pytest.approx(120, abs=30) for r in rates if r is not None)
+
+
 async def test_dripping_is_not_transpiration(hass, freezer, tmp_path):
     """Weight lost while a shot drains must not show up as transpiration."""
     freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
     entry = await _irrigation_entry(hass, tmp_path)
     c = await _start(hass, entry)
+    c.state.update(last_weight=None, ema_transpiration=None)
     weight = 1900.0
-    hass.states.async_set(WEIGHT, str(weight))
-    await c.async_refresh()
-    c.state["ema_transpiration"] = None  # the jump to the start weight is no sample
-    for _ in range(10):
+    for _ in range(50):
         weight -= 1.0  # 1 g per 30 s = 120 g/h
-        hass.states.async_set(WEIGHT, str(weight))
-        await _tick(hass, freezer, 30)
+        await _weigh(hass, freezer, c, weight)
     before = c.data["transpiration_rate"]
-    assert before == pytest.approx(120, rel=0.2)
+    assert before == pytest.approx(120, rel=0.05)
     c._drain_pending = {"runtime_s": 60.0}  # shot over, runoff still dripping
-    for _ in range(4):
+    for _ in range(6):
         weight -= 20.0
-        hass.states.async_set(WEIGHT, str(weight))
-        freezer.tick(timedelta(seconds=30))
-        await c.async_refresh()
+        await _weigh(hass, freezer, c, weight)
     assert c.data["transpiration_rate"] == before
     c._drain_pending = None
-    weight -= 1.0
-    hass.states.async_set(WEIGHT, str(weight))
-    freezer.tick(timedelta(seconds=30))
-    await c.async_refresh()
-    assert c.data["transpiration_rate"] == pytest.approx(120, rel=0.2)
+    for _ in range(25):  # the next window starts after the dripping
+        weight -= 1.0
+        await _weigh(hass, freezer, c, weight)
+    assert c.data["transpiration_rate"] == pytest.approx(120, rel=0.05)
 
 
 async def test_options_flow_maps_power_meters(hass, tmp_path):
