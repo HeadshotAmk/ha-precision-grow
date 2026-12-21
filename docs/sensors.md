@@ -34,11 +34,13 @@ device name + entity name (examples below use the `grow1` prefix).
 | `dryback_status` | enum | the P3 band judges only the night dryback (measured right before the first shot): optimal / high (too dry) / low (too wet). Without a night value of the last or current light day: `day` (lights on) or `waiting` (night); the live day dryback never raises an alert |
 | `dryback_rate` | %/h | from the weight or VWC series, 10 min samples, runoff after a shot excluded |
 | `transpiration_rate` | g/h | smoothed weight loss per pot, 10 min samples, runoff after a shot excluded |
-| `weight` | g | load cell |
+| `weight` | g | pot and water: load cell minus `plant_weight` (unknown while the pot is off the scale) |
+| `runoff_bucket` | % | estimated level of the runoff bucket (attribute `liters`) |
+| `plant_weight` | g | estimated plant weight of pot 1, all pots in the attribute `pots` |
 | `p_phase` | enum | P0 lights-on until first shot · P1 ramp · P2 hold · P3 last shot until lights-on (state machine; time-based fallback without calibration) |
 | `shot_volume` | mL | next planned shot (P1 = 3 % of the substrate, P2 = measured dryback, 1–6 %) |
 | `steering_mode` | enum | vegetative / generative / mixed (finish: EC vegetative, dryback generative) |
-| `steering_status` | enum | ok · wilting · substrate_wet · first_dryback · saturated · needs_calibration · inactive_phase · no_weight |
+| `steering_status` | enum | ok · wilting · substrate_wet · first_dryback · saturated · needs_calibration · inactive_phase · no_weight · peak_missed (P1 ended, pot still below field capacity) · pot_off (paused, a pot is not on its scale) · plant_work · backup (no scale, yesterday's shots at 70 %) · shot_missing · drain_blocked |
 | `dryback_target_min` / `_max` | % | P3 dryback band of the steering phase (veg: 50 % until the first dryback after potting, then 25–40 %) |
 | `p3_dryback` | % | night dryback measured right before the first shot |
 | `runoff_today_pct` | % | runoff today in % of the substrate volume (target: vegetative 8–16, generative 1–7) |
@@ -135,7 +137,7 @@ ripen), `exhaust_on_min` / `exhaust_period_min` (minimum air exchange, default 5
 `humidifier_lockout_min` (15, humidifier lock after the dehumidifier), `humidifier_fan_run_on_min` (5).
 
 ## Switches
-`irrigation_enabled` (kill switch), `auto_irrigation` (*Automatic irrigation*, default off,
+`irrigation_enabled` (kill switch), `auto_full` (*Full pot detection*, default on), `auto_irrigation` (*Automatic irrigation*, default off,
 kept across restarts: the integration drives the pump), `climate_automation` (*Climate
 automation*, default off, kept across restarts: the integration drives heater, cooler,
 humidifier, dehumidifier, exhaust and humidifier fan; do not run the `vpd_climate_control`

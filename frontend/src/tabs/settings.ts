@@ -80,17 +80,24 @@ function calibrationCard(c: Ctx): Tpl {
       </div>` : nothing}
     ${hasWeight ? html`
       <h3>${t.cal_pot}</h3>
-      <p class="muted">${t.cal_pot_hint}</p>
+      <p class="muted">${t.ui.cal_order}</p>
       <div class="kv">
         <span>${t.measured_now}</span><b>${sourceValue(c, "sensor_weight")}</b>
-        <span>${t.cal_fc} ${t.stored}</span><b>${stored(c, "field_capacity", "g")}</b>
+        <span>${t.cal_fc} ${t.stored}</span><b>${c.grow.pots?.[0]?.fc_measured === false && c.grow.pots[0].dry_weight != null ? t.ui.fc_learned : stored(c, "field_capacity", "g")}</b>
         <span>${t.cal_dry} ${t.stored}</span><b>${stored(c, "dry_weight", "g")}</b>
+        ${(c.grow.pots ?? []).filter((p) => p.plant_g != null).map((p) => html`<span>${t.ui.plant_est}${(c.grow.pots?.length ?? 0) > 1 ? ` ${p.name}` : ""}</span><b>${c.number(p.plant_g!, 0)} g</b>`)}
       </div>
       <div class="actions">
+        ${pressButton(c, "cal_empty", t.ui.empty_pot, `${t.ui.empty_pot}: ${sourceValue(c, "sensor_weight")}?`)}
         ${pressButton(c, "cal_fc", t.save_fc, `${t.cal_fc}: ${sourceValue(c, "sensor_weight")}?`)}
         ${pressButton(c, "cal_dry", t.save_dry, `${t.cal_dry}: ${sourceValue(c, "sensor_weight")}?`)}
         ${pressButton(c, "reset_dryback", t.reset_dryback, `${t.reset_dryback}?`)}
-      </div>` : nothing}
+      </div>
+      <div class="fields">
+        ${numberField(c, "substrate_dry_g", t.ui.substrate_dry, { hint: t.ui.substrate_dry_hint })}
+        ${numberField(c, "runoff_bucket_l", t.ui.bucket_size, { hint: t.ui.bucket_size_hint })}
+      </div>
+      <div class="actions">${pressButton(c, "bucket_emptied", t.ui.bucket_emptied)}</div>` : nothing}
     <h3>${t.lvpd}</h3>
     <div class="fields">${numberField(c, "leaf_offset", t.leaf_offset, { hint: t.leaf_hint })}</div>
   </div>`;

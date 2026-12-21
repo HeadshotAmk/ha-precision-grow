@@ -233,6 +233,7 @@ class PrecisionGrowPanel extends LitElement {
     const pPhase = c.state("p_phase")?.state ?? g.history?.day?.phase ?? null;
     const auto = c.state("auto_irrigation");
     const locked = c.state("irrigation_locked")?.state === "on";
+    const paused = ["pot_off", "plant_work"].includes(c.state("steering_status")?.state ?? "");
     const alert = c.state("alert_level");
     const count = alert?.attributes.count ?? 0;
     const when = [week !== null ? fill(u.week, { n: week }) : "", day !== null ? fill(u.day_n, { n: day }) : ""].filter(Boolean).join(", ");
@@ -246,8 +247,8 @@ class PrecisionGrowPanel extends LitElement {
         <div class="chips">
           ${mode ? html`<button class="chip" @click=${() => c.moreInfo("steering_mode")}>${t.modes[mode] ?? mode}</button>` : nothing}
           ${pPhase ? html`<button class="chip" title=${u.p_desc[pPhase] ?? ""} @click=${() => c.moreInfo("p_phase")}>${pPhase} ${u.p_short[pPhase] ?? ""}</button>` : nothing}
-          ${auto ? html`<button class="chip ${locked ? "critical" : auto.state === "on" ? "on" : ""}"
-            @click=${() => c.goTab("irrigation")}><span class="led"></span>${locked ? u.locked : auto.state === "on" ? u.auto_on : u.auto_off}</button>` : nothing}
+          ${auto ? html`<button class="chip ${paused ? "warning" : locked ? "critical" : auto.state === "on" ? "on" : ""}"
+            @click=${() => c.goTab("irrigation")}><span class="led"></span>${paused ? u.paused : locked ? u.locked : auto.state === "on" ? u.auto_on : u.auto_off}</button>` : nothing}
           ${alert ? html`<button class="chip ${alert.state}" @click=${() => c.moreInfo("alert_level")}>
             ${count ? `${t.alerts}: ${count}` : t.no_alerts}</button>` : nothing}
         </div>

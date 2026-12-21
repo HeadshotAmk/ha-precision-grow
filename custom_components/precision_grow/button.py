@@ -35,6 +35,10 @@ async def async_setup_entry(
             ResetDrybackButton(coordinator),
             CalibrateFieldCapacityButton(coordinator),
             CalibrateDryWeightButton(coordinator),
+            EmptyPotButton(coordinator),
+            PlantWorkButton(coordinator, True),
+            PlantWorkButton(coordinator, False),
+            BucketEmptiedButton(coordinator),
             CalibrateReservoirEmptyButton(coordinator),
             CalibrateReservoirFullButton(coordinator),
             SubmitRunoffButton(coordinator),
@@ -111,6 +115,49 @@ class CalibrateDryWeightButton(PrecisionGrowEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         await self.coordinator.async_calibrate_dry_weight()
+
+
+class EmptyPotButton(PrecisionGrowEntity, ButtonEntity):
+    """Weigh the empty pot; with the substrate mass it gives the dry weight."""
+
+    _attr_translation_key = "empty_pot"
+    _attr_icon = "mdi:pot-outline"
+
+    def __init__(self, coordinator: PrecisionGrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_cal_empty"
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_calibrate_empty_pot()
+
+
+class PlantWorkButton(PrecisionGrowEntity, ButtonEntity):
+    """Plant work starts (pause) or is done (go on once the scales stand still)."""
+
+    _attr_icon = "mdi:content-cut"
+
+    def __init__(self, coordinator: PrecisionGrowCoordinator, start: bool) -> None:
+        super().__init__(coordinator)
+        self._start = start
+        self._attr_translation_key = "plant_work_start" if start else "plant_work_done"
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_work_{'start' if start else 'done'}"
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_plant_work(self._start)
+
+
+class BucketEmptiedButton(PrecisionGrowEntity, ButtonEntity):
+    """The runoff bucket was emptied: the estimate starts at 0."""
+
+    _attr_translation_key = "bucket_emptied"
+    _attr_icon = "mdi:bucket"
+
+    def __init__(self, coordinator: PrecisionGrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_bucket_emptied"
+
+    async def async_press(self) -> None:
+        await self.coordinator.async_bucket_emptied()
 
 
 class CalibrateReservoirEmptyButton(PrecisionGrowEntity, ButtonEntity):

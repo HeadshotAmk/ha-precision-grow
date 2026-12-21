@@ -617,3 +617,116 @@ def test_replanned_last_shot_follows_lights_off():
     assert st.replanned_last_shot(old, 180, off) == datetime(2026, 12, 8, 16, 0).isoformat()
     assert st.replanned_last_shot(datetime(2026, 12, 8, 16, 0).isoformat(), 180, off) is None
     assert st.replanned_last_shot(old, None, off) is None
+
+
+# --------------------------------------------------------------------------- #
+# Emergency shot, missed peak, calibration check
+# --------------------------------------------------------------------------- #
+def test_emergency_shot_does_not_restart_the_night():
+    w = weight_at(62)
+    s = summary(pot(w, w_peak=w + 30, w_peak_day=FC))
+    assert s.day_dryback == pytest.approx(62, abs=0.1)
+    assert s.control_dryback < 6  # since the emergency shot
+
+
+def test_no_wet_delay_after_an_emergency_shot():
+    """A pot that nearly wilted must not wait as "still wet"."""
+    t = targets("stretch")
+    w = weight_at(58)
+    now = ON + timedelta(minutes=t.first_shot_delay_min + 5)
+    s = summary(pot(w, w_peak=w + 10, w_peak_day=FC))
+    d = run(now, t, s, day("P0", lights_on_dryback=57.0,
+                           last_shot_at=(now - timedelta(hours=1)).isoformat()))
+    assert d.kind == "p1" and not d.wet
+
+
+def test_new_day_keeps_emergency_and_missed_peak():
+    d = day("P3", emergency_at=ON.isoformat(), peak_missed_ml=700.0).new_day("2026-12-09")
+    assert d.emergency_since(ON) and not d.emergency_since(ON + timedelta(minutes=1))
+    assert d.peak_missed_ml == 700.0
+
+
+@pytest.mark.parametrize("shots,weight,expected", [
+    (15, 1900.0, 600.0),   # cap reached, 20 % of the substrate missing
+    (15, 2400.0, None),    # cap reached, nearly full
+    (9, 1900.0, None),     # P1 still has shots left
+])
+def test_peak_missed(shots, weight, expected):
+    assert st.peak_missed_ml(summary(pot(weight)), shots, POT) == expected
+
+
+@pytest.mark.parametrize("dry,fc,issue", [
+    (900, 2700, None), (DRY, FC, None), (2400, 5400, "high"),
+    (1000, 1400, "low"), (2700, 900, "reversed"), (None, 2700, None), (900, None, None),
+])
+def test_calibration_issue(dry, fc, issue):
+    r = st.calibration_issue(dry, fc, POT)
+    assert (r[0] if r else None) == issue
+
+
+def test_wilting_limit_does_not_sink_with_the_peak():
+    """A pot that was only half refilled gets the emergency shot at the same weight."""
+    t = targets("stretch")
+    limit = weight_at(t.wilting_dryback)
+    half = FC - 600
+    assert st.is_wilting(t, summary(pot(limit - 10, w_peak=half))) is True
+    assert st.is_wilting(t, summary(pot(limit + 10, w_peak=half))) is False
+
+
+# --------------------------------------------------------------------------- #
+# Full-pot detection in P1
+# --------------------------------------------------------------------------- #
+def _p1(*pots, **kw):
+    now = ON + timedelta(hours=4)
+    base = dict(p1_shots=3, p1_need_ml=600.0, p1_given_ml=270.0,
+                last_shot_at=(now - timedelta(minutes=21)).isoformat())
+    return run(now, targets("stretch"), summary(*pots), day("P1", **{**base, **kw}))
+
+
+def test_p1_goes_on_past_fc_until_the_pot_is_full():
+    assert _p1(pot(FC, full=False)).kind == "p1"
+    assert _p1(pot(FC, full=True)).p1_done
+
+
+def test_p1_waits_for_the_thirsty_pot():
+    assert _p1(pot(FC, full=True), pot(FC - 400, full=False)).kind == "p1"
+    assert _p1(pot(FC, full=True), pot(FC - 40, full=True)).p1_done
+
+
+def test_p1_does_not_wait_for_a_pot_without_water():
+    assert _p1(pot(FC, full=True), pot(FC - 600, full=False, skip=True)).p1_done
+
+
+def test_p1_shot_count_no_longer_ends_an_unfilled_pot():
+    assert _p1(pot(FC - 500, full=False), p1_shots=st.P1_MAX_SHOTS + 2).kind == "p1"
+
+
+def test_p1_water_limit():
+    d = _p1(pot(FC - 500, full=False), p1_given_ml=600 * st.P1_WATER_FACTOR + 0.15 * POT + 1)
+    assert d.p1_done and d.reason == "p1_water_limit" and d.shot_ml == 0
+    first = _p1(pot(FC - 500, full=False, known=False), p1_given_ml=600 * st.P1_WATER_FACTOR + 0.15 * POT + 1)
+    assert first.kind == "p1"  # an unknown plant may be heavy, more room on the first day
+
+
+@pytest.mark.parametrize("missing,uptake,expected", [
+    (300, 0, 90.0), (900, 0, 90.0), (1200, 0, 120.0), (1200, 90, 150.0), (3000, 0, 180.0),
+    (300, 200, 126.7),  # thirsty plant: 67 mL drunk between two shots
+])
+def test_p1_shot_grows_only_when_much_is_missing(missing, uptake, expected):
+    s = st.summarize_pots([st.Pot(4000 - missing, 500, 4000, full=False)], POT)
+    assert st.p1_shot_ml(targets("stretch"), s, POT, uptake) == expected
+
+
+def test_catch_up_after_a_pause_past_the_last_shot():
+    t = targets("stretch")
+    now = OFF - timedelta(hours=2)
+    s = summary(pot(weight_at(12), w_peak=FC, w_peak_target=FC))
+    plan = (OFF - timedelta(hours=3)).isoformat()
+    last = (now - timedelta(hours=2)).isoformat()
+    assert run(now, t, s, day("P2", planned_last_shot_at=plan, last_shot_at=last)).shot_ml == 0
+    d = run(now, t, s, day("P2", planned_last_shot_at=plan, last_shot_at=last, catch_up=True))
+    assert d.kind == "p2" and d.reason == "catch_up"
+    full = summary(pot(FC, w_peak=FC, w_peak_target=FC))
+    assert run(now, t, full, day("P3", catch_up=True, last_shot_at=last)).reason == "catch_up_done"
+    late = OFF - timedelta(minutes=20)
+    assert run(late, t, s, day("P3", catch_up=True, last_shot_at=last)).shot_ml == 0

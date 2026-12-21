@@ -76,6 +76,15 @@ P1_SHOT_RANGE_PCT = (2.0, 6.0) # Athena S. 36
 P1_INTERVAL_MIN = 20           # plan decision (Athena S. 36: 15-30 min)
 P1_RUNOFF_MIN_PCT = 2.0        # Athena S. 36 veg step 3: P1 until 2-7 % runoff (lower bound)
 P1_MAX_SHOTS = 15              # own safety cap (15 x 3 % = 45 % of the substrate volume)
+P1_RISE_PCT = 2.0             # own: a P1 shot gives 2 % more than the plant drinks meanwhile
+P1_TARGET_SHOTS = 10           # own: larger P1 shots when 3 % would need more than 10 of them
+P1_WATER_FACTOR = 1.7          # own: P1 water limit = 1.7 x the missing water ...
+P1_WATER_EXTRA_PCT = 15.0      # own: ... + 15 % of the substrate (plant drinks, runoff)
+P1_WATER_FIRST_PCT = 30.0      # own: + 30 % while the plant weight is still unknown
+FLOW_LEARN_BELOW_FC_PCT = 10.0  # own: learn the flow only well below FC, later shots partly drain
+FULL_GUARD_PCT = 10.0          # own: 10 % above FC without runoff -> runoff stays on the scale
+FULL_GUARD_AFTER_FAIL_PCT = 3.0  # own: tighter after such a day, + 1 % per day
+FC_START_PCT = 60.0            # own: first guess for FC above the dry weight until measured
 P1_GEN_MIN_HEADROOM_PCT = 1.0  # own: generative P1 ends when less than 1 % is left to FC
 P2_TRIGGER_PCT = 3.0           # plan decision (R10, Athena silent): 3 % relative below W_peak_target
 VEG_P2_TRIGGER_PCT = 20.0      # plan decision (R11, Athena S. 36): veg no P2 until dryback > 20 %
@@ -91,6 +100,9 @@ WET_DELAY_MAX_MIN = 240        # R24, plan decision: delay P1 at most until ligh
 RATE_WINDOW_DAYS = 3           # plan decision: 3-day mean of the measured rates
 LAST_SHOT_STEP_MIN = 15        # R17, plan decision: move the last shot at most 15 min per day
 LAST_SHOT_FALLBACK_LEAD_MIN = 180  # old fixed P3_LEAD_H (3 h), used until rates are measured
+PEAK_MISSED_MIN_PCT = 5.0      # own: P1 cap reached and still >= 5 % of the substrate below FC
+CAL_WATER_MAX_PCT = 95.0       # own: no substrate holds more water than its own volume
+CAL_WATER_MIN_PCT = 20.0       # own: less water between dry and FC is not a full pot
 MIN_RATE_WINDOW_H = 0.25       # own: ignore rate samples over less than 15 min
 
 # --------------------------------------------------------------------------- #
@@ -387,6 +399,11 @@ class Pot:
     w_wilt: float | None = None
     w_peak: float | None = None
     w_peak_target: float | None = None
+    w_peak_day: float | None = None  # peak before an emergency shot (night dryback reference)
+    # Full-pot detection (potweight.py): None = not used, the fixed FC decides
+    full: bool | None = None         # this pot reached its real field capacity today
+    skip: bool = False               # no water arrives or no runoff leaves: do not wait for it
+    known: bool = True               # its plant weight was measured before
 
     @property
     def calibrated(self) -> bool:
@@ -395,6 +412,10 @@ class Pot:
     def ref_peak(self) -> float:
         """Reference peak: weight after the last shot, else field capacity."""
         return self.w_peak if self.w_peak is not None else self.w_fc
+
+    def day_peak(self) -> float:
+        """Peak of the regular shots: an emergency shot does not restart the night."""
+        return self.w_peak_day if self.w_peak_day is not None else self.ref_peak()
 
 
 @dataclass(frozen=True)
@@ -411,6 +432,11 @@ class PotSummary:
     wettest_at_saturation: bool   # any pot at or above full saturation
     below_wilt: bool              # any pot below its wilting weight
     pots: int
+    day_dryback: float            # median relative dryback vs the peak of the regular shots (%)
+    fc_dryback: float             # max relative dryback vs field capacity (driest pot, %)
+    all_full: bool | None = None  # every pot is full (None = no full-pot detection)
+    fill_ml: float = 0.0          # water missing in the driest pot that is not full yet (mL)
+    first_fill: bool = False      # a pot is filled to runoff for the first time
 
 
 def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
@@ -427,6 +453,8 @@ def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
         for p in pots
     ]
     sats = [saturation_weight(p.w_fc, p.w_sat, substrate_ml) for p in pots]
+    detect = all(p.full is not None for p in pots)
+    filling = [p for p in pots if not p.full and not p.skip]
     at_sat = [s is not None and p.weight >= s for p, s in zip(pots, sats)]
     return PotSummary(
         control_dryback=round(median(drybacks), 2),
@@ -439,6 +467,13 @@ def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
         wettest_at_saturation=any(at_sat),
         below_wilt=any(p.w_wilt is not None and p.w_wilt > 0 and p.weight < p.w_wilt for p in pots),
         pots=len(pots),
+        day_dryback=round(
+            median(relative_dryback(p.day_peak(), p.weight, p.w_dry) or 0.0 for p in pots), 2
+        ),
+        fc_dryback=round(max(relative_dryback(p.w_fc, p.weight, p.w_dry) or 0.0 for p in pots), 2),
+        all_full=not filling if detect else None,
+        fill_ml=round(max((p.w_fc - p.weight for p in filling), default=0.0), 1),
+        first_fill=any(not p.known for p in filling),
     )
 
 
@@ -446,8 +481,15 @@ def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
 # Safety
 # =========================================================================== #
 def is_wilting(targets: Targets, summary: PotSummary) -> bool:
-    """R23: driest pot beyond target_max + 10 % or below its wilting weight."""
-    return summary.safety_dryback > targets.wilting_dryback or summary.below_wilt
+    """R23: driest pot beyond target_max + 10 % or below its wilting weight.
+
+    Judged against the last peak and against field capacity: the peak sinks
+    when a pot is not refilled, field capacity is a fixed reference.
+    """
+    return (
+        max(summary.safety_dryback, summary.fc_dryback) > targets.wilting_dryback
+        or summary.below_wilt
+    )
 
 
 def is_substrate_wet(targets: Targets, dryback: float) -> bool:
@@ -480,7 +522,12 @@ def p1_complete(
     Vegetative: median pot at/above FC and P1 runoff >= 2 % of the substrate,
     or full saturation reached. Generative: less than 1 % left up to FC (the
     peak target is FC). Always ends after ``P1_MAX_SHOTS`` shots.
+
+    With full-pot detection the scale decides: every pot has to stop gaining.
+    ``p1_water_limit_reached`` ends it then, not the number of shots.
     """
+    if summary.all_full is not None:
+        return summary.all_full
     if p1_shots >= P1_MAX_SHOTS:
         return True
     if targets.peak_above_fc:
@@ -490,9 +537,65 @@ def p1_complete(
     return summary.to_fc_ml < pct_to_ml(P1_GEN_MIN_HEADROOM_PCT, substrate_ml)
 
 
-def p1_shot_ml(targets: Targets, summary: PotSummary, substrate_ml: float) -> float:
-    """P1 shot: 3 % of the substrate; generative never past FC (R8)."""
+def p1_water_limit_reached(
+    summary: PotSummary, given_ml: float, need_ml: float, substrate_ml: float
+) -> bool:
+    """Far more water given in P1 than was missing, and still a pot is not full."""
+    if summary.all_full is not False:
+        return False
+    extra = P1_WATER_FIRST_PCT if summary.first_fill else P1_WATER_EXTRA_PCT
+    return given_ml > P1_WATER_FACTOR * max(0.0, need_ml) + pct_to_ml(extra, substrate_ml)
+
+
+def full_guard_pct(blocked: bool, days_since_full: int | None) -> float:
+    """Allowed overshoot above FC; small after a day with blocked runoff."""
+    if not blocked:
+        return FULL_GUARD_PCT
+    return min(FULL_GUARD_PCT, FULL_GUARD_AFTER_FAIL_PCT + max(0, days_since_full or 0))
+
+
+def peak_missed_ml(summary: PotSummary, p1_shots: int, substrate_ml: float) -> float | None:
+    """Water missing up to FC when P1 ended at its shot cap, else None.
+
+    Only reported, never watered on top: with a wrong field capacity more shots
+    would drown the pot.
+    """
+    missing = summary.to_fc_ml if summary.all_full is None else summary.fill_ml
+    if summary.all_full is None and p1_shots < P1_MAX_SHOTS:
+        return None
+    return missing if missing >= pct_to_ml(PEAK_MISSED_MIN_PCT, substrate_ml) else None
+
+
+def calibration_issue(
+    w_dry: float | None, w_fc: float | None, substrate_ml: float
+) -> tuple[str, float] | None:
+    """Implausible calibration: ``(reversed | high | low, water in mL)`` or None."""
+    if w_dry is None or w_fc is None or substrate_ml <= 0:
+        return None
+    water = w_fc - w_dry
+    if water <= 0:
+        return "reversed", water
+    if water > pct_to_ml(CAL_WATER_MAX_PCT, substrate_ml):
+        return "high", water
+    if water < pct_to_ml(CAL_WATER_MIN_PCT, substrate_ml):
+        return "low", water
+    return None
+
+
+def p1_shot_ml(
+    targets: Targets, summary: PotSummary, substrate_ml: float, uptake_ml_h: float = 0.0
+) -> float:
+    """P1 shot: 3 % of the substrate; generative never past FC (R8).
+
+    With full-pot detection the shot is not cut at FC, the last one has to show
+    that the pot is full. It grows up to 6 % when 3 % would take too long or the
+    plant drinks most of it before the next one.
+    """
     ml = pct_to_ml(targets.p1_shot_pct, substrate_ml)
+    if summary.all_full is not None:
+        drunk = max(0.0, uptake_ml_h) * targets.p1_interval_min / 60.0
+        more = max(summary.fill_ml / P1_TARGET_SHOTS, pct_to_ml(P1_RISE_PCT, substrate_ml))
+        return round(clamp_shot_ml(max(ml, more + drunk), substrate_ml), 1)
     if not targets.peak_above_fc:
         ml = min(ml, max(0.0, summary.to_fc_ml))
     return round(clamp_shot_ml(ml, substrate_ml), 1)
@@ -752,6 +855,16 @@ class DayState:
     p3_dryback: float | None = None         # night dryback measured at the first shot
     day_rate_samples: list[float] | None = None
     phase_times: dict[str, str] | None = None  # first entry per day phase (panel bands)
+    emergency_at: str | None = None         # last emergency shot (its rates are not measured)
+    peak_missed_ml: float | None = None     # last P1 ended this far below FC
+    p1_need_ml: float = 0.0                 # water missing at the first P1 shot (driest pot)
+    p1_given_ml: float = 0.0                # water given in P1 per pot
+    catch_up: bool = False                  # after a pause: refill once before the night
+
+    def emergency_since(self, start: datetime) -> bool:
+        """True when an emergency shot fell after ``start``."""
+        at = _ts(self.emergency_at)
+        return at is not None and at >= start
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -765,7 +878,10 @@ class DayState:
 
     def new_day(self, key: str) -> DayState:
         """Start a new day at lights-on: keep the last shot, reset the rest."""
-        return DayState(key=key, phase="P0", last_shot_at=self.last_shot_at, lead_min=self.lead_min)
+        return DayState(
+            key=key, phase="P0", last_shot_at=self.last_shot_at, lead_min=self.lead_min,
+            emergency_at=self.emergency_at, peak_missed_ml=self.peak_missed_ml,
+        )
 
 
 @dataclass(frozen=True)
@@ -801,6 +917,7 @@ def decide(
     day: DayState,
     substrate_ml: float,
     day_rate: float | None = None,
+    uptake_ml_h: float = 0.0,
 ) -> Decision:
     """One control step of the P0 -> P1 -> P2 -> P3 state machine.
 
@@ -833,7 +950,7 @@ def decide(
     # --- P0: lights-on until the first shot ------------------------------ #
     first_dryback_done = False
     if phase == "P0":
-        dry = summary.control_dryback
+        dry = summary.day_dryback
         earliest = lights_on_at + timedelta(minutes=targets.first_shot_delay_min)
         if targets.first_dryback:
             # R25: after transplant wait for the first 50 % dryback (3-7 days)
@@ -859,7 +976,12 @@ def decide(
         if p1_complete(targets, summary, day.p1_runoff_ml, day.p1_shots, substrate_ml):
             return Decision("P2", reason="p1_complete", p1_done=True,
                             first_dryback_done=first_dryback_done)
-        if anti_drown(summary):
+        if day.p1_shots and p1_water_limit_reached(
+            summary, day.p1_given_ml, day.p1_need_ml, substrate_ml
+        ):
+            return Decision("P2", reason="p1_water_limit", p1_done=True,
+                            first_dryback_done=first_dryback_done)
+        if summary.all_full is None and anti_drown(summary):
             return Decision("P1", reason="saturated", first_dryback_done=first_dryback_done)
         if since_last < targets.p1_interval_min:
             return Decision(
@@ -867,16 +989,24 @@ def decide(
                 next_shot_at=last_shot + timedelta(minutes=targets.p1_interval_min),
                 first_dryback_done=first_dryback_done,
             )
-        ml = p1_shot_ml(targets, summary, substrate_ml)
+        ml = p1_shot_ml(targets, summary, substrate_ml, uptake_ml_h)
         if ml <= 0:
             return Decision("P2", reason="p1_complete", p1_done=True,
                             first_dryback_done=first_dryback_done)
         return Decision("P1", ml, kind="p1", reason="p1", next_shot_at=now,
                         first_dryback_done=first_dryback_done)
 
+    # --- After a pause past the planned last shot: refill once ---------- #
+    if phase == "P3" and day.catch_up:
+        return decide_catch_up(now, lights_off_at, targets, summary, day, substrate_ml,
+                               since_last, gap_end, next_morning)
+
     # --- P2: hold the peak until the planned last shot ------------------- #
     if phase == "P2":
         planned = _ts(day.planned_last_shot_at)
+        if planned is not None and now >= planned and day.catch_up:
+            return decide_catch_up(now, lights_off_at, targets, summary, day, substrate_ml,
+                                   since_last, gap_end, next_morning)
         if planned is not None and now >= planned:
             return Decision("P3", reason="last_shot_reached", next_shot_at=next_morning)
         if not p2_shot_due(targets, summary):
@@ -897,6 +1027,23 @@ def decide(
 
     # --- P3 while the lights are still on: no shots ---------------------- #
     return Decision("P3", reason="p3", next_shot_at=next_morning)
+
+
+def decide_catch_up(
+    now: datetime, lights_off_at: datetime, targets: Targets, summary: PotSummary,
+    day: DayState, substrate_ml: float, since_last: float, gap_end: datetime,
+    next_morning: datetime,
+) -> Decision:
+    """P2 time is over but a pause kept the pot from its last shots."""
+    if now < lights_off_at - timedelta(minutes=30) and p2_shot_due(targets, summary) and (
+        not anti_drown(summary)
+    ):
+        if since_last < MIN_SHOT_GAP_MIN:
+            return Decision("P3", reason="catch_up", next_shot_at=gap_end)
+        return Decision("P3", p2_shot_ml(summary.since_shot_ml, substrate_ml,
+                                         targets.p2_shot_factor), kind="p2",
+                        reason="catch_up", next_shot_at=now)
+    return Decision("P3", reason="catch_up_done", next_shot_at=next_morning)
 
 
 def with_phase(day: DayState, phase: str) -> DayState:

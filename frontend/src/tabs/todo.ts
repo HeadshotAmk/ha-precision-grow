@@ -51,14 +51,17 @@ export function todos(c: Ctx): Todo[] {
     out.push({ severity: "critical", title: u.todo_wilting, why: u.todo_wilting_why, covers: ["wilting"],
       action: html`<button class="action" @click=${() => c.goTab("irrigation")}>${u.details}</button>` });
   }
-  if (on(c, "irrigation_locked")) {
-    const reasons = (c.state("irrigation_locked")?.attributes.reasons ?? []) as string[];
+  const reasons = (c.state("irrigation_locked")?.attributes.reasons ?? []) as string[];
+  // a pot taken out only pauses, that has its own entry
+  if (on(c, "irrigation_locked") && reasons.join() !== "pot_off") {
     out.push({ severity: "critical", title: u.locked, covers: ["irrigation_locked"],
       why: reasons.map((r) => t.lock_reasons[r] ?? r).join(", "),
       action: html`<button class="action" @click=${() => c.moreInfo("irrigation_locked")}>${u.details}</button>` });
   }
-  const res = c.status("reservoir_status");
-  if (res === "critical" || res === "low" || res === "warning") {
+  // The alert, not the raw status: it does not flicker at the threshold
+  const active = ((c.state("alert_level")?.attributes.items ?? []) as Alert[]).map((a) => a.key);
+  const res = active.includes("reservoir_critical") ? "critical" : active.includes("reservoir_low") ? "low" : undefined;
+  if (res) {
     out.push({ severity: res === "critical" ? "critical" : "warning", title: u.todo_refill, why: refillMix(c),
       covers: ["reservoir_low", "reservoir_critical"], action: goButton(c, "nutrients", u.go_nutrients) });
   }
@@ -125,7 +128,7 @@ export function todos(c: Ctx): Todo[] {
 }
 
 /** Why an alert matters: what the automation does about it, or what to do by hand. */
-function explain(c: Ctx, key: string): { why?: string; auto?: boolean } {
+function explain(c: Ctx, key: string): { why?: string; auto?: boolean; action?: Tpl } {
   const t = c.t;
   const u = t.ui;
   const steering = c.state("auto_irrigation")?.state === "on" && c.state("irrigation_locked")?.state !== "on";
@@ -138,7 +141,11 @@ function explain(c: Ctx, key: string): { why?: string; auto?: boolean } {
   if (steering && (key === "dryback_high" || key === "dryback_low")) return { auto: true, why: u.why_dryback_auto };
   if (steering && key === "substrate_wet") return { auto: true };
   if (key === "root_zone_wet") return { auto: steering, why: u.why_root_zone_wet };
-  return { why: u.why[key] };
+  const why = u.why[key];
+  if (key === "plant_work") return { why, action: pressButton(c, "work_done", u.work_done) };
+  if (key === "bucket_high") return { why, action: pressButton(c, "bucket_emptied", u.bucket_emptied) };
+  if (key === "peak_missed" || key.startsWith("calibration_")) return { why, action: goButton(c, "settings", u.go_settings) };
+  return { why };
 }
 
 export function todoList(c: Ctx): Tpl {

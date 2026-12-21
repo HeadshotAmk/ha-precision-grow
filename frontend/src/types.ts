@@ -54,6 +54,11 @@ export interface PotInfo {
   wilt_weight: number | null;
   saturation_weight: number | null;
   calibrated: boolean;
+  fc_measured?: boolean;
+  /** Estimated plant weight, already taken off ``weight``. */
+  plant_g?: number | null;
+  on_scale?: boolean;
+  full_today?: boolean;
 }
 
 export interface Shot { ts: string; ml: number; kind: string; phase: string | null; drain_ml: number | null }

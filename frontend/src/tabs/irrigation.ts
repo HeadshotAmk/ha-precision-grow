@@ -2,7 +2,7 @@
 // night dryback and daily runoff inside their bands, dryback rates.
 
 import { html, nothing } from "lit";
-import type { Ctx, Tpl } from "../ctx";
+import { pressButton, type Ctx, type Tpl } from "../ctx";
 import { fill } from "../i18n";
 import "../plot";
 import { SERIES, nightsChart, runoffDaysChart, weightChart, weightHistoryKeys } from "./charts";
@@ -40,8 +40,15 @@ function steeringCard(c: Ctx): Tpl {
     <h2>${t.steering}</h2>
     <div class="switches">
       ${toggle(c, "auto_irrigation", t.auto_irrigation, u.auto_irrigation_hint)}
+      ${toggle(c, "auto_full", u.auto_full, u.auto_full_hint)}
       ${toggle(c, "irrigation_enabled", t.irrigation_enabled, u.irrigation_enabled_hint,
         locked ? html`<span class="badge critical">${t.irrigation_locked}</span>` : nothing)}
+    </div>
+    <div class="actions">
+      ${steer === "plant_work"
+        ? pressButton(c, "work_done", u.work_done)
+        : pressButton(c, "work_start", u.work_start)}
+      <span class="muted">${u.work_hint}</span>
     </div>
     <div class="readings three">
       ${drybackReading(c)}
@@ -57,9 +64,13 @@ function steeringCard(c: Ctx): Tpl {
       ${c.reading({ key: "steering_mode", label: t.steering_mode, text: mode ? t.modes[mode] ?? mode : undefined })}
       ${c.reading({ key: "steering_status", label: t.steering_status,
         text: steer ? t.steering_states[steer] ?? steer : undefined,
-        status: steer === "wilting" ? "critical" : steer === "ok" ? "ok" : steer ? "warning" : undefined })}
+        status: steer === "wilting" || steer === "shot_missing" ? "critical" : steer === "ok" ? "ok" : steer ? "warning" : undefined })}
       ${c.reading({ key: "flow_learned", label: t.flow_learned, value: flow, decimals: 0,
         missing: flow === null ? { title: u.flow_unlearned, hint: u.flow_hint } : null })}
+      ${c.num("runoff_bucket") !== null ? c.reading({ key: "runoff_bucket", label: u.bucket,
+        value: c.num("runoff_bucket"), unit: "%", decimals: 0, band: [0, 75],
+        status: (c.num("runoff_bucket") ?? 0) >= 75 ? "warning" : undefined,
+        sub: fill(u.bucket_sub, { l: c.number(c.state("runoff_bucket")?.attributes.liters ?? 0, 1) }) }) : nothing}
     </div>
   </section>`;
 }
@@ -80,10 +91,10 @@ function potsTable(c: Ctx): Tpl {
   const t = c.t;
   const n = (v: number | null, d = 0, unit = "") => (v == null ? "–" : `${c.number(v, d)}${unit}`);
   return html`<table class="tbl">
-    <thead><tr><th>${t.ui.pot}</th><th>${t.weight}</th><th>${t.dryback}</th><th>${t.runoff_today}</th><th>${t.ui.fc}</th></tr></thead>
+    <thead><tr><th>${t.ui.pot}</th><th>${t.weight}</th><th>${t.dryback}</th><th>${t.runoff_today}</th><th>${t.ui.fc}</th><th>${t.ui.plant_est}</th></tr></thead>
     <tbody>${pots.map((p) => html`<tr>
-      <td>${p.name}</td><td>${n(p.weight, 0, " g")}</td><td>${n(p.dryback_pct, 1, " %")}</td>
-      <td>${n(p.runoff_today_pct, 1, " %")}</td><td>${n(p.field_capacity, 0, " g")}</td></tr>`)}</tbody>
+      <td>${p.name}</td><td>${p.on_scale === false ? t.steering_states.pot_off : n(p.weight, 0, " g")}</td><td>${n(p.dryback_pct, 1, " %")}</td>
+      <td>${n(p.runoff_today_pct, 1, " %")}</td><td>${n(p.field_capacity, 0, " g")}</td><td>${n(p.plant_g ?? null, 0, " g")}</td></tr>`)}</tbody>
   </table>`;
 }
 

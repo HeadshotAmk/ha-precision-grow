@@ -157,11 +157,25 @@ under Developer Tools → States.
 
 ## 10. Calibration checklist
 
-- **Field capacity:** water to runoff, let drain ~20–30 min, press *Calibrate Field Capacity*
-  (calibrates every pot at once).
-- **Dry weight:** press *Calibrate Dry Weight* at your driest acceptable point (all pots) →
-  unlocks the relative dryback. Field capacity and dry weight are required for
-  *Automatic irrigation*.
+- **Empty pot and substrate:** put the empty pot with saucer and pot feet on its scale and press
+  *Save empty pot*. Enter *Substrate per pot, as bought*: the coco brick and perlite before
+  soaking, your share for one pot. Nothing has to be dried. Then plant, water until runoff and
+  press *Pot is full*. (A pot weighed with dry substrate can still be saved as *Dry weight*.)
+- **Field capacity:** with *Full pot detection* (switch, default on) it is measured by itself on the
+  first day and follows the growing plant. The runoff has to drip off beside the scale: keep
+  the drain hole of the saucer open. With the switch off, water to runoff, let drain ~20–30 min and
+  press *Calibrate Field Capacity*, and again whenever the plant has become heavier.
+- **Plant work** (defoliation, lollipopping, training, taking plants out): press *Start plant work*
+  first, best after the morning refill when the pots are full, and *Plant work done* at the end.
+  Irrigation pauses in between, also for the pots without a scale. Forgotten: it goes on 2 hours
+  after the last movement on the scales. What the pots on the scales lost beyond normal drinking
+  counts as plant, so also a net or clips pulling on the plant. Without the button a lifted pot
+  pauses as well, until 30 minutes after the last pot is back.
+- **Runoff bucket:** enter its size. The level is estimated from the runoff of the weighed pots and
+  warns at 75 %; press *Runoff bucket emptied* after emptying. Only a real sensor (*Runoff bucket
+  full*, mapped in the sensors) stops the pump.
+- **No scale:** without any reading for an hour, *Automatic irrigation* repeats yesterday's shots
+  at 70 % while the lights are on, with an alert.
 - **Automatic irrigation:** turn on the switch *Automatic irrigation* and disable the
   `dryback_irrigation` blueprint. The flow per pot is learned from the first shots;
   optionally set *Wilting weight (g)* as a hard lower limit.

@@ -57,7 +57,9 @@ from .const import (
     DEFAULT_TAP_HARDNESS,
     DEFAULT_TAP_WATER_EC,
     NUM_FINAL_FLUSH_DAYS,
+    NUM_BUCKET_L,
     NUM_SAUCER_VOLUME,
+    NUM_SUBSTRATE_DRY_G,
     NUM_TAP_HARDNESS,
     NUM_TAP_WATER_EC,
     DEFAULT_DEHUM_MIN_PAUSE,
@@ -327,6 +329,22 @@ NUTRIENT_NUMBERS: tuple[PGNumberDescription, ...] = (
         native_unit_of_measurement="mL", mode=NumberMode.BOX,
         icon="mdi:bowl-outline",
         default_fn=lambda c: c._safety_num(NUM_SAUCER_VOLUME, DEFAULT_SAUCER_VOLUME),
+    ),
+    PGNumberDescription(
+        key=NUM_SUBSTRATE_DRY_G,
+        translation_key="substrate_dry_g",
+        native_min_value=0, native_max_value=20000, native_step=1,
+        native_unit_of_measurement="g", mode=NumberMode.BOX,
+        icon="mdi:sack",
+        default_fn=lambda c: c._safety_num(NUM_SUBSTRATE_DRY_G, 0.0),
+    ),
+    PGNumberDescription(
+        key=NUM_BUCKET_L,
+        translation_key="runoff_bucket_l",
+        native_min_value=0, native_max_value=200, native_step=1,
+        native_unit_of_measurement="L", mode=NumberMode.BOX,
+        icon="mdi:bucket-outline",
+        default_fn=lambda c: c._safety_num(NUM_BUCKET_L, 0.0),
     ),
 )
 

@@ -93,7 +93,7 @@ export function weightChart(c: Ctx, pot = 0, height = 240, perPot = false): Tpl 
   const rules: PlotRule[] = [];
   const areas: PlotArea[] = [];
   if (fc != null) rules.push({ y: fc, label: u.fc });
-  if (tg?.w_peak_target != null && fc != null && Math.abs(tg.w_peak_target - fc) > 5) {
+  if (tg?.w_peak_target != null && fc != null && Math.abs(tg.w_peak_target - fc) > (dry != null ? (fc - dry) * 0.06 : 5)) {
     rules.push({ y: tg.w_peak_target, label: u.peak_target });
   }
   if (ref != null && dry != null && ref > dry && band) {
