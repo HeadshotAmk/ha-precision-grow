@@ -662,3 +662,12 @@ def test_peak_missed(shots, weight, expected):
 def test_calibration_issue(dry, fc, issue):
     r = st.calibration_issue(dry, fc, POT)
     assert (r[0] if r else None) == issue
+
+
+def test_wilting_limit_does_not_sink_with_the_peak():
+    """A pot that was only half refilled gets the emergency shot at the same weight."""
+    t = targets("stretch")
+    limit = weight_at(t.wilting_dryback)
+    half = FC - 600
+    assert st.is_wilting(t, summary(pot(limit - 10, w_peak=half))) is True
+    assert st.is_wilting(t, summary(pot(limit + 10, w_peak=half))) is False

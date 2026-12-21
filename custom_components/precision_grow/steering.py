@@ -420,6 +420,7 @@ class PotSummary:
     below_wilt: bool              # any pot below its wilting weight
     pots: int
     day_dryback: float            # median relative dryback vs the peak of the regular shots (%)
+    fc_dryback: float             # max relative dryback vs field capacity (driest pot, %)
 
 
 def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
@@ -451,6 +452,7 @@ def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
         day_dryback=round(
             median(relative_dryback(p.day_peak(), p.weight, p.w_dry) or 0.0 for p in pots), 2
         ),
+        fc_dryback=round(max(relative_dryback(p.w_fc, p.weight, p.w_dry) or 0.0 for p in pots), 2),
     )
 
 
@@ -458,8 +460,15 @@ def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
 # Safety
 # =========================================================================== #
 def is_wilting(targets: Targets, summary: PotSummary) -> bool:
-    """R23: driest pot beyond target_max + 10 % or below its wilting weight."""
-    return summary.safety_dryback > targets.wilting_dryback or summary.below_wilt
+    """R23: driest pot beyond target_max + 10 % or below its wilting weight.
+
+    Judged against the last peak and against field capacity: the peak sinks
+    when a pot is not refilled, field capacity is a fixed reference.
+    """
+    return (
+        max(summary.safety_dryback, summary.fc_dryback) > targets.wilting_dryback
+        or summary.below_wilt
+    )
 
 
 def is_substrate_wet(targets: Targets, dryback: float) -> bool:
