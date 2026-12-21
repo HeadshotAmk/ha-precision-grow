@@ -378,7 +378,7 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=[
             "ok", "wilting", "substrate_wet", "first_dryback", "saturated",
-            "needs_calibration", "inactive_phase", "no_weight",
+            "needs_calibration", "inactive_phase", "no_weight", "peak_missed",
         ],
         icon="mdi:sprout-outline",
         value_fn=lambda d: d.get("steering_status"),

@@ -351,7 +351,7 @@
       "drain_last": { "name": "Abfluss letzter Shot" },
       "drain_today_pct": { "name": "Abfluss heute (% der Shots)" },
       "steering_mode": { "name": "Steuerungsart", "state": { "vegetative": "Vegetativ", "generative": "Generativ", "mixed": "EC vegetativ, Dryback generativ" } },
-      "steering_status": { "name": "Steuerungsstatus", "state": { "ok": "OK", "wilting": "Welkegefahr", "substrate_wet": "Substrat noch nass", "first_dryback": "Erster Dryback nach Umtopfen", "saturated": "Topf gesättigt", "needs_calibration": "Kalibrierung nötig", "inactive_phase": "In dieser Phase inaktiv", "no_weight": "Kein Gewichtssensor" } },
+      "steering_status": { "name": "Steuerungsstatus", "state": { "peak_missed": "Topf nicht voll", "ok": "OK", "wilting": "Welkegefahr", "substrate_wet": "Substrat noch nass", "first_dryback": "Erster Dryback nach Umtopfen", "saturated": "Topf gesättigt", "needs_calibration": "Kalibrierung nötig", "inactive_phase": "In dieser Phase inaktiv", "no_weight": "Kein Gewichtssensor" } },
       "dryback_target_min": { "name": "Dryback-Ziel min" },
       "dryback_target_max": { "name": "Dryback-Ziel max" },
       "p3_dryback": { "name": "Nacht-Dryback (P3)" },

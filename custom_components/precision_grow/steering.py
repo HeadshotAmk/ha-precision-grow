@@ -91,6 +91,9 @@ WET_DELAY_MAX_MIN = 240        # R24, plan decision: delay P1 at most until ligh
 RATE_WINDOW_DAYS = 3           # plan decision: 3-day mean of the measured rates
 LAST_SHOT_STEP_MIN = 15        # R17, plan decision: move the last shot at most 15 min per day
 LAST_SHOT_FALLBACK_LEAD_MIN = 180  # old fixed P3_LEAD_H (3 h), used until rates are measured
+PEAK_MISSED_MIN_PCT = 5.0      # own: P1 cap reached and still >= 5 % of the substrate below FC
+CAL_WATER_MAX_PCT = 95.0       # own: no substrate holds more water than its own volume
+CAL_WATER_MIN_PCT = 20.0       # own: less water between dry and FC is not a full pot
 MIN_RATE_WINDOW_H = 0.25       # own: ignore rate samples over less than 15 min
 
 # --------------------------------------------------------------------------- #
@@ -387,6 +390,7 @@ class Pot:
     w_wilt: float | None = None
     w_peak: float | None = None
     w_peak_target: float | None = None
+    w_peak_day: float | None = None  # peak before an emergency shot (night dryback reference)
 
     @property
     def calibrated(self) -> bool:
@@ -395,6 +399,10 @@ class Pot:
     def ref_peak(self) -> float:
         """Reference peak: weight after the last shot, else field capacity."""
         return self.w_peak if self.w_peak is not None else self.w_fc
+
+    def day_peak(self) -> float:
+        """Peak of the regular shots: an emergency shot does not restart the night."""
+        return self.w_peak_day if self.w_peak_day is not None else self.ref_peak()
 
 
 @dataclass(frozen=True)
@@ -411,6 +419,7 @@ class PotSummary:
     wettest_at_saturation: bool   # any pot at or above full saturation
     below_wilt: bool              # any pot below its wilting weight
     pots: int
+    day_dryback: float            # median relative dryback vs the peak of the regular shots (%)
 
 
 def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
@@ -439,6 +448,9 @@ def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
         wettest_at_saturation=any(at_sat),
         below_wilt=any(p.w_wilt is not None and p.w_wilt > 0 and p.weight < p.w_wilt for p in pots),
         pots=len(pots),
+        day_dryback=round(
+            median(relative_dryback(p.day_peak(), p.weight, p.w_dry) or 0.0 for p in pots), 2
+        ),
     )
 
 
@@ -488,6 +500,33 @@ def p1_complete(
             return True
         return summary.above_fc and p1_runoff_ml >= pct_to_ml(P1_RUNOFF_MIN_PCT, substrate_ml)
     return summary.to_fc_ml < pct_to_ml(P1_GEN_MIN_HEADROOM_PCT, substrate_ml)
+
+
+def peak_missed_ml(summary: PotSummary, p1_shots: int, substrate_ml: float) -> float | None:
+    """Water missing up to FC when P1 ended at its shot cap, else None.
+
+    Only reported, never watered on top: with a wrong field capacity more shots
+    would drown the pot.
+    """
+    if p1_shots < P1_MAX_SHOTS or summary.to_fc_ml < pct_to_ml(PEAK_MISSED_MIN_PCT, substrate_ml):
+        return None
+    return summary.to_fc_ml
+
+
+def calibration_issue(
+    w_dry: float | None, w_fc: float | None, substrate_ml: float
+) -> tuple[str, float] | None:
+    """Implausible calibration: ``(reversed | high | low, water in mL)`` or None."""
+    if w_dry is None or w_fc is None or substrate_ml <= 0:
+        return None
+    water = w_fc - w_dry
+    if water <= 0:
+        return "reversed", water
+    if water > pct_to_ml(CAL_WATER_MAX_PCT, substrate_ml):
+        return "high", water
+    if water < pct_to_ml(CAL_WATER_MIN_PCT, substrate_ml):
+        return "low", water
+    return None
 
 
 def p1_shot_ml(targets: Targets, summary: PotSummary, substrate_ml: float) -> float:
@@ -752,6 +791,13 @@ class DayState:
     p3_dryback: float | None = None         # night dryback measured at the first shot
     day_rate_samples: list[float] | None = None
     phase_times: dict[str, str] | None = None  # first entry per day phase (panel bands)
+    emergency_at: str | None = None         # last emergency shot (its rates are not measured)
+    peak_missed_ml: float | None = None     # last P1 ended this far below FC
+
+    def emergency_since(self, start: datetime) -> bool:
+        """True when an emergency shot fell after ``start``."""
+        at = _ts(self.emergency_at)
+        return at is not None and at >= start
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -765,7 +811,10 @@ class DayState:
 
     def new_day(self, key: str) -> DayState:
         """Start a new day at lights-on: keep the last shot, reset the rest."""
-        return DayState(key=key, phase="P0", last_shot_at=self.last_shot_at, lead_min=self.lead_min)
+        return DayState(
+            key=key, phase="P0", last_shot_at=self.last_shot_at, lead_min=self.lead_min,
+            emergency_at=self.emergency_at, peak_missed_ml=self.peak_missed_ml,
+        )
 
 
 @dataclass(frozen=True)
@@ -833,7 +882,7 @@ def decide(
     # --- P0: lights-on until the first shot ------------------------------ #
     first_dryback_done = False
     if phase == "P0":
-        dry = summary.control_dryback
+        dry = summary.day_dryback
         earliest = lights_on_at + timedelta(minutes=targets.first_shot_delay_min)
         if targets.first_dryback:
             # R25: after transplant wait for the first 50 % dryback (3-7 days)

@@ -994,3 +994,70 @@ async def test_flush_recipe_volume_covers_all_plants(hass, freezer, tmp_path):
     await c.async_refresh()
     # 4 plants x (750 mL runoff + 500 mL refill) = 5 L
     assert c.data["flush_recipe"]["mix"]["volume_l"] == 5.0
+
+
+def _keys(c):
+    return {a["key"] for a in c.data["alerts"]}
+
+
+async def test_vpd_alert_waits_ten_minutes(hass, freezer, tmp_path):
+    """Leaving the band for a few minutes is normal control, not an alert."""
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = (await _climate_entry(hass, tmp_path))[0]
+    c = entry.runtime_data
+    for temp, rh, ticks in ((30, 30, 8), (26, 65, 2), (30, 30, 8)):
+        _climate(hass, temp, rh)
+        for _ in range(ticks):
+            freezer.tick(timedelta(seconds=30))
+            await c.async_refresh()
+            assert "vpd_high" not in _keys(c)
+    assert c.data["vpd_status"] == "high"
+    for _ in range(14):
+        freezer.tick(timedelta(seconds=30))
+        await c.async_refresh()
+    assert "vpd_high" in _keys(c)
+
+
+async def test_emergency_shot_keeps_the_night_dryback(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    c.state.update(field_capacity=2700.0, dry_weight=900.0)
+    c._pot_state(0).update(w_peak=2700.0, w_peak_day=None)
+    c._set_peak(0, 1660.0, "emergency")
+    c._set_peak(0, 1700.0, "emergency")
+    assert c._pot_state(0)["w_peak_day"] == 2700.0 and c._pot_state(0)["w_peak"] == 1700.0
+    c._set_peak(0, 1800.0, "p1")
+    assert c._pot_state(0)["w_peak_day"] is None
+
+
+async def test_implausible_calibration_is_reported(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    size = c.pot_ml()
+    c.state.update(dry_weight=900.0, field_capacity=900.0 + size * 0.6)
+    await c.async_refresh()
+    assert not any(k.startswith("calibration_") for k in _keys(c))
+    c.state["field_capacity"] = 900.0 + size
+    await c.async_refresh()
+    alert = next(a for a in c.data["alerts"] if a["key"] == "calibration_high")
+    assert alert["params"]["ml"] == round(size)
+
+
+async def test_missed_peak_is_reported_until_the_pot_is_full(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    await c.async_set_phase("stretch")
+    c.state["auto_irrigation"] = True
+    day = c._day_state()
+    day.peak_missed_ml = 700.0
+    c._set_day_state(day)
+    await c.async_refresh()
+    assert c.data["steering_status"] == "peak_missed" and "peak_missed" in _keys(c)
+    day = c._day_state()
+    day.peak_missed_ml = None
+    c._set_day_state(day)
+    await c.async_refresh()
+    assert "peak_missed" not in _keys(c)

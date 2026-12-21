@@ -617,3 +617,48 @@ def test_replanned_last_shot_follows_lights_off():
     assert st.replanned_last_shot(old, 180, off) == datetime(2026, 12, 8, 16, 0).isoformat()
     assert st.replanned_last_shot(datetime(2026, 12, 8, 16, 0).isoformat(), 180, off) is None
     assert st.replanned_last_shot(old, None, off) is None
+
+
+# --------------------------------------------------------------------------- #
+# Emergency shot, missed peak, calibration check
+# --------------------------------------------------------------------------- #
+def test_emergency_shot_does_not_restart_the_night():
+    w = weight_at(62)
+    s = summary(pot(w, w_peak=w + 30, w_peak_day=FC))
+    assert s.day_dryback == pytest.approx(62, abs=0.1)
+    assert s.control_dryback < 6  # since the emergency shot
+
+
+def test_no_wet_delay_after_an_emergency_shot():
+    """A pot that nearly wilted must not wait as "still wet"."""
+    t = targets("stretch")
+    w = weight_at(58)
+    now = ON + timedelta(minutes=t.first_shot_delay_min + 5)
+    s = summary(pot(w, w_peak=w + 10, w_peak_day=FC))
+    d = run(now, t, s, day("P0", lights_on_dryback=57.0,
+                           last_shot_at=(now - timedelta(hours=1)).isoformat()))
+    assert d.kind == "p1" and not d.wet
+
+
+def test_new_day_keeps_emergency_and_missed_peak():
+    d = day("P3", emergency_at=ON.isoformat(), peak_missed_ml=700.0).new_day("2026-12-09")
+    assert d.emergency_since(ON) and not d.emergency_since(ON + timedelta(minutes=1))
+    assert d.peak_missed_ml == 700.0
+
+
+@pytest.mark.parametrize("shots,weight,expected", [
+    (15, 1900.0, 600.0),   # cap reached, 20 % of the substrate missing
+    (15, 2400.0, None),    # cap reached, nearly full
+    (9, 1900.0, None),     # P1 still has shots left
+])
+def test_peak_missed(shots, weight, expected):
+    assert st.peak_missed_ml(summary(pot(weight)), shots, POT) == expected
+
+
+@pytest.mark.parametrize("dry,fc,issue", [
+    (900, 2700, None), (DRY, FC, None), (2400, 5400, "high"),
+    (1000, 1400, "low"), (2700, 900, "reversed"), (None, 2700, None), (900, None, None),
+])
+def test_calibration_issue(dry, fc, issue):
+    r = st.calibration_issue(dry, fc, POT)
+    assert (r[0] if r else None) == issue

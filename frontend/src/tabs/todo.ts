@@ -57,8 +57,10 @@ export function todos(c: Ctx): Todo[] {
       why: reasons.map((r) => t.lock_reasons[r] ?? r).join(", "),
       action: html`<button class="action" @click=${() => c.moreInfo("irrigation_locked")}>${u.details}</button>` });
   }
-  const res = c.status("reservoir_status");
-  if (res === "critical" || res === "low" || res === "warning") {
+  // The alert, not the raw status: it does not flicker at the threshold
+  const active = ((c.state("alert_level")?.attributes.items ?? []) as Alert[]).map((a) => a.key);
+  const res = active.includes("reservoir_critical") ? "critical" : active.includes("reservoir_low") ? "low" : undefined;
+  if (res) {
     out.push({ severity: res === "critical" ? "critical" : "warning", title: u.todo_refill, why: refillMix(c),
       covers: ["reservoir_low", "reservoir_critical"], action: goButton(c, "nutrients", u.go_nutrients) });
   }
@@ -125,7 +127,7 @@ export function todos(c: Ctx): Todo[] {
 }
 
 /** Why an alert matters: what the automation does about it, or what to do by hand. */
-function explain(c: Ctx, key: string): { why?: string; auto?: boolean } {
+function explain(c: Ctx, key: string): { why?: string; auto?: boolean; action?: Tpl } {
   const t = c.t;
   const u = t.ui;
   const steering = c.state("auto_irrigation")?.state === "on" && c.state("irrigation_locked")?.state !== "on";
@@ -138,7 +140,9 @@ function explain(c: Ctx, key: string): { why?: string; auto?: boolean } {
   if (steering && (key === "dryback_high" || key === "dryback_low")) return { auto: true, why: u.why_dryback_auto };
   if (steering && key === "substrate_wet") return { auto: true };
   if (key === "root_zone_wet") return { auto: steering, why: u.why_root_zone_wet };
-  return { why: u.why[key] };
+  const why = u.why[key];
+  if (key === "peak_missed" || key.startsWith("calibration_")) return { why, action: goButton(c, "settings", u.go_settings) };
+  return { why };
 }
 
 export function todoList(c: Ctx): Tpl {
