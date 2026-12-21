@@ -3033,8 +3033,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if w is None:
                 continue
             self._set_pot_cal(i, "fc", w)
-            # The pot is at FC now: fresh dryback reference (W_peak)
-            self._pot_state(i).update(w_peak=w, w_peak_day=None)
+            # The pot is at FC now: fresh dryback reference (W_peak). The learned
+            # saturation weight belongs to the old pot; kept, it would switch
+            # the overwatering lock off after moving to a lighter pot.
+            self._pot_state(i).update(w_peak=w, w_peak_day=None, w_peak_target=None, w_sat=None)
             changed = True
         if changed:
             await self.async_save_state()

@@ -1061,3 +1061,15 @@ async def test_missed_peak_is_reported_until_the_pot_is_full(hass, freezer, tmp_
     c._set_day_state(day)
     await c.async_refresh()
     assert "peak_missed" not in _keys(c)
+
+
+async def test_new_field_capacity_drops_the_learned_saturation(hass, freezer, tmp_path):
+    """A learned W_sat from a heavier pot must not disable the overwatering lock."""
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    c.state.update(field_capacity=5400.0, dry_weight=900.0)
+    c._pot_state(0)["w_sat"] = 5455.0
+    hass.states.async_set(WEIGHT, "2700")
+    await c.async_calibrate_field_capacity()
+    assert c.saturation_weight(0) == pytest.approx(2700 + 0.03 * c.pot_ml())
