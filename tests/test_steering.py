@@ -715,3 +715,18 @@ def test_p1_water_limit():
 def test_p1_shot_grows_only_when_much_is_missing(missing, uptake, expected):
     s = st.summarize_pots([st.Pot(4000 - missing, 500, 4000, full=False)], POT)
     assert st.p1_shot_ml(targets("stretch"), s, POT, uptake) == expected
+
+
+def test_catch_up_after_a_pause_past_the_last_shot():
+    t = targets("stretch")
+    now = OFF - timedelta(hours=2)
+    s = summary(pot(weight_at(12), w_peak=FC, w_peak_target=FC))
+    plan = (OFF - timedelta(hours=3)).isoformat()
+    last = (now - timedelta(hours=2)).isoformat()
+    assert run(now, t, s, day("P2", planned_last_shot_at=plan, last_shot_at=last)).shot_ml == 0
+    d = run(now, t, s, day("P2", planned_last_shot_at=plan, last_shot_at=last, catch_up=True))
+    assert d.kind == "p2" and d.reason == "catch_up"
+    full = summary(pot(FC, w_peak=FC, w_peak_target=FC))
+    assert run(now, t, full, day("P3", catch_up=True, last_shot_at=last)).reason == "catch_up_done"
+    late = OFF - timedelta(minutes=20)
+    assert run(late, t, s, day("P3", catch_up=True, last_shot_at=last)).shot_ml == 0

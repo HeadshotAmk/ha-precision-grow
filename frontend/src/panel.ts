@@ -233,7 +233,7 @@ class PrecisionGrowPanel extends LitElement {
     const pPhase = c.state("p_phase")?.state ?? g.history?.day?.phase ?? null;
     const auto = c.state("auto_irrigation");
     const locked = c.state("irrigation_locked")?.state === "on";
-    const paused = c.state("steering_status")?.state === "pot_off";
+    const paused = ["pot_off", "plant_work"].includes(c.state("steering_status")?.state ?? "");
     const alert = c.state("alert_level");
     const count = alert?.attributes.count ?? 0;
     const when = [week !== null ? fill(u.week, { n: week }) : "", day !== null ? fill(u.day_n, { n: day }) : ""].filter(Boolean).join(", ");

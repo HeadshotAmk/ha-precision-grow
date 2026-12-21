@@ -859,6 +859,7 @@ class DayState:
     peak_missed_ml: float | None = None     # last P1 ended this far below FC
     p1_need_ml: float = 0.0                 # water missing at the first P1 shot (driest pot)
     p1_given_ml: float = 0.0                # water given in P1 per pot
+    catch_up: bool = False                  # after a pause: refill once before the night
 
     def emergency_since(self, start: datetime) -> bool:
         """True when an emergency shot fell after ``start``."""
@@ -995,9 +996,17 @@ def decide(
         return Decision("P1", ml, kind="p1", reason="p1", next_shot_at=now,
                         first_dryback_done=first_dryback_done)
 
+    # --- After a pause past the planned last shot: refill once ---------- #
+    if phase == "P3" and day.catch_up:
+        return decide_catch_up(now, lights_off_at, targets, summary, day, substrate_ml,
+                               since_last, gap_end, next_morning)
+
     # --- P2: hold the peak until the planned last shot ------------------- #
     if phase == "P2":
         planned = _ts(day.planned_last_shot_at)
+        if planned is not None and now >= planned and day.catch_up:
+            return decide_catch_up(now, lights_off_at, targets, summary, day, substrate_ml,
+                                   since_last, gap_end, next_morning)
         if planned is not None and now >= planned:
             return Decision("P3", reason="last_shot_reached", next_shot_at=next_morning)
         if not p2_shot_due(targets, summary):
@@ -1018,6 +1027,23 @@ def decide(
 
     # --- P3 while the lights are still on: no shots ---------------------- #
     return Decision("P3", reason="p3", next_shot_at=next_morning)
+
+
+def decide_catch_up(
+    now: datetime, lights_off_at: datetime, targets: Targets, summary: PotSummary,
+    day: DayState, substrate_ml: float, since_last: float, gap_end: datetime,
+    next_morning: datetime,
+) -> Decision:
+    """P2 time is over but a pause kept the pot from its last shots."""
+    if now < lights_off_at - timedelta(minutes=30) and p2_shot_due(targets, summary) and (
+        not anti_drown(summary)
+    ):
+        if since_last < MIN_SHOT_GAP_MIN:
+            return Decision("P3", reason="catch_up", next_shot_at=gap_end)
+        return Decision("P3", p2_shot_ml(summary.since_shot_ml, substrate_ml,
+                                         targets.p2_shot_factor), kind="p2",
+                        reason="catch_up", next_shot_at=now)
+    return Decision("P3", reason="catch_up_done", next_shot_at=next_morning)
 
 
 def with_phase(day: DayState, phase: str) -> DayState:

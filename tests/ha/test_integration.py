@@ -1120,9 +1120,10 @@ async def test_lifted_pot_pauses_irrigation(hass, freezer, tmp_path, lifted):
     assert next(a for a in c.data["alerts"] if a["key"] == "pot_off")["severity"] == "warning"
     c.state["auto_irrigation"] = False  # only the pause is tested here
     hass.states.async_set(lifted, "1880")
-    await _tick(hass, freezer, 30)
-    assert c.data["steering_status"] == "pot_off"  # wait until it stands still
-    for _ in range(8):
+    for _ in range(55):  # the next pot may still be outside: wait 30 min
+        await _tick(hass, freezer, 30)
+        assert c.data["steering_status"] == "pot_off"
+    for _ in range(16):
         await _tick(hass, freezer, 30)
     assert c.data["steering_status"] != "pot_off" and not c.data["irrigation_locked"]
 
@@ -1221,3 +1222,137 @@ async def test_touching_the_pot_does_not_change_the_transpiration(hass, freezer,
     for i in range(20):
         await _weigh(hass, freezer, c, 1840 - 400 - i)
     assert c.state["ema_transpiration"] == pytest.approx(before, rel=0.1)
+
+
+# --------------------------------------------------------------------------- #
+# Plant work, backup mode, runoff bucket, dry weight from the empty pot
+# --------------------------------------------------------------------------- #
+async def _ticks(hass, freezer, n, seconds=30):
+    for _ in range(n):
+        await _tick(hass, freezer, seconds)
+
+
+async def test_plant_work_in_stages(hass, freezer, tmp_path):
+    """Two pots out, back, the next two: paused all the time, the cut becomes plant weight."""
+    entry, c = await _two_pots(hass, tmp_path, freezer, hour=7)  # 08:00 Berlin, lights on
+    c._pot_state(0)["plant_g"] = 300.0
+    c._pot_state(1)["plant_g"] = 300.0
+    hass.states.async_set(WEIGHT, "2200")
+    hass.states.async_set(WEIGHT2, "2200")
+    await _ticks(hass, freezer, 10)
+    await hass.services.async_call("button", "press", {
+        "entity_id": _uid_entity(hass, entry, "button", "work_start")}, blocking=True)
+    assert c.data["steering_status"] == "plant_work"
+    hass.states.async_set(WEIGHT, "180")
+    await _ticks(hass, freezer, 40)
+    hass.states.async_set(WEIGHT, "2000")  # back, 200 g lighter, and pressed a bit
+    hass.states.async_set(WEIGHT, "2100")
+    await _ticks(hass, freezer, 2)
+    hass.states.async_set(WEIGHT, "2000")
+    await _ticks(hass, freezer, 40)        # pots without a scale are out now
+    hass.states.async_set(WEIGHT2, "180")
+    await _ticks(hass, freezer, 40)
+    hass.states.async_set(WEIGHT2, "2100")
+    await _ticks(hass, freezer, 20)
+    assert c.data["steering_status"] == "plant_work" and hass.states.get(PUMP).state == "off"
+    assert c.state["irrigation_shots"] == 0
+    await hass.services.async_call("button", "press", {
+        "entity_id": _uid_entity(hass, entry, "button", "work_done")}, blocking=True)
+    await _ticks(hass, freezer, 2)
+    assert c.data["steering_status"] != "plant_work"
+    assert c.plant_weight(0) == pytest.approx(100, abs=20)
+    assert c.plant_weight(1) == pytest.approx(200, abs=20)
+    assert c.data["weight"] == pytest.approx(1900, abs=20)  # the water did not change
+    assert c._pot_state(0)["recheck"] and c._day_state().catch_up
+
+
+async def test_forgotten_plant_work_ends_by_itself(hass, freezer, tmp_path):
+    entry, c = await _two_pots(hass, tmp_path, freezer, hour=7)
+    await c.async_plant_work(True)
+    c.state["auto_irrigation"] = False  # only the pause is tested here
+    await _ticks(hass, freezer, 230)  # 1 h 55 min without movement
+    assert c.data["steering_status"] == "plant_work"
+    await _ticks(hass, freezer, 12)
+    assert c.data["steering_status"] != "plant_work" and not c.state.get("work")
+
+
+async def test_pot_that_never_stands_still_counts_after_15_minutes(hass, freezer, tmp_path):
+    entry, c = await _two_pots(hass, tmp_path, freezer, hour=7)
+    await c.async_plant_work(True)
+    await c.async_plant_work(False)
+    for i in range(40):  # a fan shakes the scale +-40 g
+        hass.states.async_set(WEIGHT, str(1900 + (40 if i % 2 else -40)))
+        await _tick(hass, freezer, 30)
+    assert c.data["steering_status"] != "plant_work"
+
+
+async def test_backup_mode_without_any_scale(hass, freezer, tmp_path):
+    entry, c = await _two_pots(hass, tmp_path, freezer, hour=5)  # 06:00 Berlin
+    on_at = c._light_window(dt_util.now())[0]
+    yesterday = on_at - timedelta(days=1)
+    c.state["shot_log"] = [
+        {"ts": (yesterday + timedelta(hours=h)).isoformat(), "ml": 100.0, "kind": "p1"}
+        for h in (1, 2, 3)
+    ]
+    hass.states.async_set(WEIGHT, "unavailable")
+    hass.states.async_set(WEIGHT2, "unavailable")
+    await _ticks(hass, freezer, 30)
+    assert "scale_missing" in _keys(c) and c.data["steering_status"] == "no_weight"
+    await _ticks(hass, freezer, 100)
+    assert c.data["steering_status"] == "backup" and "backup_mode" in _keys(c)
+    asked = []
+    for _ in range(200):  # until 2 h 45 min after lights-on: two shots due
+        await _tick(hass, freezer, 30)
+        if c._auto_shot and (not asked or asked[-1] is not c._auto_shot):
+            asked.append(c._auto_shot)
+    assert c.state["backup_done"]["n"] == 2
+    # the first one ran before this loop; every shot is 70 % of yesterday's 100 mL
+    assert asked and all(a["ml"] == 70.0 and a["kind"] == "backup" for a in asked)
+    # logged without a weight, so tomorrow has a plan as well
+    assert len([s for s in c.state["shot_log"] if s.get("kind") == "backup"]) == 2
+
+
+async def test_one_scale_missing_keeps_steering(hass, freezer, tmp_path):
+    entry, c = await _two_pots(hass, tmp_path, freezer, hour=7)
+    hass.states.async_set(WEIGHT, "unavailable")
+    await _ticks(hass, freezer, 30)
+    assert c.data["steering_status"] not in ("no_weight", "backup")
+    assert "scale_missing" in _keys(c)
+
+
+async def test_runoff_bucket(hass, freezer, tmp_path):
+    entry, c = await _two_pots(hass, tmp_path, freezer, hour=7)
+    await c.async_set_number("runoff_bucket_l", 16)
+    c.state["bucket_ml"] = 12500.0
+    await c.async_refresh()
+    assert c.data["bucket_pct"] == 78 and "bucket_high" in _keys(c)
+    assert "bucket_full" not in c.data["irrigation_lock_reasons"]  # an estimate never stops
+    await c.async_bucket_emptied()
+    assert c.data["bucket_pct"] == 0
+
+
+async def test_bucket_sensor_stops_the_pump(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    hass.states.async_set("binary_sensor.bucket", "on")
+    entry = await _irrigation_entry(hass, tmp_path)
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "sensor_bucket_full": "binary_sensor.bucket"})
+    c = await _start(hass, entry)
+    await c.async_refresh()
+    assert "bucket_full" in c.data["irrigation_lock_reasons"] and "bucket_full" in _keys(c)
+
+
+async def test_dry_weight_from_empty_pot_and_substrate(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
+    entry = await _irrigation_entry(hass, tmp_path)
+    c = await _start(hass, entry)
+    c.state.update(dry_weight=None, field_capacity=None)
+    hass.states.async_set(WEIGHT, "620")
+    await c.async_calibrate_empty_pot()
+    await c.async_refresh()
+    assert c.data["steering_status"] == "needs_calibration"  # no estimate without the substrate
+    await c.async_set_number("substrate_dry_g", 340)
+    assert c._pot_cal(0)[1] == 960
+    hass.states.async_set(WEIGHT, "2950")
+    await c.async_calibrate_field_capacity()  # "pot is full"
+    assert c.state["field_capacity"] == 2950

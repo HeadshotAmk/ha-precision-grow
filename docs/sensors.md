@@ -35,11 +35,12 @@ device name + entity name (examples below use the `grow1` prefix).
 | `dryback_rate` | %/h | from the weight or VWC series, 10 min samples, runoff after a shot excluded |
 | `transpiration_rate` | g/h | smoothed weight loss per pot, 10 min samples, runoff after a shot excluded |
 | `weight` | g | pot and water: load cell minus `plant_weight` (unknown while the pot is off the scale) |
+| `runoff_bucket` | % | estimated level of the runoff bucket (attribute `liters`) |
 | `plant_weight` | g | estimated plant weight of pot 1, all pots in the attribute `pots` |
 | `p_phase` | enum | P0 lights-on until first shot · P1 ramp · P2 hold · P3 last shot until lights-on (state machine; time-based fallback without calibration) |
 | `shot_volume` | mL | next planned shot (P1 = 3 % of the substrate, P2 = measured dryback, 1–6 %) |
 | `steering_mode` | enum | vegetative / generative / mixed (finish: EC vegetative, dryback generative) |
-| `steering_status` | enum | ok · wilting · substrate_wet · first_dryback · saturated · needs_calibration · inactive_phase · no_weight · peak_missed (P1 ended, pot still below field capacity) · pot_off (paused, a pot is not on its scale) · shot_missing · drain_blocked |
+| `steering_status` | enum | ok · wilting · substrate_wet · first_dryback · saturated · needs_calibration · inactive_phase · no_weight · peak_missed (P1 ended, pot still below field capacity) · pot_off (paused, a pot is not on its scale) · plant_work · backup (no scale, yesterday's shots at 70 %) · shot_missing · drain_blocked |
 | `dryback_target_min` / `_max` | % | P3 dryback band of the steering phase (veg: 50 % until the first dryback after potting, then 25–40 %) |
 | `p3_dryback` | % | night dryback measured right before the first shot |
 | `runoff_today_pct` | % | runoff today in % of the substrate volume (target: vegetative 8–16, generative 1–7) |

@@ -142,6 +142,8 @@ function explain(c: Ctx, key: string): { why?: string; auto?: boolean; action?: 
   if (steering && key === "substrate_wet") return { auto: true };
   if (key === "root_zone_wet") return { auto: steering, why: u.why_root_zone_wet };
   const why = u.why[key];
+  if (key === "plant_work") return { why, action: pressButton(c, "work_done", u.work_done) };
+  if (key === "bucket_high") return { why, action: pressButton(c, "bucket_emptied", u.bucket_emptied) };
   if (key === "peak_missed" || key.startsWith("calibration_")) return { why, action: goButton(c, "settings", u.go_settings) };
   return { why };
 }

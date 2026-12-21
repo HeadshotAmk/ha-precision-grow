@@ -309,6 +309,15 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         value_fn=lambda d: d.get("transpiration_rate"),
     ),
     PGSensorDescription(
+        key="runoff_bucket",
+        translation_key="runoff_bucket",
+        native_unit_of_measurement="%",
+        state_class=SensorStateClass.MEASUREMENT,
+        icon="mdi:bucket-outline",
+        value_fn=lambda d: d.get("bucket_pct"),
+        attrs_fn=lambda c: {"liters": (c.data or {}).get("bucket_l"), "estimate": True},
+    ),
+    PGSensorDescription(
         key="plant_weight",
         translation_key="plant_weight",
         native_unit_of_measurement=UnitOfMass.GRAMS,
@@ -393,7 +402,7 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=[
             "ok", "wilting", "substrate_wet", "first_dryback", "saturated",
-            "needs_calibration", "inactive_phase", "no_weight", "peak_missed", "pot_off",
+            "needs_calibration", "inactive_phase", "no_weight", "peak_missed", "pot_off", "plant_work", "backup",
             "shot_missing", "drain_blocked",
         ],
         icon="mdi:sprout-outline",

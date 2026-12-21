@@ -2,7 +2,7 @@
 // night dryback and daily runoff inside their bands, dryback rates.
 
 import { html, nothing } from "lit";
-import type { Ctx, Tpl } from "../ctx";
+import { pressButton, type Ctx, type Tpl } from "../ctx";
 import { fill } from "../i18n";
 import "../plot";
 import { SERIES, nightsChart, runoffDaysChart, weightChart, weightHistoryKeys } from "./charts";
@@ -44,6 +44,12 @@ function steeringCard(c: Ctx): Tpl {
       ${toggle(c, "irrigation_enabled", t.irrigation_enabled, u.irrigation_enabled_hint,
         locked ? html`<span class="badge critical">${t.irrigation_locked}</span>` : nothing)}
     </div>
+    <div class="actions">
+      ${steer === "plant_work"
+        ? pressButton(c, "work_done", u.work_done)
+        : pressButton(c, "work_start", u.work_start)}
+      <span class="muted">${u.work_hint}</span>
+    </div>
     <div class="readings three">
       ${drybackReading(c)}
       ${c.reading({ key: "p3_dryback", label: t.p3_dryback, value: c.num("p3_dryback"), unit: "%",
@@ -61,6 +67,10 @@ function steeringCard(c: Ctx): Tpl {
         status: steer === "wilting" || steer === "shot_missing" ? "critical" : steer === "ok" ? "ok" : steer ? "warning" : undefined })}
       ${c.reading({ key: "flow_learned", label: t.flow_learned, value: flow, decimals: 0,
         missing: flow === null ? { title: u.flow_unlearned, hint: u.flow_hint } : null })}
+      ${c.num("runoff_bucket") !== null ? c.reading({ key: "runoff_bucket", label: u.bucket,
+        value: c.num("runoff_bucket"), unit: "%", decimals: 0, band: [0, 75],
+        status: (c.num("runoff_bucket") ?? 0) >= 75 ? "warning" : undefined,
+        sub: fill(u.bucket_sub, { l: c.number(c.state("runoff_bucket")?.attributes.liters ?? 0, 1) }) }) : nothing}
     </div>
   </section>`;
 }

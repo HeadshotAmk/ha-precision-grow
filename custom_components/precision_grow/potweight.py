@@ -37,6 +37,7 @@ STABLE_SPREAD_G = 25.0    # own: quiet = readings within 25 g
 BUFFER_S = 900.0          # own: readings kept for the comparison
 REF_AGE_S = 240.0         # own: compare with the weight about 4 min ago
 CUT_MIN_G = 40.0          # own: smaller losses are left to the next full pot
+UNQUIET_S = 900.0         # own: a pot that never stands still counts after 15 min anyway
 
 
 # --------------------------------------------------------------------------- #
@@ -77,6 +78,7 @@ def track(
     limit = dry - substrate_ml * OFF_MARGIN_PCT / 100.0 if dry is not None else None
 
     if limit is not None and raw < limit:
+        st["active_at"] = now
         if st.get("off_since") is None:
             # Last quiet weight, not the readings while hands were on the pot
             before = [w for t, w in buf if 120 <= now - t <= 360]
@@ -87,17 +89,24 @@ def track(
         out["on_scale"] = False
         return out
 
+    if buf and abs(raw - buf[-1][1]) > STABLE_SPREAD_G:
+        st["active_at"] = now
     buf.append([now, raw])
     while buf and now - buf[0][0] > BUFFER_S:
         buf.pop(0)
     quiet = _quiet(buf, now)
 
     if st.get("off_since") is not None:
+        on_since = st.setdefault("on_since", now)
+        if quiet is None and now - on_since >= UNQUIET_S:
+            quiet = median(w for t, w in buf if now - t <= STABLE_S)  # never still: take the mean
         if quiet is None:
             out["on_scale"] = False  # just put back, still moving
             return out
         before = st.pop("before", None)
         st["off_since"] = None
+        st.pop("on_since", None)
+        st["back_at"] = now
         out["moved"] = True
         if before:
             hours = min(12.0, max(0.0, now - before[0]) / 3600.0)
@@ -232,10 +241,27 @@ def learn_plant(ps: dict[str, Any], day: str, w_full: float, fc: float) -> float
     return ps["plant_g"] - old
 
 
-def apply_cut(ps: dict[str, Any], grams: float) -> float:
-    """Take a cut off the plant weight, never below an empty pot; returns the change."""
+def settled(st: dict[str, Any], now: float) -> float | None:
+    """Quiet weight of a pot on the scale, or after 15 min of moving its mean."""
+    buf = st.get("buf") or []
+    if st.get("off_since") is not None or not buf:
+        return None
+    quiet = _quiet(buf, now)
+    if quiet is not None:
+        return quiet
+    if now - buf[0][0] >= UNQUIET_S:
+        return median(w for t, w in buf if now - t <= STABLE_S)
+    return None
+
+
+def apply_cut(ps: dict[str, Any], grams: float, floor: bool = True) -> float:
+    """Take a cut off the plant weight; returns the change.
+
+    ``floor``: never below an empty pot. Off for plant work, where a net or a
+    clip pulling on the plant may make the pot lighter than the plant weighs.
+    """
     old = float(ps.get("plant_g") or 0.0)
-    new = max(old - grams, min(old, 0.0))
+    new = max(old - grams, min(old, 0.0)) if floor else old - grams
     ps["plant_g"] = round(new, 1)
     ps["full_log"] = [
         {"date": e["date"], "g": round(e["g"] + new - old, 1)} for e in ps.get("full_log") or []

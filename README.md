@@ -48,8 +48,12 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
   again during the grow. Works with up to four scales on one pump: P1 waits for every pot,
   dryback uses the median, the emergency shot the driest pot. The runoff has to drip off beside the
   scale (switch *Full pot detection*, default on; off = fixed field capacity)
-- **Pause when a pot is taken out:** a pot that is not on its scale stops the irrigation, also a
-  running shot. It goes on after all pots stood still for three minutes; alert after an hour
+- **Plant work:** a button pauses the irrigation for defoliating and training, also a running
+  shot; the weight change becomes plant weight, not water. A lifted pot pauses as well. Forgotten
+  or a scale that never stands still: it goes on by itself. No decision on a moving scale
+- **Backup mode:** no scale for an hour: yesterday's shots at 70 % while the lights are on
+- **Runoff bucket:** estimated level with a warning at 75 %, or a real sensor that stops the pump
+- **Dry weight without drying:** empty pot on the scale + substrate as bought (coco brick, perlite)
 - **Alerts from the scales:** no water arrives at a pot, runoff does not leave the scale, two pots
   dry back very differently (thirst or dripper)
 - **PPFD without a PAR sensor:** estimate from light brightness % with a one-time
