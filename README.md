@@ -270,7 +270,7 @@ several, and eight tabs:
   its target pace, transpiration.
 - **Nutrients:** feed EC/pH (7 days), nutrient calculator, flush programme.
 - **Grow log:** phase timeline, next training step, diary form and entries.
-- **Costs & reports:** daily report (coming), energy cost, kWh per device, extra costs and harvest.
+- **Costs:** energy today and in total, kWh per device, extra costs, cost per gram and harvest.
 - **Settings:** lights-on time and photoperiods, PPFD estimate (reference PPFD and
   distances), phase (select, next phase, 12/12 confirm/postpone), calibration (reservoir
   empty/full, per pot: empty pot, substrate, full pot; runoff bucket, leaf offset) with the

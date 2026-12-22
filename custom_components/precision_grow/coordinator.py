@@ -262,6 +262,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "peak_day": None,            # ISO date of the current peak/trough day
             "runoff_log": [],            # list of runoff entries
             "energy_kwh": {},            # entity_id -> kWh
+            "energy_today": None,        # {"date": local date, "kwh": kWh since midnight}
             "harvest": {},               # wet/dry/extra_cost (final)
             "extra_costs": [],           # running cost log [{date, amount, note}]
             # Irrigation safety layer
@@ -3083,6 +3084,14 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             since = dt_util.start_of_local_day(day)
         return max(1.0, (now - since).total_seconds() / 86400.0)
 
+    def _energy_today(self) -> dict[str, Any]:
+        """Consumption of the local calendar day, a new day starts at 0."""
+        day = dt_util.now().date().isoformat()
+        today = self.state.get("energy_today")
+        if not today or today.get("date") != day:
+            today = self.state["energy_today"] = {"date": day, "kwh": 0.0}
+        return today
+
     def _accumulate_energy(self) -> None:
         power_entities = self.entry.data.get(CONF_POWER_ENTITIES) or []
         if isinstance(power_entities, str):
@@ -3103,6 +3112,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self.state["energy_since"] = (
                 self.entry.data.get(CONF_START_DATE) if self.state["energy_kwh"] else None
             ) or dt_util.now().date().isoformat()
+        today = self._energy_today()
         for ent in power_entities:
             st = self.hass.states.get(ent)
             if st is None or st.state in ("unknown", "unavailable", ""):
@@ -3113,6 +3123,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             prev = self.state["energy_kwh"].get(ent, 0.0)
             self.state["energy_kwh"][ent] = prev + watts / 1000.0 * dt_hours
+            today["kwh"] += watts / 1000.0 * dt_hours
 
     # ------------------------------------------------------------------ #
     # Main update
@@ -3367,6 +3378,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         price = float(self._opt(CONF_POWER_PRICE, DEFAULT_POWER_PRICE))
         data["energy_total_kwh"] = round(total_kwh, 3)
         data["energy_cost_eur"] = round(total_kwh * price, 2)
+        today_kwh = self._energy_today()["kwh"]
+        data["energy_today_kwh"] = round(today_kwh, 3)
+        data["energy_today_cost_eur"] = round(today_kwh * price, 2)
         data["daily_cost_eur"] = round(total_kwh * price / self._energy_days(), 2)
         data["energy_by_device"] = {
             k: round(v, 3) for k, v in self.state["energy_kwh"].items()

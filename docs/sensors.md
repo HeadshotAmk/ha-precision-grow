@@ -103,7 +103,9 @@ device name + entity name (examples below use the `grow1` prefix).
 |---|---|---|
 | `energy_total_kwh` | kWh | sum of mapped power sensors; attr `energy_by_device` |
 | `energy_cost_eur` | € | total |
-| `daily_cost_eur` | € | per day |
+| `energy_today_kwh` | kWh | since midnight |
+| `energy_today_cost_eur` | € | since midnight |
+| `daily_cost_eur` | € | average per day |
 | `cost_per_gram` | €/g | after harvest |
 | `test_status` | enum | pass / warning / fail / running; attrs hold full results |
 | `comparison` | text | "A vs B"; attrs hold rows + both summaries |

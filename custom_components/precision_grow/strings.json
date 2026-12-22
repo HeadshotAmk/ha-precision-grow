@@ -411,6 +411,8 @@
       "pore_ec": { "name": "Pore EC" },
       "irrigation_today": { "name": "Irrigation today" },
       "energy_cost_eur": { "name": "Energy cost" },
+      "energy_today_kwh": { "name": "Energy today" },
+      "energy_today_cost_eur": { "name": "Energy cost today" },
       "daily_cost_eur": { "name": "Daily cost" },
       "cost_per_gram": { "name": "Cost per gram" }
     },
@@ -445,7 +447,7 @@
       "tap_water_ec": { "name": "Tap water EC" },
       "tap_hardness_dh": { "name": "Tap water hardness" },
       "final_flush_days": { "name": "Final flush days" },
-      "saucer_volume_ml": { "name": "Saucer volume" },
+      "saucer_volume_ml": { "name": "Saucer holds (flush)" },
       "substrate_dry_g": { "name": "Substrate per pot, as bought" },
       "runoff_bucket_l": { "name": "Runoff bucket size" },
       "wilt_weight_pot": { "name": "{pot} emergency shot below (g)" },

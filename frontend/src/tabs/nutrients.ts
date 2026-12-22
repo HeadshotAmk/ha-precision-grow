@@ -81,7 +81,7 @@ function flushCard(c: Ctx): Tpl {
           <b>CalMag ${c.number(rec.mix.calmag_ml)} · Micro ${c.number(rec.mix.micro_ml)} · Bloom ${c.number(rec.mix.bloom_ml)} mL</b>` : nothing}
       </div>
       ${(rec.notes ?? []).filter((n: any) => n.key !== "flush_ph").map((n: any) => html`<p class="muted">${itemText(t, n, c.lang)}</p>`)}` : nothing}
-    <div class="fields">${numberField(c, "saucer_volume_ml", t.saucer_volume)}</div>
+    <div class="fields">${numberField(c, "saucer_volume_ml", t.saucer_volume, { hint: t.saucer_volume_hint })}</div>
   </div>`;
 }
 

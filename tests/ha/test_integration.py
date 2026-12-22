@@ -949,6 +949,26 @@ async def test_dripping_is_not_transpiration(hass, freezer, tmp_path):
     assert c.data["transpiration_rate"] == pytest.approx(120, rel=0.05)
 
 
+async def test_energy_today_restarts_at_midnight(hass, freezer, tmp_path):
+    """Today counts from local midnight, the total keeps running."""
+    freezer.move_to(datetime(2026, 12, 8, 21, 0, tzinfo=dt_util.UTC))  # 22:00 Berlin
+    _states(hass)
+    hass.states.async_set("sensor.lamp_power", "1000")
+    entry = MockConfigEntry(domain=DOMAIN, version=2, title="Power Grow", data=_base_data(
+        media_path=str(tmp_path), power_entities=["sensor.lamp_power"]))
+    entry.add_to_hass(hass)
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    c = await _start(hass, entry)
+    await _ticks(hass, freezer, 60, 60)  # 23:00
+    assert c.data["energy_today_kwh"] == pytest.approx(1.0, abs=0.05)
+    assert c.data["energy_today_kwh"] == c.data["energy_total_kwh"]
+    price = c.data["energy_cost_eur"] / c.data["energy_total_kwh"]
+    assert c.data["energy_today_cost_eur"] == pytest.approx(price * c.data["energy_today_kwh"], abs=0.01)
+    await _ticks(hass, freezer, 90, 60)  # 00:30 the next day
+    assert c.data["energy_today_kwh"] == pytest.approx(0.5, abs=0.05)
+    assert c.data["energy_total_kwh"] == pytest.approx(2.5, abs=0.05)
+
+
 async def test_options_flow_maps_power_meters(hass, tmp_path):
     """Power sensors can be added and removed after the setup."""
     _states(hass)

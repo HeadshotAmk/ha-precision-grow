@@ -411,6 +411,8 @@
       "pore_ec": { "name": "Porenwasser-EC" },
       "irrigation_today": { "name": "Bewässerung heute" },
       "energy_cost_eur": { "name": "Stromkosten" },
+      "energy_today_kwh": { "name": "Stromverbrauch heute" },
+      "energy_today_cost_eur": { "name": "Stromkosten heute" },
       "daily_cost_eur": { "name": "Stromkosten pro Tag (Ø)" },
       "cost_per_gram": { "name": "Kosten pro Gramm" }
     },
@@ -445,7 +447,7 @@
       "tap_water_ec": { "name": "Leitungswasser-EC" },
       "tap_hardness_dh": { "name": "Wasserhärte Leitungswasser" },
       "final_flush_days": { "name": "Tage Endspülung" },
-      "saucer_volume_ml": { "name": "Untersetzer-Volumen" },
+      "saucer_volume_ml": { "name": "Untersetzer fasst (Spülung)" },
       "substrate_dry_g": { "name": "Substrat pro Topf, wie gekauft" },
       "runoff_bucket_l": { "name": "Größe Abflusseimer" },
       "wilt_weight_pot": { "name": "{pot} Notfall-Shot unter (g)" },

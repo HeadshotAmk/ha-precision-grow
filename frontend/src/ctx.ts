@@ -280,7 +280,8 @@ export class Ctx {
     } else if (o.band && sv != null) {
       const [b0, b1] = o.band;
       const w = Math.max(b1 - b0, Math.abs(b1) * 0.1, 0.1);
-      const lo = Math.min(b0 - w * 0.75, sv - w * 0.1);
+      // a band from 0 has nothing below it (dryback by day)
+      const lo = b0 === 0 && sv >= 0 ? 0 : Math.min(b0 - w * 0.75, sv - w * 0.1);
       const hi = Math.max(b1 + w * 0.75, sv + w * 0.1);
       const pct = (v: number) => ((v - lo) / (hi - lo)) * 100;
       scale = html`<span class="scale" aria-hidden="true">

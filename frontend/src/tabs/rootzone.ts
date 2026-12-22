@@ -112,35 +112,58 @@ function lastRunoff(c: Ctx): Tpl {
     p: `${c.number(phBand[0], 1, true)}–${c.number(phBand[1], 1, true)}` })}</p>` : nothing}`;
 }
 
+const NUM = "[0-9]+([.,][0-9]+)?";
+
+/** One row per plant, only filled rows are saved. */
 function logForm(c: Ctx): Tpl {
   const t = c.t;
+  const u = t.ui;
   const slots = c.grow.runoff_slots?.length ? c.grow.runoff_slots
     : (c.grow.pots ?? []).map((p) => ({ index: p.index, name: p.name }));
+  const rows = slots.length ? slots : [{ index: 1, name: "" }];
+  const field = (form: HTMLElement, name: string) => form.querySelector(`input[name="${name}"]`) as HTMLInputElement;
+  // EC and pH belong together: a started row needs both
+  const onInput = (ev: Event) => {
+    const form = ev.currentTarget as HTMLFormElement;
+    rows.forEach((p, i) => {
+      const cells = ["ec", "ph", "ml"].map((k) => field(form, `${k}_${p.index}`));
+      const started = cells.some((x) => x.value.trim() !== "");
+      const empty = rows.every((r) => ["ec", "ph", "ml"].every((k) => field(form, `${k}_${r.index}`).value.trim() === ""));
+      cells[0].required = cells[1].required = started || (empty && i === 0);
+    });
+  };
   const submit = onSubmit(async (form) => {
     const v = formValues(form);
-    const ec = toNumber(v.runoff_ec);
-    const ph = toNumber(v.runoff_ph);
-    if (ec === undefined || ph === undefined) return false;
-    const data: Record<string, unknown> = { runoff_ec: ec, runoff_ph: ph, note: v.note ?? "" };
-    const vol = toNumber(v.volume_ml);
-    const ppm = toNumber(v.ppm);
-    if (vol !== undefined) data.volume_ml = vol;
-    if (ppm !== undefined) data.ppm = ppm;
-    if (v.pot) data.pot = Number(v.pot);
-    data.fresh = (form.querySelector("input[name=fresh]") as HTMLInputElement | null)?.checked ?? false;
-    return c.service("log_runoff", data);
+    const fresh = field(form, "fresh").checked;
+    let saved = 0;
+    for (const p of rows) {
+      const ec = toNumber(v[`ec_${p.index}`]);
+      const ph = toNumber(v[`ph_${p.index}`]);
+      if (ec === undefined || ph === undefined) continue;
+      const data: Record<string, unknown> = { runoff_ec: ec, runoff_ph: ph, note: v.note ?? "", pot: p.index, fresh };
+      const vol = toNumber(v[`ml_${p.index}`]);
+      if (vol !== undefined) data.volume_ml = vol;
+      if (!(await c.service("log_runoff", data))) return false;
+      // a retry after an error must not save this plant twice
+      for (const k of ["ec", "ph", "ml"]) field(form, `${k}_${p.index}`).value = "";
+      saved++;
+    }
+    return saved > 0;
   });
-  return html`<form @submit=${submit}>
-    ${slots.length > 1 ? html`<label>${t.ui.pot}<select class="input" name="pot">
-      ${slots.map((p) => html`<option value=${p.index}>${c.plant(p.index, p.name)}</option>`)}</select></label>` : nothing}
-    <label>${t.runoff_ec}<input name="runoff_ec" inputmode="decimal" required pattern="[0-9]+([.,][0-9]+)?"></label>
-    <label>${t.runoff_ph}<input name="runoff_ph" inputmode="decimal" required pattern="[0-9]+([.,][0-9]+)?"></label>
-    <label>${t.volume_ml}<input name="volume_ml" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?"></label>
-    <label>${t.ppm}<input name="ppm" inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?"></label>
-    <label class="check wide"><input type="checkbox" name="fresh" value="1"> ${t.ui.fresh}</label>
+  const cell = (p: { index: number; name: string }, key: string, label: string, required = false) => html`<td>
+    <input name="${key}_${p.index}" inputmode="decimal" pattern=${NUM} ?required=${required}
+      aria-label="${c.plant(p.index, p.name)}: ${label}"></td>`;
+  return html`<form class="runoff" @submit=${submit} @input=${onInput}>
+    <table class="tbl inputs">
+      <thead><tr><th>${u.plant}</th><th>EC (mS/cm)</th><th>pH</th><th>${u.volume_optional}</th></tr></thead>
+      <tbody>${rows.map((p, i) => html`<tr><td>${c.plant(p.index, p.name)}</td>
+        ${cell(p, "ec", t.runoff_ec, i === 0)}${cell(p, "ph", t.runoff_ph, i === 0)}${cell(p, "ml", t.volume_ml)}</tr>`)}</tbody>
+    </table>
+    <label class="check wide"><input type="checkbox" name="fresh" value="1"> ${u.fresh}</label>
     <label class="wide">${t.note}<input name="note" maxlength="200"></label>
     <button type="submit">${t.save}</button>
-  </form>`;
+  </form>
+  <p class="muted">${u.runoff_form_hint}</p>`;
 }
 
 export function rootzoneTab(c: Ctx): Tpl {
@@ -173,20 +196,20 @@ export function rootzoneTab(c: Ctx): Tpl {
       ${c.reading({ key: "rootzone_recommendation", label: u.rz_rec, text: rec ? u.rz_recs[rec] ?? rec : undefined,
         status: rec === "flush" || rec === "root_zone_wet" ? "warning" : undefined })}
     </section>
-    <section class="card wide">
-      <h2>${u.chart_ec}</h2>
-      ${ecChart(c)}
-    </section>
-    <section class="card">
-      <h2>${u.chart_ph}</h2>
-      ${phChart(c)}
+    <section class="card" id="log-runoff">
+      <h2>${t.log_runoff}</h2>
+      ${logForm(c)}
     </section>
     <section class="card">
       <h2>${t.last_runoff}</h2>
       ${lastRunoff(c)}
     </section>
-    <section class="card wide" id="log-runoff">
-      <h2>${t.log_runoff}</h2>
-      ${logForm(c)}
+    <section class="card wide">
+      <h2>${u.chart_ec}</h2>
+      ${ecChart(c)}
+    </section>
+    <section class="card wide">
+      <h2>${u.chart_ph}</h2>
+      ${phChart(c)}
     </section>`;
 }

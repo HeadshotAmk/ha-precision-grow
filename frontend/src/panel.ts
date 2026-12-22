@@ -559,6 +559,14 @@ class PrecisionGrowPanel extends LitElement {
     .tbl .off small::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
       background: var(--warning-color, #ffa000); margin-right: 4px; vertical-align: 1px; }
     .tbl + .muted { margin: 10px 0 0; }
+    form .tbl { grid-column: 1 / -1; }
+    .tbl.inputs td { padding: 4px 8px 4px 0; border-top: none; vertical-align: middle; }
+    .tbl.inputs td:last-child { padding-right: 0; }
+    .tbl.inputs input { min-width: 0; }
+    .tbl.inputs { table-layout: fixed; }
+    .tbl.inputs th:first-child { width: 72px; }
+    .tbl.inputs td:first-child { overflow: hidden; text-overflow: ellipsis; }
+    form.runoff + .muted { margin: 12px 0 0; }
 
     form { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; align-items: end; }
     label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--secondary-text-color); }

@@ -688,6 +688,23 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         value_fn=lambda d: d.get("energy_cost_eur"),
     ),
     PGSensorDescription(
+        key="energy_today_kwh",
+        translation_key="energy_today_kwh",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        value_fn=lambda d: d.get("energy_today_kwh"),
+    ),
+    PGSensorDescription(
+        key="energy_today_cost_eur",
+        translation_key="energy_today_cost_eur",
+        native_unit_of_measurement="€",
+        suggested_display_precision=2,
+        icon="mdi:cash-clock",
+        value_fn=lambda d: d.get("energy_today_cost_eur"),
+    ),
+    PGSensorDescription(
         key="daily_cost_eur",
         translation_key="daily_cost_eur",
         native_unit_of_measurement="€",

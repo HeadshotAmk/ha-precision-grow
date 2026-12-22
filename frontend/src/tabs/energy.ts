@@ -1,6 +1,7 @@
 import { html, nothing } from "lit";
 import type { Series } from "../chart";
 import { formValues, toNumber, type Ctx, type Tpl } from "../ctx";
+import { fill } from "../i18n";
 import { chartRange, onSubmit } from "./common";
 import { SERIES } from "./charts";
 
@@ -79,15 +80,27 @@ export function energyTab(c: Ctx): Tpl {
   const metered = c.grow.power_mapped !== false || (c.num("energy_total_kwh") ?? 0) > 0;
   const euro = (key: string, label: string) =>
     c.reading({ key, label, text: c.num(key) === null ? undefined : c.money(c.num(key)!) });
+  const kwh = (key: string) =>
+    c.reading({ key, label: t.kwh_total, value: c.num(key), unit: "kWh", decimals: 2 });
   return html`
     <div class="cols wide"><div class="col">
     <div class="card">
       <h2>${t.ui.costs}</h2>
+      ${metered ? html`
+        <h3>${t.cost_group_today}</h3>
+        <div class="readings">
+          ${kwh("energy_today_kwh")}
+          ${euro("energy_today_cost_eur", t.energy_cost)}
+        </div>
+        <h3>${t.cost_group_total}</h3>
+        <div class="readings">
+          ${kwh("energy_total_kwh")}
+          ${c.reading({ key: "energy_cost_eur", label: t.energy_cost,
+            text: c.num("energy_cost_eur") === null ? undefined : c.money(c.num("energy_cost_eur")!),
+            sub: c.num("daily_cost_eur") === null ? undefined : fill(t.cost_avg, { v: c.money(c.num("daily_cost_eur")!) }) })}
+        </div>` : nothing}
+      <h3>${t.cost_group_other}</h3>
       <div class="readings">
-        ${metered ? html`
-          ${euro("energy_cost_eur", t.cost_total)}
-          ${euro("daily_cost_eur", t.cost_today)}
-          ${c.reading({ key: "energy_total_kwh", label: t.kwh_total, value: c.num("energy_total_kwh"), unit: "kWh" })}` : nothing}
         ${euro("extra_costs_total", t.extras)}
         ${c.num("cost_per_gram") === null
           ? c.reading({ label: t.cost_per_gram, missing: { title: t.ui.after_harvest } })
