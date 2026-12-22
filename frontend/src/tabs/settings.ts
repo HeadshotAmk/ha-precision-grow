@@ -1,8 +1,10 @@
 // Settings tab: everything the integration lets you set or calibrate.
 
 import { html, nothing } from "lit";
+import { keyed } from "lit/directives/keyed.js";
 import "../confirm-button";
-import { numberField, pressButton, selectApply, timeField, type Ctx, type Tpl } from "../ctx";
+import { formValues, numberField, pressButton, selectApply, timeField, toNumber, type Ctx, type Tpl } from "../ctx";
+import { fill } from "../i18n";
 
 /** Phases before flowering: afterwards the 12/12 switch has nothing left to do. */
 const VEG_PHASES = ["seedling", "clone", "veg"];
@@ -60,6 +62,82 @@ function phaseCard(c: Ctx): Tpl {
   </div>`;
 }
 
+let calPot = 0;
+
+/** One pot at a time: empty pot, substrate, full pot, each with its state. */
+function potCalibration(c: Ctx): Tpl {
+  const t = c.t;
+  const u = t.ui;
+  const pots = c.grow.pots ?? [];
+  if (!pots.length) return nothing;
+  if (calPot >= pots.length) calPot = 0;
+  const p = pots[calPot];
+  const now = g(c, p.raw_weight);
+  const own = (p.coco_g ?? 0) + (p.perlite_g ?? 0) > 0;
+  const measured = p.fc_measured === true;
+  const auto = c.state("auto_full")?.state === "on";
+  const step = (name: "empty" | "full") => () => c.service("calibrate_pot", { pot: p.index, step: name });
+  const submit = async (ev: Event) => {
+    ev.preventDefault();
+    const v = formValues(ev.target as HTMLFormElement);
+    const coco = toNumber(v.coco_g);
+    if (coco !== undefined) await c.service("set_substrate", { pot: p.index, coco_g: coco, perlite_g: toNumber(v.perlite_g) ?? 0 });
+  };
+  const num = "[0-9]+([.,][0-9]+)?";
+  return html`
+    ${pots.length > 1 ? html`<div class="potsel cal" role="tablist" aria-label=${t.cal_pot}>
+      ${pots.map((q, i) => html`<button role="tab" aria-selected=${i === calPot} class=${i === calPot ? "on" : ""}
+        @click=${() => { calPot = i; c.refresh(); }}>${q.name}
+        <small>${fill(u.cal_summary, { fc: g(c, q.field_capacity), dry: g(c, q.dry_weight) })}</small></button>`)}
+    </div>` : html`<p class="muted">${fill(u.cal_summary, { fc: g(c, p.field_capacity), dry: g(c, p.dry_weight) })}</p>`}
+    <p class="muted">${fill(u.cal_now, { w: now })}</p>
+    ${keyed(p.index, html`<ol class="steps">
+      <li class=${p.empty_g != null ? "done" : ""}>
+        <span class="stitle">${u.cal_empty_title}</span>
+        <p class="muted">${u.cal_empty_hint}</p>
+        <span class="state">${p.empty_g != null ? fill(u.cal_stored, { v: g(c, p.empty_g) }) : u.cal_open}</span>
+        <div class="actions"><pg-confirm-button label=${u.empty_pot} confirm-label=${fill(u.cal_empty_q, { pot: p.name, w: now })}
+          @confirmed=${step("empty")}></pg-confirm-button></div>
+      </li>
+      <li class=${p.substrate_g ? "done" : ""}>
+        <span class="stitle">${u.cal_substrate_title}</span>
+        <p class="muted">${u.cal_substrate_hint}</p>
+        <span class="state">${!p.substrate_g ? u.cal_open
+          : fill(own ? u.cal_stored : u.cal_stored_all, { v: g(c, p.substrate_g) })}</span>
+        <form @submit=${submit}>
+          <label>${u.coco}<input name="coco_g" inputmode="decimal" required pattern=${num} value=${p.coco_g ?? ""}></label>
+          <label>${u.perlite}<input name="perlite_g" inputmode="decimal" pattern=${num} value=${p.perlite_g ?? ""}></label>
+          <button type="submit">${t.save}</button>
+        </form>
+      </li>
+      <li class=${measured ? "done" : ""}>
+        <span class="stitle">${u.cal_full_title}</span>
+        <p class="muted">${u.cal_full_hint}</p>
+        <span class="state">${measured ? fill(u.cal_stored, { v: g(c, p.field_capacity) })
+          : auto && p.dry_weight != null ? u.fc_learned : u.cal_open}</span>
+        <div class="actions"><pg-confirm-button label=${t.save_fc} confirm-label=${fill(u.cal_full_q, { pot: p.name, w: now })}
+          @confirmed=${step("full")}></pg-confirm-button></div>
+      </li>
+    </ol>`)}`;
+}
+
+function g(c: Ctx, v: number | null | undefined): string {
+  return v == null ? "–" : `${c.number(v, 0)} g`;
+}
+
+/** Bucket size, estimated level and "emptied" in one row. */
+function bucketRow(c: Ctx): Tpl {
+  const u = c.t.ui;
+  const pct = c.num("runoff_bucket");
+  return html`<div class="inline">
+      ${numberField(c, "runoff_bucket_l", u.bucket_size)}
+      ${pct === null ? nothing : html`<span class="state">${fill(u.bucket_level, {
+        p: c.number(pct, 0), l: c.number(c.state("runoff_bucket")?.attributes.liters ?? 0, 1) })}</span>
+        ${pressButton(c, "bucket_emptied", u.bucket_emptied)}`}
+    </div>
+    <p class="muted">${u.bucket_size_hint}</p>`;
+}
+
 function calibrationCard(c: Ctx): Tpl {
   const t = c.t;
   const hasReservoir = !!c.grow.sources?.sensor_reservoir;
@@ -78,43 +156,37 @@ function calibrationCard(c: Ctx): Tpl {
         ${pressButton(c, "cal_res_empty", t.save_empty, `${t.res_empty}: ${sourceValue(c, "sensor_reservoir")}?`)}
         ${pressButton(c, "cal_res_full", t.save_full, `${t.res_full}: ${sourceValue(c, "sensor_reservoir")}?`)}
       </div>` : nothing}
-    ${hasWeight ? html`
-      <h3>${t.cal_pot}</h3>
-      <p class="muted">${t.ui.cal_order}</p>
-      <div class="kv">
-        <span>${t.measured_now}</span><b>${sourceValue(c, "sensor_weight")}</b>
-        <span>${t.cal_fc} ${t.stored}</span><b>${c.grow.pots?.[0]?.fc_measured === false && c.grow.pots[0].dry_weight != null ? t.ui.fc_learned : stored(c, "field_capacity", "g")}</b>
-        <span>${t.cal_dry} ${t.stored}</span><b>${stored(c, "dry_weight", "g")}</b>
-        ${(c.grow.pots ?? []).filter((p) => p.plant_g != null).map((p) => html`<span>${t.ui.plant_est}${(c.grow.pots?.length ?? 0) > 1 ? ` ${p.name}` : ""}</span><b>${c.number(p.plant_g!, 0)} g</b>`)}
-      </div>
-      <div class="actions">
-        ${pressButton(c, "cal_empty", t.ui.empty_pot, `${t.ui.empty_pot}: ${sourceValue(c, "sensor_weight")}?`)}
-        ${pressButton(c, "cal_fc", t.save_fc, `${t.cal_fc}: ${sourceValue(c, "sensor_weight")}?`)}
-        ${pressButton(c, "cal_dry", t.save_dry, `${t.cal_dry}: ${sourceValue(c, "sensor_weight")}?`)}
-        ${pressButton(c, "reset_dryback", t.reset_dryback, `${t.reset_dryback}?`)}
-      </div>
-      <div class="fields">
-        ${numberField(c, "substrate_dry_g", t.ui.substrate_dry, { hint: t.ui.substrate_dry_hint })}
-        ${numberField(c, "runoff_bucket_l", t.ui.bucket_size, { hint: t.ui.bucket_size_hint })}
-      </div>
-      <div class="actions">${pressButton(c, "bucket_emptied", t.ui.bucket_emptied)}</div>` : nothing}
+    ${hasWeight ? html`<h3>${t.cal_pot}</h3>${potCalibration(c)}
+      <h3>${t.ui.bucket}</h3>${bucketRow(c)}` : nothing}
     <h3>${t.lvpd}</h3>
     <div class="fields">${numberField(c, "leaf_offset", t.leaf_offset, { hint: t.leaf_hint })}</div>
   </div>`;
 }
 
+/** Hard limits: derived from pot size and flow, only shown on demand. */
 function safetyCard(c: Ctx): Tpl {
   const t = c.t;
+  const u = t.ui;
+  const set = c.grow.safety_overrides ?? [];
+  const limit = (key: string, label: string) =>
+    numberField(c, key, label, { hint: set.includes(key) ? u.limit_manual : u.limit_auto });
   return html`<div class="card">
-    <h2>${t.settings_safety}</h2>
-    <p class="muted">${t.safety_hint}</p>
+    <h2>${t.irrigation}</h2>
     <div class="fields">
-      ${numberField(c, "max_shot_seconds", t.max_shot_seconds)}
-      ${numberField(c, "max_shots_per_day", t.max_shots_per_day)}
-      ${numberField(c, "max_daily_runtime_min", t.max_daily_runtime)}
-      ${numberField(c, "max_saturation_pct", t.max_saturation)}
       ${numberField(c, "dripper_flow_ml_min", t.dripper_flow, { hint: t.dripper_flow_hint })}
     </div>
+    <details>
+      <summary>${u.expert_limits}</summary>
+      <p class="muted">${t.safety_hint}</p>
+      <div class="fields">
+        ${limit("max_shot_seconds", t.max_shot_seconds)}
+        ${limit("max_shots_per_day", t.max_shots_per_day)}
+        ${limit("max_daily_runtime_min", t.max_daily_runtime)}
+        ${limit("max_saturation_pct", t.max_saturation)}
+      </div>
+      ${set.length ? html`<div class="actions"><button class="action primary"
+        @click=${() => c.service("reset_safety_limits", {})}>${u.limits_reset}</button></div>` : nothing}
+    </details>
   </div>`;
 }
 
@@ -147,6 +219,9 @@ function toolsCard(c: Ctx): Tpl {
       ${pressButton(c, "export_csv", t.export_csv)}
       ${pressButton(c, "mute_alerts", t.mute_alerts)}
     </div>
+    ${c.grow.sources?.sensor_weight || c.grow.sources?.sensor_vwc ? html`<h3>${t.reset_dryback}</h3>
+    <p class="muted">${t.ui.reset_dryback_hint}</p>
+    <div class="actions">${pressButton(c, "reset_dryback", t.reset_dryback, `${t.reset_dryback}?`)}</div>` : nothing}
     <div class="actions isolated">
       ${pressButton(c, "archive_grow", t.archive_grow, t.confirm_archive)}
     </div>

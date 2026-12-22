@@ -488,3 +488,78 @@ stop_flush:
       required: false
       selector:
         text:
+
+calibrate_pot:
+  name: Calibrate pot
+  description: >-
+    Store the current weight of one pot. "empty" = empty pot with saucer and
+    feet (starts a new pot), "full" = watered until runoff.
+  fields:
+    entry_id:
+      name: Grow
+      required: true
+      selector:
+        text:
+    pot:
+      name: Pot
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+    step:
+      name: Step
+      required: true
+      selector:
+        select:
+          options:
+            - empty
+            - full
+
+set_substrate:
+  name: Set substrate
+  description: Substrate of one pot as it comes out of the bag (moist is fine).
+  fields:
+    entry_id:
+      name: Grow
+      required: true
+      selector:
+        text:
+    pot:
+      name: Pot
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+    coco_g:
+      name: Coco
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 20000
+          unit_of_measurement: g
+          mode: box
+    perlite_g:
+      name: Perlite
+      required: false
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 20000
+          unit_of_measurement: g
+          mode: box
+
+reset_safety_limits:
+  name: Reset safety limits
+  description: Drop the limits set by hand and use the automatic values again.
+  fields:
+    entry_id:
+      name: Grow
+      required: false
+      selector:
+        text:

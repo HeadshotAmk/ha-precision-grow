@@ -42,8 +42,7 @@ function clock(c: Ctx, iso: string | null | undefined): string | null {
 }
 
 function uncalibrated(c: Ctx): boolean {
-  const s = c.state("steering_status")?.state;
-  return s === "needs_calibration" || s === "no_weight";
+  return c.state("steering_status")?.state === "needs_calibration" || !c.grow.sources?.sensor_weight;
 }
 
 export function drybackReading(c: Ctx): Tpl {
@@ -64,7 +63,8 @@ export function drybackReading(c: Ctx): Tpl {
     neutral: true,
     word: night ? u.dryback_night : u.dryback_day,
     status: steer === "wilting" ? "critical" : undefined,
-    missing: steer === "pot_off" || steer === "plant_work" ? { title: steer === "pot_off" ? u.pot_off : u.work_active } : uncalibrated(c) || c.num("dryback_pct") === null
+    missing: steer === "pot_off" || steer === "plant_work" ? { title: steer === "pot_off" ? u.pot_off : u.work_active }
+      : c.silent("weight") ? c.absent("weight") : uncalibrated(c) || c.num("dryback_pct") === null
       ? { title: u.missing_calibration, hint: u.missing_calibration_hint, tab: "settings" } : null,
   });
 }
@@ -85,11 +85,19 @@ export function runoffReading(c: Ctx): Tpl {
   });
 }
 
+/** Target distance runoff EC - feed EC (mS/cm); null with an Athena feed, there the ratio counts. */
+export function ecOffset(c: Ctx): [number, number] | null {
+  const o = c.state("ec_ratio")?.attributes.target_offset;
+  return Array.isArray(o) ? [o[0], o[1]] : null;
+}
+
 /**
- * Runoff/substrate EC target: the phase ratio times the feed EC. Athena's absolute
+ * Runoff/substrate EC target: the feed EC plus a fixed distance, with Athena the phase ratio times the feed EC. Athena's absolute
  * substrate band belongs to its own 3.0 feed and is not reachable with other lines.
  */
 export function runoffEcBand(c: Ctx, feed: number | null = c.num("feed_ec")): [number, number] | null {
+  const offset = ecOffset(c);
+  if (offset) return feed ? [feed + offset[0], feed + offset[1]] : null;
   const r = c.state("ec_ratio")?.attributes.target_band;
   return Array.isArray(r) && feed ? [r[0] * feed, r[1] * feed] : null;
 }
@@ -100,7 +108,8 @@ export function substrateReading(c: Ctx): Tpl {
   const feed = c.num("feed_ec");
   const ratio = c.num("ec_ratio");
   // the ratio uses the feed that produced this runoff, not a tank filled since then
-  const band = runoffEcBand(c, v !== null && ratio ? v / ratio : feed);
+  const delta = c.state("ec_ratio")?.attributes.delta;
+  const band = runoffEcBand(c, v !== null && typeof delta === "number" ? v - delta : v !== null && ratio ? v / ratio : feed);
   return c.reading({
     key: "substrate_ec_estimate", label: u.substrate_ec, value: v, unit: "mS/cm", decimals: 2, band,
     sub: band ? fill(u.substrate_target, { lo: c.number(band[0], 1, true), hi: c.number(band[1], 1, true) }) : undefined,
@@ -137,7 +146,7 @@ export function tempRhReading(c: Ctx): Tpl {
     text: temp === null ? undefined
       : html`${c.number(temp, 1)}<small>°C</small> · ${rh === null ? "–" : c.number(rh, rhOff ? 1 : 0)}<small>%</small>`,
     sub: sub ? `${c.t.target} ${sub}` : undefined,
-    missing: temp === null ? { title: u.missing_sensor } : null,
+    missing: temp === null ? c.absent("temperature") : null,
   });
 }
 
@@ -172,7 +181,7 @@ export function tankReading(c: Ctx): Tpl {
     status: s === "critical" ? "critical" : s === "low" || s === "warning" ? "warning" : undefined,
     word: s === "critical" ? u.tank_empty : s === "low" || s === "warning" ? u.tank_low : undefined,
     sub: c.num("water_temp") !== null ? `${c.t.water_temp} ${c.fmt("water_temp")}` : undefined,
-    missing: pct === null ? { title: u.missing_sensor } : null,
+    missing: pct === null ? c.absent("reservoir_pct") : null,
   });
 }
 

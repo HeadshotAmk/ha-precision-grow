@@ -41,6 +41,11 @@ function refillMix(c: Ctx): string | undefined {
   });
 }
 
+/** Plant work runs: the header shows it in red and carries the "done" button. */
+export function workActive(c: Ctx): boolean {
+  return !!c.grow.work || c.state("steering_status")?.state === "plant_work";
+}
+
 export function todos(c: Ctx): Todo[] {
   const t = c.t;
   const u = t.ui;
@@ -52,10 +57,11 @@ export function todos(c: Ctx): Todo[] {
       action: html`<button class="action" @click=${() => c.goTab("irrigation")}>${u.details}</button>` });
   }
   const reasons = (c.state("irrigation_locked")?.attributes.reasons ?? []) as string[];
-  // a pot taken out only pauses, that has its own entry
-  if (on(c, "irrigation_locked") && reasons.join() !== "pot_off") {
+  // pauses are no lock: a pot taken out has its own entry, plant work the red header
+  const locks = reasons.filter((r) => r !== "pot_off" && r !== "plant_work");
+  if (on(c, "irrigation_locked") && (locks.length || !reasons.length)) {
     out.push({ severity: "critical", title: u.locked, covers: ["irrigation_locked"],
-      why: reasons.map((r) => t.lock_reasons[r] ?? r).join(", "),
+      why: locks.map((r) => t.lock_reasons[r] ?? r).join(", "),
       action: html`<button class="action" @click=${() => c.moreInfo("irrigation_locked")}>${u.details}</button>` });
   }
   // The alert, not the raw status: it does not flicker at the threshold
@@ -117,7 +123,7 @@ export function todos(c: Ctx): Todo[] {
       action: html`<button class="action" @click=${() => c.goTab("log")}>${u.details}</button>` });
   }
 
-  const covered = new Set(out.flatMap((o) => o.covers ?? []));
+  const covered = new Set([...out.flatMap((o) => o.covers ?? []), "plant_work"]);
   const alerts = (c.state("alert_level")?.attributes.items ?? []) as Alert[];
   for (const a of alerts) {
     if (a.key && covered.has(a.key)) continue;
@@ -142,7 +148,6 @@ function explain(c: Ctx, key: string): { why?: string; auto?: boolean; action?: 
   if (steering && key === "substrate_wet") return { auto: true };
   if (key === "root_zone_wet") return { auto: steering, why: u.why_root_zone_wet };
   const why = u.why[key];
-  if (key === "plant_work") return { why, action: pressButton(c, "work_done", u.work_done) };
   if (key === "bucket_high") return { why, action: pressButton(c, "bucket_emptied", u.bucket_emptied) };
   if (key === "peak_missed" || key.startsWith("calibration_")) return { why, action: goButton(c, "settings", u.go_settings) };
   return { why };

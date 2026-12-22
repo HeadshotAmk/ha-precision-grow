@@ -21,7 +21,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import PrecisionGrowConfigEntry, climate
-from .const import PHASES
+from .const import PHASES, nutrient_recommendation
 from .coordinator import PrecisionGrowCoordinator
 from .entity import PrecisionGrowEntity
 
@@ -286,7 +286,10 @@ SENSORS: tuple[PGSensorDescription, ...] = (
             "check_roots",
         ],
         icon="mdi:flask",
-        value_fn=lambda d: (d.get("last_runoff") or {}).get("recommendation"),
+        # Same source as the root zone recommendation, not a second opinion
+        value_fn=lambda d: (
+            nutrient_recommendation(d.get("recommendations")) if d.get("last_runoff") else None
+        ),
         attrs_fn=lambda c: (c.data or {}).get("last_runoff") or {},
     ),
     # --- Irrigation / substrate (extended) ---
@@ -729,6 +732,9 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         value_fn=lambda d: d.get("ec_ratio"),
         attrs_fn=lambda c: {
             "target_band": _lst((c.data or {}).get("ec_ratio_band")),
+            # Not Athena: target as distance to the feed EC (mS/cm)
+            "target_offset": _lst((c.data or {}).get("ec_offset_band")),
+            "delta": (c.data or {}).get("ec_delta"),
             "feed_ec": (c.data or {}).get("feed_ec"),
         },
     ),

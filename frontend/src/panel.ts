@@ -4,7 +4,7 @@
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
 import "./chart";
 import "./plot";
-import { Ctx, type Tpl } from "./ctx";
+import { Ctx, pressButton, type Tpl } from "./ctx";
 import { fill, strings, type Strings } from "./i18n";
 import { dayPhases } from "./tabs/charts";
 import { CLIMATE_HISTORY, climateTab } from "./tabs/climate";
@@ -15,6 +15,7 @@ import { OVERVIEW_HISTORY, overviewTab } from "./tabs/overview";
 import { REPORTS_HISTORY, reportsTab } from "./tabs/reports";
 import { ROOTZONE_HISTORY, rootzoneTab } from "./tabs/rootzone";
 import { settingsTab } from "./tabs/settings";
+import { workActive } from "./tabs/todo";
 import type { Grow, History, HomeAssistant } from "./types";
 
 const REFRESH_MS = 5 * 60 * 1000;
@@ -181,9 +182,17 @@ class PrecisionGrowPanel extends LitElement {
       const older = (stats[id] ?? [])
         .map((r) => ({ s: String(r.mean ?? r.state ?? ""), lu: r.start / 1000 }))
         .filter((r) => r.s !== "" && r.lu < first);
-      out[id] = [...older, ...known];
+      // no hourly mean = the sensor was away: mark the gap for the charts
+      const gaps = older.flatMap((r, i) =>
+        i && r.lu - older[i - 1].lu > 1.5 * 3600 ? [{ s: "unavailable", lu: older[i - 1].lu + 3600 }, r] : [r]);
+      out[id] = [...gaps, ...known];
     }
     return out;
+  }
+
+  /** Called by the tabs after a service call. */
+  reload(): void {
+    this._refresh();
   }
 
   private _select(ev: Event): void {
@@ -226,6 +235,7 @@ class PrecisionGrowPanel extends LitElement {
     const t = this._t;
     const u = t.ui;
     const g = c.grow;
+    if (workActive(c)) return this._workBanner(c);
     const week = c.num("week_in_phase");
     const day = c.num("day_in_phase");
     const total = c.num("day_total");
@@ -233,7 +243,7 @@ class PrecisionGrowPanel extends LitElement {
     const pPhase = c.state("p_phase")?.state ?? g.history?.day?.phase ?? null;
     const auto = c.state("auto_irrigation");
     const locked = c.state("irrigation_locked")?.state === "on";
-    const paused = ["pot_off", "plant_work"].includes(c.state("steering_status")?.state ?? "");
+    const paused = c.state("steering_status")?.state === "pot_off";
     const alert = c.state("alert_level");
     const count = alert?.attributes.count ?? 0;
     const when = [week !== null ? fill(u.week, { n: week }) : "", day !== null ? fill(u.day_n, { n: day }) : ""].filter(Boolean).join(", ");
@@ -251,9 +261,30 @@ class PrecisionGrowPanel extends LitElement {
             @click=${() => c.goTab("irrigation")}><span class="led"></span>${paused ? u.paused : locked ? u.locked : auto.state === "on" ? u.auto_on : u.auto_off}</button>` : nothing}
           ${alert ? html`<button class="chip ${alert.state}" @click=${() => c.moreInfo("alert_level")}>
             ${count ? `${t.alerts}: ${count}` : t.no_alerts}</button>` : nothing}
+          ${g.pots?.length ? pressButton(c, "work_start", u.work_start) : nothing}
         </div>
       </div>
-      ${this._dayStrip(c)}
+      ${this._tab === "overview" || this._tab === "irrigation" ? this._dayStrip(c) : nothing}
+    </section>`;
+  }
+
+  /** Plant work replaces the header on every tab, so nobody forgets to end it. */
+  private _workBanner(c: Ctx): Tpl {
+    const u = this._t.ui;
+    const since = c.grow.work?.since ? new Date(c.grow.work.since) : null;
+    const time = since && !isNaN(since.getTime())
+      ? since.toLocaleTimeString(c.lang, { hour: "2-digit", minute: "2-digit" }) : null;
+    const off = (c.grow.pots ?? []).filter((p) => p.on_scale === false).map((p) => p.name);
+    const waiting = c.grow.work?.done === true;
+    return html`<section class="status work wide" role="status">
+      <div class="srow">
+        <div class="wtext">
+          <span class="pname">${u.work_running}</span>
+          <span>${time ? fill(u.work_since, { time }) : u.paused}</span>
+          <span>${waiting ? (off.length ? fill(u.work_wait_pots, { pots: off.join(", ") }) : u.work_wait) : u.work_end_hint}</span>
+        </div>
+        ${pressButton(c, "work_done", u.work_finish, undefined, waiting)}
+      </div>
     </section>`;
   }
 
@@ -272,7 +303,7 @@ class PrecisionGrowPanel extends LitElement {
     return html`<div class="daystrip ${night ? "night" : ""}">
       <div class="dbar">
         ${dp.phases.map((p) => {
-          const cur = !night && now >= p.start && now < p.end;
+          const cur = !night && p.phase === dp.current;
           return html`<div class="pseg ${p.end >= dp.off ? "last" : ""} ${cur ? "cur" : ""} ${p.future && !night ? "future" : ""} ${p.end <= now || night ? "past" : ""}"
             style="left:${pct(p.start)}%;width:calc(${pct(p.end) - pct(p.start)}% - ${p.end < dp.off ? 2 : 0}px)" title=${`${p.phase}: ${u.p_desc[p.phase]}`}>
             ${pct(p.end) - pct(p.start) > 6 ? html`<span>${p.phase}</span>` : nothing}</div>`;
@@ -311,7 +342,7 @@ class PrecisionGrowPanel extends LitElement {
     const c = new Ctx(this.hass, grow, t, this._history, this);
     return html`${this._toolbar(grow)}
       <div class="content">
-        ${this._tab === "overview" || this._tab === "irrigation" ? this._status(c) : nothing}
+        ${this._status(c)}
         ${this._body(c)}
       </div>`;
   }
@@ -375,7 +406,7 @@ class PrecisionGrowPanel extends LitElement {
       padding: 2px 12px 3px; border-radius: 8px; align-self: center; }
     .pweek { font-size: 15px; }
     .pday { font-size: 13px; color: var(--secondary-text-color); }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
     .chip { all: unset; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; font-size: 13px;
       padding: 4px 10px; border-radius: 14px; border: 1px solid var(--divider-color); color: var(--primary-text-color); }
     .chip:hover { background: var(--secondary-background-color); }
@@ -576,10 +607,48 @@ class PrecisionGrowPanel extends LitElement {
     .hint { font-size: 12px; color: var(--secondary-text-color); line-height: 1.35; }
     .actions.isolated { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--divider-color); }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
-    button.action { font: inherit; font-size: 14px; cursor: pointer; padding: 7px 14px; border-radius: 8px;
+    /* actions are filled like the submit buttons, links to another tab stay outlined */
+    button.action { font: inherit; font-size: 14px; cursor: pointer; min-height: 40px; padding: 8px 18px; border-radius: 8px;
       border: 1px solid var(--divider-color); background: var(--card-background-color);
-      color: var(--primary-color); font-weight: 500; white-space: nowrap; }
-    button.action:hover { background: color-mix(in srgb, var(--primary-color) 8%, transparent); }
+      color: var(--primary-color); font-weight: 500; }
+    button.action.primary { border-color: transparent; background: var(--primary-color); color: var(--text-primary-color, #fff); }
+    button.action.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--primary-color) 88%, var(--primary-text-color)); }
+    /* darker than the theme's red: white text needs the contrast */
+    .status.work { --work: color-mix(in srgb, var(--error-color, #db4437) 68%, #000);
+      background: var(--work); border-color: var(--work); color: #fff; }
+    .status.work .wtext { display: grid; gap: 2px; flex: 1 1 260px; font-size: 14px; line-height: 1.4; }
+    .status.work .pname { background: none; color: inherit; padding: 0; }
+    .status.work button.action.primary, .status.work button.action.primary:hover:not(:disabled) {
+      background: #fff; color: #8f1d12; min-height: 52px; padding: 10px 32px; font-size: 17px; }
+    .steps { list-style: none; counter-reset: step; margin: 12px 0 0; padding: 0; display: grid; gap: 16px; }
+    .steps li { counter-increment: step; display: grid; grid-template-columns: 28px 1fr; gap: 4px 10px; }
+    .steps li::before { content: counter(step); width: 24px; height: 24px; border-radius: 50%; box-sizing: border-box;
+      display: grid; place-items: center; font-size: 13px; font-weight: 500; border: 1px solid var(--divider-color); }
+    .steps li.done::before { background: var(--success-color, #43a047); border-color: transparent; color: var(--card-background-color); }
+    .steps li > * { grid-column: 2; }
+    .steps li > .stitle { font-size: 14px; font-weight: 500; align-self: center; }
+    .steps .state { font-size: 13px; font-variant-numeric: tabular-nums; }
+    .steps p, .steps .actions { margin: 0; }
+    .potsel.cal { display: flex; }
+    .potsel.cal button { flex: 1; min-width: 0; }
+    .potsel.cal small { display: block; font-size: 11px; font-weight: 400; color: var(--secondary-text-color); }
+    .inline { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+    .inline .field { display: flex; flex-direction: column; margin: 0; flex: 0 1 150px; }
+    .inline .hint { display: none; }
+    .inline .ftext { align-self: flex-start; }
+    details > summary { cursor: pointer; font-size: 14px; font-weight: 500; padding: 8px 0; }
+    details > summary:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    /* per-plant table: one block per plant instead of six squeezed columns */
+    @container (max-width: 560px) {
+      .tbl.pots thead { display: none; }
+      .tbl.pots, .tbl.pots tbody { display: block; }
+      .tbl.pots tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 12px; padding: 10px 0;
+        border-top: 1px solid var(--divider-color); }
+      .tbl.pots td { border: none; padding: 0; }
+      .tbl.pots td:first-child { grid-column: 1 / -1; font-weight: 500; }
+      .tbl.pots td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--secondary-text-color); }
+    }
+    button.action:not(.primary):hover { background: color-mix(in srgb, var(--primary-color) 8%, transparent); }
     button.action:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
     button.action:disabled { opacity: 0.5; cursor: default; }
     select.input { font: inherit; font-size: 15px; color: var(--primary-text-color);

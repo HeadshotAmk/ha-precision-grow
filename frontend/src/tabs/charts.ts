@@ -10,6 +10,8 @@ import type { DayInfo } from "../types";
 
 const HOUR = 3600 * 1000;
 const DAY = 24 * HOUR;
+/** The running phase lasts at least a little longer than now. */
+const SOON = 60 * 1000;
 
 /** Fixed series colours (validated categorical order, light/dark set by the panel). */
 export const SERIES = {
@@ -36,15 +38,16 @@ export interface DayPhase {
 }
 
 /** Today's light window split into P0-P3; future boundaries are estimates. */
-export function dayPhases(day: DayInfo | undefined, now = Date.now()): { on: number; off: number; phases: DayPhase[] } | null {
+export function dayPhases(day: DayInfo | undefined, now = Date.now()): { on: number; off: number; phases: DayPhase[]; current: string } | null {
   const on = ms(day?.lights_on);
   const off = ms(day?.lights_off);
   if (!day || on === null || off === null || off <= on) return null;
   const pt = day.phase_times ?? {};
   const cur = day.phase ?? "P3";
-  let e1 = ms(pt.P1) ?? ms(day.first_shot_at) ?? (cur === "P0" ? Math.max(now, on + HOUR) : on + HOUR);
-  let e2 = ms(pt.P2) ?? (cur === "P1" ? Math.max(now, e1 + HOUR) : e1 + 2 * HOUR);
+  let e1 = ms(pt.P1) ?? ms(day.first_shot_at) ?? (cur === "P0" ? Math.max(now + SOON, on + HOUR) : on + HOUR);
+  let e2 = ms(pt.P2) ?? (cur === "P1" ? Math.max(now + SOON, e1 + HOUR) : e1 + 2 * HOUR);
   let e3 = ms(pt.P3) ?? ms(day.planned_last_shot_at) ?? off - 2 * HOUR;
+  if (cur === "P2" && ms(pt.P3) === null) e3 = Math.max(now + SOON, e3);
   // a first shot from yesterday (carried over) does not belong to this day
   if (e1 < on) e1 = on + HOUR;
   e1 = Math.min(Math.max(e1, on), off);
@@ -54,6 +57,7 @@ export function dayPhases(day: DayInfo | undefined, now = Date.now()): { on: num
   return {
     on,
     off,
+    current: cur,
     phases: parts.filter(([, a, b]) => b > a).map(([phase, start, end]) => ({ phase, start, end, future: start > now })),
   };
 }
@@ -84,7 +88,8 @@ export function weightChart(c: Ctx, pot = 0, height = 240, perPot = false): Tpl 
   const fc = info?.field_capacity ?? (pot === 0 ? c.grow.calibration?.field_capacity ?? null : null);
   const dry = info?.dry_weight ?? (pot === 0 ? c.grow.calibration?.dry_weight ?? null : null);
   const tg = c.grow.history?.pot_targets?.[pot];
-  const ref = tg?.w_peak_target ?? tg?.w_peak ?? fc;
+  // while P1 fills the pot, w_peak is only the heaviest weight so far
+  const ref = tg?.w_peak_target ?? (c.grow.history?.day?.phase === "P1" ? fc ?? tg?.w_peak : tg?.w_peak ?? fc);
   const band = c.band("dryback_p3");
 
   const series: PlotSeries[] = [{ label: u.today, color: SERIES.s1, points: today, kind: "line" }];
@@ -125,7 +130,7 @@ export function weightChart(c: Ctx, pot = 0, height = 240, perPot = false): Tpl 
 
   return html`<pg-plot .series=${series} .areas=${areas} .rules=${rules} .spans=${spans} .markers=${markers}
     .start=${start} .end=${now} .height=${height} unit="g" .decimals=${0} .lang=${c.lang}
-    no-data=${c.has(key) ? u.missing_history : u.missing_sensor}></pg-plot>`;
+    no-data=${c.has(key) ? u.missing_history : c.absent("weight").title}></pg-plot>`;
 }
 
 function dayMs(date: string): number {

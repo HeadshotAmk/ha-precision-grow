@@ -143,6 +143,9 @@
     }
   },
   "options": {
+    "abort": {
+      "no_plants_without_scale": "Every plant has a scale. Change the names under Pots or raise the number of plants under General."
+    },
     "error": {
       "duplicate_pot_sensor": "Each pot needs its own load cell.",
       "duplicate_pot_name": "Pot names must be unique."
@@ -192,7 +195,25 @@
           "devices": "Devices (heater, humidifier, exhaust …)",
           "power": "Power meters (costs)",
           "pots": "Pots and load cells",
+          "plants": "Name plants without a scale",
           "targets": "Edit phase targets"
+        }
+      },
+      "plants": {
+        "title": "Plants without a scale",
+        "description": "Names for runoff, grow log and tables. Empty = \"Plant 3\" and so on. Plants on a scale are named under \"Pots and load cells\".",
+        "data": {
+          "plant2_name": "Name of plant 2",
+          "plant3_name": "Name of plant 3",
+          "plant4_name": "Name of plant 4",
+          "plant5_name": "Name of plant 5",
+          "plant6_name": "Name of plant 6",
+          "plant7_name": "Name of plant 7",
+          "plant8_name": "Name of plant 8",
+          "plant9_name": "Name of plant 9",
+          "plant10_name": "Name of plant 10",
+          "plant11_name": "Name of plant 11",
+          "plant12_name": "Name of plant 12"
         }
       },
       "general": {
@@ -348,7 +369,7 @@
       "dryback_status": { "name": "Dryback status", "state": { "optimal": "Optimal", "high": "Too dry", "low": "Too wet", "day": "Day (judged at night)", "waiting": "Waiting for night value" } },
       "dryback_rate": { "name": "Dryback rate" },
       "transpiration_rate": { "name": "Transpiration rate" },
-      "plant_weight": { "name": "Plant weight (estimate)" },
+      "plant_weight": { "name": "Plant change since the pot was full" },
       "runoff_bucket": { "name": "Runoff bucket (estimate)" },
       "p_phase": { "name": "P phase", "state": { "P0": "P0 until first shot", "P1": "P1 ramp", "P2": "P2 hold", "P3": "P3 dryback" } },
       "shot_volume": { "name": "Shot volume" },
@@ -427,7 +448,7 @@
       "saucer_volume_ml": { "name": "Saucer volume" },
       "substrate_dry_g": { "name": "Substrate per pot, as bought" },
       "runoff_bucket_l": { "name": "Runoff bucket size" },
-      "wilt_weight_pot": { "name": "{pot} wilting weight (g)" },
+      "wilt_weight_pot": { "name": "{pot} emergency shot below (g)" },
       "runoff_pot_input": { "name": "Runoff pot (input)" },
       "photoperiod": { "name": "Photoperiod (veg)" },
       "flower_photoperiod": { "name": "Photoperiod (flower)" },
@@ -452,7 +473,7 @@
       "max_daily_runtime": { "name": "Max daily pump runtime (min)" },
       "max_saturation": { "name": "Max pot saturation (%)" },
       "dripper_flow": { "name": "Flow per pot (mL/min)" },
-      "wilt_weight": { "name": "Wilting weight (g)" }
+      "wilt_weight": { "name": "Emergency shot below (g)" }
     },
     "button": {
       "start_flush": { "name": "Start flush" },

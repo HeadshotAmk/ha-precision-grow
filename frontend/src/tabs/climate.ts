@@ -95,7 +95,10 @@ function climateAutomationCard(c: Ctx): Tpl {
         ${names.map((n) => {
           const d = devices[n];
           const change = on && d.desired && d.state && d.desired !== d.state ? ` → ${onOff(d.desired)}` : "";
-          const reason = n === "humidifier_fan" && d.reason === "humidifier_on" ? "humidifier_on_fan" : d.reason;
+          // started by a high VPD, runs on to the middle of the band
+          const settled = d.reason === "vpd_high" && c.state("vpd_status")?.state === "optimal";
+          const reason = n === "humidifier_fan" && d.reason === "humidifier_on" ? "humidifier_on_fan"
+            : settled ? "to_center" : d.reason;
           const why = reason ? ` · ${t.climate_reasons[reason] ?? reason}` : "";
           return html`<span>${t.climate_device_names[n] ?? n}</span><b>${onOff(d.state)}${change}${why}</b>`;
         })}
@@ -121,7 +124,7 @@ function trail(c: Ctx): [number, number][] {
   // pair every temperature sample with the humidity valid at that time
   for (const [ts, tv] of temp) {
     while (j + 1 < rh.length && rh[j + 1][0] <= ts) j++;
-    if (rh[j][0] <= ts) out.push([tv, rh[j][1]]);
+    if (rh[j][0] <= ts && isFinite(tv) && isFinite(rh[j][1])) out.push([tv, rh[j][1]]);
   }
   return out;
 }
@@ -175,7 +178,7 @@ export function climateTab(c: Ctx): Tpl {
       ${c.reading({ key: "brightness_pct", label: t.brightness, value: c.num("brightness_pct"), unit: "%", decimals: 0,
         sub: c.grow.brightness_target != null ? `${t.target} ${c.grow.brightness_target} %` : undefined })}
       ${c.reading({ key: "transpiration_rate", label: u.chart_transp.split(",")[0], value: c.num("transpiration_rate"),
-        decimals: 0, sub: u.per_pot, missing: c.num("transpiration_rate") === null ? { title: u.missing_calibration, hint: u.missing_calibration_hint, tab: "settings" } : null })}
+        decimals: 0, sub: u.per_pot, missing: c.num("transpiration_rate") !== null ? null : c.silent("weight") ? c.absent("weight") : { title: u.missing_calibration, hint: u.missing_calibration_hint, tab: "settings" } })}
     </section>
     <div class="cols wide"><div class="col">
     <section class="card">

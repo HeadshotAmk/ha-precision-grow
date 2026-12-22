@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Final
+from typing import Any, Final
 
 DOMAIN: Final = "precision_grow"
 PLATFORMS: Final = [
@@ -29,6 +29,7 @@ MANUFACTURER: Final = "Precision Grow"
 CONF_GROW_NAME: Final = "grow_name"
 CONF_START_DATE: Final = "start_date"
 CONF_PLANT_COUNT: Final = "plant_count"
+CONF_PLANT_NAMES: Final = "plant_names"  # names of plants without own load cell, {"3": "Name"}
 CONF_STRAIN: Final = "strain"
 CONF_SUBSTRATE: Final = "substrate"
 CONF_CONTAINER_TYPE: Final = "container_type"
@@ -162,6 +163,9 @@ DEFAULT_FINAL_FLUSH_DAYS: Final = 7
 DEFAULT_SAUCER_VOLUME: Final = 1000.0
 # Presets whose feed EC comes from the dose calculator instead of ec_by_week
 CALCULATOR_PRESETS: Final = ("ironhead_gh_coco",)
+# Presets of the Athena line: only they use its runoff/feed EC ratio. None yet,
+# all others aim for a runoff EC a little above the feed (rootzone.EC_OFFSET).
+ATHENA_PRESETS: Final = ()
 
 # PPFD model (number settings)
 NUM_PPFD_AT_FULL: Final = "ppfd_at_full"        # PPFD at 100% brightness (reference)
@@ -482,10 +486,8 @@ TRAINING_EVENTS: Final = [
 # Reservoir-Schwellen
 RESERVOIR_LOW_PCT: Final = 25.0
 RESERVOIR_CRITICAL_PCT: Final = 10.0
+RESERVOIR_RELEASE_PCT: Final = 15.0  # own: the lock opens only after a refill above this
 
-# Flush/nutrient logic thresholds (EC mS/cm)
-EC_FLUSH_DELTA: Final = 2.0
-EC_REDUCE_DELTA: Final = 1.0
 
 
 # --------------------------------------------------------------------------- #
@@ -612,21 +614,24 @@ PH_TOLERANCE: Final = 0.05  # own: pH meters are not more accurate than this
 def analyze_runoff(
     runoff_ec: float,
     input_ec: float,
-    target_ec: float,
+    ec_status: str | None,
     runoff_ph: float,
     input_ph: float,
+    flush: bool = False,
 ) -> dict[str, str]:
-    """Runoff analysis: EC trend, pH trend, nutrient recommendation.
+    """Runoff analysis of one log: EC trend, pH trend, recommendation.
 
-    Returns a dict with keys: ec_trend, ph_trend, recommendation.
+    ``ec_status`` is the runoff EC against the root zone target (rootzone.py:
+    low / optimal / high), so this log never contradicts the root zone tab.
+    A low value keeps the feed: the root zone steers with water first and asks
+    for a higher feed EC only when that is used up.
     """
-    # EC trend
-    if runoff_ec < input_ec:
-        ec_trend = "substrate_ec_falling"
-    elif abs(runoff_ec - input_ec) <= 0.1:
-        ec_trend = "balanced"
-    else:
+    if ec_status == "high":
         ec_trend = "ec_stacking"
+    elif runoff_ec < input_ec:
+        ec_trend = "substrate_ec_falling"
+    else:
+        ec_trend = "balanced"
 
     # pH trend (differences within the meter accuracy are not a trend)
     if runoff_ph > input_ph + PH_TOLERANCE:
@@ -636,17 +641,12 @@ def analyze_runoff(
     else:
         ph_trend = "stable"
 
-    # Nutrient recommendation
-    if runoff_ec > target_ec + EC_FLUSH_DELTA:
+    if flush:
         recommendation = "flush"
     elif ph_trend == "check_rootzone":
         recommendation = "check_roots"
-    elif runoff_ec > target_ec + EC_REDUCE_DELTA:
+    elif ec_status == "high":
         recommendation = "reduce_ec"
-    elif runoff_ec < target_ec and ph_trend == "normal" and ec_trend != "ec_stacking":
-        # Never raise the feed while salts build up in the substrate
-        # (runoff above feed EC): the plant is not using what it gets.
-        recommendation = "increase_ec"
     else:
         recommendation = "keep_ec"
 
@@ -655,6 +655,36 @@ def analyze_runoff(
         "ph_trend": ph_trend,
         "recommendation": recommendation,
     }
+
+
+# Root zone recommendation -> state of the sensor "nutrient_recommendation"
+_NUTRIENT_RECOMMENDATION: Final = {
+    "flush": "flush",
+    "root_zone_wet": "check_roots",
+    "feed_ec_lower": "reduce_ec",
+    "feed_ec_higher": "increase_ec",
+}
+
+
+def nutrient_recommendation(recs: list[dict[str, Any]] | None) -> str:
+    """Sensor state from the root zone recommendations (first one that names the feed)."""
+    for rec in recs or []:
+        state = _NUTRIENT_RECOMMENDATION.get(rec.get("key", ""))
+        if state:
+            return state
+    return "keep_ec"
+
+
+def reservoir_locked(pct: float | None, locked: bool) -> bool:
+    """Dry-run lock with hysteresis: on below 10 %, off again from 15 %.
+
+    The level sensor jitters by a millimetre or two, without a gap between both
+    limits the pump would run in every short moment above 10 %. Without a
+    reading an active lock stays: nobody saw the refill.
+    """
+    if pct is None:
+        return locked
+    return pct < (RESERVOIR_RELEASE_PCT if locked else RESERVOIR_CRITICAL_PCT)
 
 
 def reservoir_pct_from_distance(

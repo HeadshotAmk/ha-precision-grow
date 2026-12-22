@@ -302,3 +302,25 @@ def test_flush_step():
     assert _step(shots=nu.FLUSH_MAX_SHOTS) == nu.FlushStep("done", "max_shots")
     assert _step(runoff_ml=[None]).action == "shot"
     assert nu.flush_target_ml(3000) == 750
+
+
+def _offset(feed):
+    return (round(1 + 0.2 / feed, 2), round(1 + 1.0 / feed, 2)) if feed else None
+
+
+def _two_logs(ec, feed=2.2):
+    return [{"ts": f"2026-12-0{d}T17:00:00+01:00", "ec": ec, "ph": 6.0, "input_ec": feed}
+            for d in (1, 4)]
+
+
+def test_offset_flush_from_1_5_above_the_feed():
+    need = lambda ec: nu.flush_needed(_two_logs(ec), _offset, offset_flush=1.5)  # noqa: E731
+    assert not need(3.6)["needed"]
+    assert need(3.7)["reason"] == "ec_ratio_high"
+    assert not nu.flush_needed(_two_logs(4.5)[:1], _offset, offset_flush=1.5)["needed"]
+
+
+def test_offset_confirms_direction_with_the_feed_of_the_log():
+    assert nu.confirmed_ratio_status(_two_logs(3.4), _offset) == "high"
+    assert nu.confirmed_ratio_status(_two_logs(2.2), _offset) == "low"
+    assert nu.confirmed_ratio_status(_two_logs(2.9), _offset) is None

@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -1356,3 +1358,110 @@ async def test_dry_weight_from_empty_pot_and_substrate(hass, freezer, tmp_path):
     hass.states.async_set(WEIGHT, "2950")
     await c.async_calibrate_field_capacity()  # "pot is full"
     assert c.state["field_capacity"] == 2950
+
+
+def _events(c, *keys):
+    return [e for d in c.state["diary"].values() for e in d.get("events", []) if e.get("key") in keys]
+
+
+async def test_full_pot_after_plant_work_is_logged_once(hass, freezer, tmp_path):
+    _entry, c = await _two_pots(hass, tmp_path, freezer)
+    ps = c._pot_state(0)
+
+    def full(weight):
+        ps["shots"] = {"day": c._day_state().key, "items": [{"w_full": weight}]}
+        with patch("custom_components.precision_grow.potweight.check_full",
+                   side_effect=lambda st, *_: "full" if st is ps else None):
+            c._track_pots()
+
+    c._set_pot_cal(0, "fc", 1900.0)
+    # the shot state must not hold the check back
+    with patch.object(type(c), "_shot_settling", return_value=False), \
+         patch("custom_components.precision_grow.steering.P1_INTERVAL_MIN", 0):
+        ps.update(before_cut=0.0, plant_g=-160.0, recheck=True)  # a net carries the plant
+        full(1900.0)  # net weight; the field capacity drops by the 160 g
+        full(1740.0)
+        full(1740.0)
+    assert len([e for e in _events(c, "plant_cut") if e["params"]["pot"] == "Left"]) == 1
+    # field capacity took it over, the panel still shows the loss
+    assert c.plant_weight(0) == 0 and c.plant_growth(0) == pytest.approx(-160, abs=5)
+
+
+async def test_scale_outage_is_logged_once(hass, freezer, tmp_path):
+    _entry, c = await _two_pots(hass, tmp_path, freezer)
+    for _ in range(2):
+        hass.states.async_set(WEIGHT, "unavailable")
+        await _ticks(hass, freezer, 30)
+        hass.states.async_set(WEIGHT, "1900")
+        await _ticks(hass, freezer, 4)   # a short return does not count
+    assert len(_events(c, "scale_lost")) == 1 and not _events(c, "scale_back")
+    await _ticks(hass, freezer, 60)
+    assert len(_events(c, "scale_back")) == 1
+
+
+async def test_pots_are_calibrated_one_by_one(hass, freezer, tmp_path):
+    entry, c = await _two_pots(hass, tmp_path, freezer)
+    left = (c.state["field_capacity"], c.state["dry_weight"])
+
+    async def call(service, **data):
+        await hass.services.async_call(
+            DOMAIN, service, {"entry_id": entry.entry_id, **data}, blocking=True)
+
+    hass.states.async_set(WEIGHT2, "600")
+    await call("calibrate_pot", pot=2, step="empty")
+    await call("set_substrate", pot=2, coco_g=300, perlite_g=40)
+    hass.states.async_set(WEIGHT2, "2800")
+    await call("calibrate_pot", pot=2, step="full")
+    assert c._pot_cal(1)[:2] == (2800, 940)
+    assert (c.state["field_capacity"], c.state["dry_weight"]) == left
+    # without own values the substrate of all pots counts
+    await c.async_set_number("substrate_dry_g", 500)
+    assert c.substrate_mass(0) == 500 and c.substrate_mass(1) == 340
+    hass.states.async_set(WEIGHT2, "unavailable")
+    with pytest.raises(ServiceValidationError):
+        await call("calibrate_pot", pot=2, step="full")
+
+
+async def test_safety_limits_go_back_to_automatic(hass, freezer, tmp_path):
+    entry, c = await _two_pots(hass, tmp_path, freezer)
+    auto = c.max_shot_seconds()
+    assert c.safety_overrides() == []
+    await c.async_set_number("max_shot_seconds", 25)
+    assert c.max_shot_seconds() == 25 and c.safety_overrides() == ["max_shot_seconds"]
+    await hass.services.async_call(DOMAIN, "reset_safety_limits", {}, blocking=True)
+    assert c.max_shot_seconds() == auto and c.safety_overrides() == []
+
+
+async def test_options_flow_names_plants_without_scale(hass, freezer, tmp_path):
+    entry, _c = await _two_pots(hass, tmp_path, freezer)
+
+    async def step():
+        r = await hass.config_entries.options.async_init(entry.entry_id)
+        return await hass.config_entries.options.async_configure(
+            r["flow_id"], {"next_step_id": "plants"})
+
+    r = await step()
+    assert (r["type"], r["reason"]) == ("abort", "no_plants_without_scale")
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "plant_count": 4})
+    await hass.async_block_till_done()
+    r = await step()
+    r = await hass.config_entries.options.async_configure(
+        r["flow_id"], {"plant3_name": "left", "plant4_name": "Haze"})
+    assert r["errors"] == {"base": "duplicate_pot_name"}
+    r = await hass.config_entries.options.async_configure(r["flow_id"], {"plant4_name": "Haze"})
+    assert r["type"] == "create_entry"
+    await hass.async_block_till_done()
+    assert entry.runtime_data.runoff_names() == ["Left", "Right", "Plant 3", "Haze"]
+
+
+async def test_low_tank_lock_waits_for_the_refill(hass, freezer, tmp_path):
+    entry = await _irrigation_entry(hass, tmp_path)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "sensor_reservoir": "sensor.tank"})
+    hass.states.async_set("sensor.tank", "9")
+    c = await _start(hass, entry)
+    seen = []
+    for level in ("9", "11", "9.8", "14", "unavailable", "40", "11"):
+        hass.states.async_set("sensor.tank", level)
+        await c.async_refresh()
+        seen.append("reservoir_critical" in c.data["irrigation_lock_reasons"])
+    assert seen == [True, True, True, True, True, False, False]

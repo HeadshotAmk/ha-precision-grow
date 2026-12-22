@@ -150,6 +150,7 @@ export class PgPlot extends LitElement {
       const tol = s.kind === "bars" ? DAY / 2 : (this.end - this.start) / 40;
       let best: [number, number] | null = null;
       for (const p of s.points) {
+        if (!isFinite(p[1])) continue;
         const c = s.kind === "bars" ? p[0] + DAY / 2 : p[0];
         if (Math.abs(c - t) <= tol && (!best || Math.abs(c - t) < Math.abs(best[0] - t))) best = [c, p[1]];
       }
@@ -158,7 +159,7 @@ export class PgPlot extends LitElement {
     let val: number | null = null;
     for (const [pt, v] of s.points) {
       if (pt > t) break;
-      val = v;
+      val = isFinite(v) ? v : null;
     }
     return val;
   }
@@ -258,15 +259,23 @@ export class PgPlot extends LitElement {
         });
       }
       if (s.kind === "dots") {
-        return pts.map(([t, v]) => svg`<circle class="dot" cx=${x(t)} cy=${y(v)} r="4" style="fill:${s.color}"></circle>`);
+        return pts.filter(([, v]) => isFinite(v)).map(([t, v]) => svg`<circle class="dot" cx=${x(t)} cy=${y(v)} r="4" style="fill:${s.color}"></circle>`);
       }
+      // NaN = sensor away: the line stops there and starts again with the next value
       let d = "";
+      let pen = false;
       pts.forEach(([t, v], i) => {
         const px = x(t).toFixed(1);
+        if (!isFinite(v)) {
+          if (pen && s.kind === "step") d += `L${px},${y(pts[i - 1][1]).toFixed(1)}`;
+          pen = false;
+          return;
+        }
         const py = y(v).toFixed(1);
-        if (i === 0) d += `M${px},${py}`;
+        if (!pen) d += `M${px},${py}`;
         else if (s.kind === "step") d += `L${px},${y(pts[i - 1][1]).toFixed(1)}L${px},${py}`;
         else d += `L${px},${py}`;
+        pen = true;
       });
       return svg`<path class="line ${s.dashed ? "dashed" : ""}" d=${d} style="stroke:${s.color}"></path>`;
     });
@@ -299,7 +308,8 @@ export class PgPlot extends LitElement {
   private _readout(): TemplateResult {
     const t = this._hover;
     const items = this.series.filter((s) => s.legend !== false && s.points.length).map((s) => {
-      const v = t !== null ? this._valueAt(s, t) : s.points[s.points.length - 1][1];
+      const last = s.points[s.points.length - 1][1];
+      const v = t !== null ? this._valueAt(s, t) : isFinite(last) ? last : null;
       const sw = s.kind === "bars"
         ? html`<span class="sw box" style="background:${s.color}"></span>`
         : s.kind === "dots"

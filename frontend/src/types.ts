@@ -37,6 +37,10 @@ export interface Grow {
   power_mapped?: boolean;
   calibration?: Record<string, number | null>;
   saturation_weight?: number | null;
+  /** Running plant work, null when there is none. */
+  work?: { since: string | null; done: boolean | null } | null;
+  /** Safety limits set by hand; the others are derived. */
+  safety_overrides?: string[];
   pots?: PotInfo[];
   runoff_slots?: { index: number; name: string }[];
   history?: GrowHistory;
@@ -55,8 +59,15 @@ export interface PotInfo {
   saturation_weight: number | null;
   calibrated: boolean;
   fc_measured?: boolean;
-  /** Estimated plant weight, already taken off ``weight``. */
+  /** Change on the scale since the pot was full, already taken off ``weight``. */
   plant_g?: number | null;
+  /** Reading of the scale, plant included. */
+  raw_weight?: number | null;
+  empty_g?: number | null;
+  coco_g?: number | null;
+  perlite_g?: number | null;
+  /** Substrate used for the dry weight (own values or the one for all pots). */
+  substrate_g?: number | null;
   on_scale?: boolean;
   full_today?: boolean;
 }

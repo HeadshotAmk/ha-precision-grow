@@ -377,6 +377,15 @@ def _entry_ratio(entry: dict[str, Any]) -> float | None:
     return round(ec / feed, 2)
 
 
+def _entry_feed(entry: dict[str, Any]) -> float | None:
+    return _f(entry.get("input_ec")) or None
+
+
+def _band_at(band: Any, feed_ec: float | None) -> tuple[float, float] | None:
+    """Fixed ratio band or the band for this feed EC (rootzone.band_at)."""
+    return band(feed_ec) if callable(band) else band
+
+
 def _entry_ph(entry: dict[str, Any]) -> float | None:
     ph = _f(entry.get("ph"))
     return ph if ph is not None else _f(entry.get("runoff_ph"))
@@ -385,7 +394,7 @@ def _entry_ph(entry: dict[str, Any]) -> float | None:
 def log_sessions(logs: list[dict[str, Any]], count: int = CONFIRM_LOGS) -> list[dict[str, Any]]:
     """Last ``count`` runoff log sessions (one per calendar day, all pots), oldest first.
 
-    Each session: ``{"date", "ratio" (median), "ph" (median), "pots"}``.
+    Each session: ``{"date", "ratio", "feed", "ph" (medians), "pots"}``.
     """
     by_day: dict[str, list[dict[str, Any]]] = {}
     for entry in logs or []:
@@ -396,10 +405,12 @@ def log_sessions(logs: list[dict[str, Any]], count: int = CONFIRM_LOGS) -> list[
     for day in sorted(by_day)[-count:]:
         entries = by_day[day]
         ratios = [r for r in (_entry_ratio(e) for e in entries) if r is not None]
+        feeds = [f for f in (_entry_feed(e) for e in entries) if f is not None]
         phs = [p for p in (_entry_ph(e) for e in entries) if p is not None]
         out.append({
             "date": day,
             "ratio": round(median(ratios), 2) if ratios else None,
+            "feed": round(median(feeds), 2) if feeds else None,
             "ph": round(median(phs), 2) if phs else None,
             "pots": len(entries),
         })
@@ -407,7 +418,7 @@ def log_sessions(logs: list[dict[str, Any]], count: int = CONFIRM_LOGS) -> list[
 
 
 def confirmed_ratio_status(
-    logs: list[dict[str, Any]], band: tuple[float, float] | None, count: int = CONFIRM_LOGS
+    logs: list[dict[str, Any]], band: Any, count: int = CONFIRM_LOGS
 ) -> str | None:
     """``high``/``low`` when the last ``count`` sessions agree against the band, else None."""
     if band is None:
@@ -417,10 +428,10 @@ def confirmed_ratio_status(
         return None
     states = set()
     for s in sessions:
-        r = s["ratio"]
-        if r is None:
+        r, b = s["ratio"], _band_at(band, s["feed"])
+        if r is None or b is None:
             return None
-        states.add("high" if r > band[1] else "low" if r < band[0] else "optimal")
+        states.add("high" if r > b[1] else "low" if r < b[0] else "optimal")
     if len(states) == 1:
         state = states.pop()
         return state if state in ("high", "low") else None
@@ -433,7 +444,7 @@ def confirmed_ratio_status(
 def recommend_feed_ec(
     rec_keys: list[str],
     logs: list[dict[str, Any]],
-    band: tuple[float, float] | None,
+    band: Any,
     last_fill: dict[str, Any] | None,
     stage: StageInfo,
     recipe_target: float | None,
@@ -529,18 +540,33 @@ def flush_recipe(
     }
 
 
+def ec_far_high(session: dict[str, Any], band: Any, offset_flush: float | None) -> bool:
+    """Runoff EC of one log session so high that a flush is due."""
+    ratio, feed = session["ratio"], session.get("feed")
+    if ratio is None:
+        return False
+    if offset_flush is not None:
+        # the ratio carries two decimals: 3.7 at a feed of 2.2 is 1.68
+        return feed is not None and ratio >= round(1.0 + offset_flush / feed, 2)
+    limits = _band_at(band, feed)
+    return limits is not None and ratio > limits[1] + FLUSH_RATIO_MARGIN
+
+
 def flush_needed(
-    logs: list[dict[str, Any]], band: tuple[float, float] | None, count: int = CONFIRM_LOGS
+    logs: list[dict[str, Any]], band: Any, count: int = CONFIRM_LOGS,
+    offset_flush: float | None = None,
 ) -> dict[str, Any]:
-    """Flush when on the last 2 log sessions the EC ratio is well above the band
-    (> max + 0.5) or the runoff pH is outside 5.3-6.8 (lockout risk)."""
+    """Flush when on the last 2 log sessions the runoff EC is far too high or the
+    runoff pH is outside 5.3-6.8 (lockout risk).
+
+    Far too high: ratio above the band + 0.5 (Athena), or with ``offset_flush``
+    runoff EC at least that much above the feed EC (all other lines).
+    """
     sessions = log_sessions(logs, count)
     out = {"needed": False, "reason": None, "sessions": sessions}
     if len(sessions) < count:
         return out
-    if band is not None and all(
-        s["ratio"] is not None and s["ratio"] > band[1] + FLUSH_RATIO_MARGIN for s in sessions
-    ):
+    if band is not None and all(ec_far_high(s, band, offset_flush) for s in sessions):
         out.update(needed=True, reason="ec_ratio_high")
         return out
     if all(

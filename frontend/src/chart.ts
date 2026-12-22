@@ -17,6 +17,8 @@ const LANE_H = 64;
 const HOUR = 3600 * 1000;
 const PAD_L = 4;
 const PAD_R = 4;
+/** Smallest height of a lane in units: sensor noise must not look like a swing. */
+const MIN_SPAN: Record<string, number> = { "°C": 4, "%": 10, kPa: 0.4, "mS/cm": 0.6, "": 0.6 };
 
 export class PgChart extends LitElement {
   static properties = {
@@ -46,6 +48,7 @@ export class PgChart extends LitElement {
     let lo = Infinity;
     let hi = -Infinity;
     for (const [, v] of s.points) {
+      if (!isFinite(v)) continue;
       if (v < lo) lo = v;
       if (v > hi) hi = v;
     }
@@ -54,6 +57,11 @@ export class PgChart extends LitElement {
       hi = Math.max(hi, s.band[1]);
     }
     if (!isFinite(lo)) return [0, 1];
+    const min = MIN_SPAN[s.unit] ?? 0;
+    if (hi - lo < min) {
+      const mid = (lo + hi) / 2;
+      return [mid - min / 2, mid + min / 2];
+    }
     if (hi - lo < 1e-6) return [lo - 1, hi + 1];
     const pad = (hi - lo) * 0.08;
     return [lo - pad, hi + pad];
@@ -64,7 +72,7 @@ export class PgChart extends LitElement {
     let val: number | null = null;
     for (const [pt, v] of s.points) {
       if (pt > t) break;
-      val = v;
+      val = isFinite(v) ? v : null;
     }
     return val;
   }
@@ -80,18 +88,25 @@ export class PgChart extends LitElement {
     const y = (v: number) => LANE_H - 4 - ((v - lo) / (hi - lo)) * (LANE_H - 8);
     const top = i * LANE_H;
     let d = "";
+    let pen = false; // up while the sensor is away (NaN)
     s.points.forEach(([t, v], idx) => {
       const px = this._x(t).toFixed(1);
+      if (!isFinite(v)) {
+        if (pen) d += `L${px},${(top + y(s.points[idx - 1][1])).toFixed(1)}`;
+        pen = false;
+        return;
+      }
       const py = (top + y(v)).toFixed(1);
-      if (idx === 0) {
+      if (!pen) {
         d += `M${px},${py}`;
       } else {
         // step line: horizontal to the new timestamp, then vertical
         const prevY = (top + y(s.points[idx - 1][1])).toFixed(1);
         d += `L${px},${prevY}L${px},${py}`;
       }
+      pen = true;
     });
-    if (s.points.length) {
+    if (pen) {
       d += `L${this._x(this.end).toFixed(1)},${(top + y(s.points[s.points.length - 1][1])).toFixed(1)}`;
     }
     const band = s.band
@@ -118,7 +133,7 @@ export class PgChart extends LitElement {
           ${lanes.map((s) => {
             const v = this._hover !== null
               ? this._valueAt(s, this._hover)
-              : s.points[s.points.length - 1][1];
+              : this._valueAt(s, Infinity);
             return html`<div class="label" style="height:${LANE_H}px">
               <span class="dot" style="background:${s.color}"></span>
               <span class="name">${s.label}</span>

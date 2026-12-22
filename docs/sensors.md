@@ -36,7 +36,7 @@ device name + entity name (examples below use the `grow1` prefix).
 | `transpiration_rate` | g/h | smoothed weight loss per pot, 10 min samples, runoff after a shot excluded |
 | `weight` | g | pot and water: load cell minus `plant_weight` (unknown while the pot is off the scale) |
 | `runoff_bucket` | % | estimated level of the runoff bucket (attribute `liters`) |
-| `plant_weight` | g | estimated plant weight of pot 1, all pots in the attribute `pots` |
+| `plant_weight` | g | change of the plant in pot 1 since the pot was full (growth minus cuts; negative when a net carries the plant), all pots in the attribute `pots` |
 | `p_phase` | enum | P0 lights-on until first shot · P1 ramp · P2 hold · P3 last shot until lights-on (state machine; time-based fallback without calibration) |
 | `shot_volume` | mL | next planned shot (P1 = 3 % of the substrate, P2 = measured dryback, 1–6 %) |
 | `steering_mode` | enum | vegetative / generative / mixed (finish: EC vegetative, dryback generative) |
@@ -53,7 +53,7 @@ device name + entity name (examples below use the `grow1` prefix).
 | Entity | Unit | Notes |
 |---|---|---|
 | `substrate_ec_estimate` | mS/cm | runoff EC of the last log, median pot (lower bound); attrs: `aged`, `trend` (rising/falling/stable from the daily runoff), `athena_reference_band` (reference only), per-pot details |
-| `ec_ratio` | — | runoff EC / feed EC (median pot); attrs: target band of the phase/week, feed EC |
+| `ec_ratio` | — | runoff EC / feed EC (median pot); attrs: `target_band` (ratio), `target_offset` (feed + 0.2 to + 1.0 mS/cm), `delta` (runoff − feed), feed EC |
 | `ec_ratio_status` | enum | optimal / high / low |
 | `runoff_ph_delta` | — | runoff pH − feed pH, median pot; attr `worst_pot_delta` |
 | `runoff_ph_status` | enum | ok / too_wet (any pot below 0) |
@@ -77,7 +77,7 @@ device name + entity name (examples below use the `grow1` prefix).
 |---|---|---|
 | `reservoir_pct` | % | from ultrasonic (JSN-SR04T) distance via 2-point calibration |
 | `reservoir_liters` | L | `reservoir_pct × tank volume` |
-| `reservoir_status` | enum | ok / low / critical |
+| `reservoir_status` | enum | ok / low / critical (below 10 %, until refilled to 15 %) |
 
 ### Nutrients (live)
 | Entity | Unit | Notes |
@@ -129,7 +129,7 @@ Nutrients: `tap_water_ec`, `tap_hardness_dh` (0 = unknown), `final_flush_days` (
 `saucer_volume_ml` (runoff limit per pot during a flush).
 Safety: `max_shot_seconds` and `max_daily_runtime_min` (empty = derived from pot size and
 flow), `max_shots_per_day`, `max_saturation_pct` (vs full saturation), `dripper_flow_ml_min`
-(default until the flow is learned), `wilt_weight_g` (minimum pot weight, 0 = off; pots 2–4:
+(default until the flow is learned), `wilt_weight_g` (*Emergency shot below*, minimum pot weight, 0 = off; pots 2–4:
 `wilt_weight_g_pot{n}`).
 Climate automation: `night_temp_drop` (°C, −1 = phase default: 0 until stretch, 6 in bulk and
 ripen), `exhaust_on_min` / `exhaust_period_min` (minimum air exchange, default 5 of 30 min,
@@ -160,6 +160,8 @@ Inputs (forms): `runoff_ec_input`, `runoff_ph_input`, `runoff_volume_input`,
 `log_tank_fill` (`volume_l`, `ec`, `ph`, optional doses), `set_phase`, `advance_phase`, `set_harvest`,
 `add_diary_entry`, `export_csv`, `archive_grow`, `test_setup`, `test_pump`,
 `confirm_flower_switch`, `postpone_flower_switch`, `start_flush`, `stop_flush`,
+`calibrate_pot` (`pot`, `step`: empty/full), `set_substrate` (`pot`, `coco_g`, `perlite_g`), both need
+`entry_id`; `reset_safety_limits`,
 `calculate_mix` (`volume_l`, optional `target_ec`, `stage`; returns the mix, response only).
-All accept an optional `entry_id`
+All others accept an optional `entry_id`
 (otherwise they apply to all configured grows). See `services.yaml` for fields.

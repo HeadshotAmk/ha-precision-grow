@@ -143,6 +143,9 @@
     }
   },
   "options": {
+    "abort": {
+      "no_plants_without_scale": "Alle Pflanzen stehen auf Waagen. Namen unter „Töpfe und Wägezellen“ ändern oder unter „Allgemein“ die Anzahl der Pflanzen erhöhen."
+    },
     "error": {
       "duplicate_pot_sensor": "Jeder Topf braucht eine eigene Wägezelle.",
       "duplicate_pot_name": "Topfnamen müssen eindeutig sein."
@@ -192,7 +195,25 @@
           "devices": "Geräte (Heizung, Befeuchter, Abluft …)",
           "power": "Strommesser (Kosten)",
           "pots": "Töpfe und Wägezellen",
+          "plants": "Pflanzen ohne Waage benennen",
           "targets": "Phasenziele ändern"
+        }
+      },
+      "plants": {
+        "title": "Pflanzen ohne Waage",
+        "description": "Namen für Abfluss, Tagebuch und Tabellen. Leer = „Pflanze 3“ usw. Pflanzen mit Waage heißen wie unter „Töpfe und Wägezellen“.",
+        "data": {
+          "plant2_name": "Name Pflanze 2",
+          "plant3_name": "Name Pflanze 3",
+          "plant4_name": "Name Pflanze 4",
+          "plant5_name": "Name Pflanze 5",
+          "plant6_name": "Name Pflanze 6",
+          "plant7_name": "Name Pflanze 7",
+          "plant8_name": "Name Pflanze 8",
+          "plant9_name": "Name Pflanze 9",
+          "plant10_name": "Name Pflanze 10",
+          "plant11_name": "Name Pflanze 11",
+          "plant12_name": "Name Pflanze 12"
         }
       },
       "general": {
@@ -348,7 +369,7 @@
       "dryback_status": { "name": "Dryback-Status", "state": { "optimal": "Im Ziel", "high": "Zu trocken", "low": "Zu nass", "day": "Tag (Bewertung nachts)", "waiting": "Warte auf Nachtwert" } },
       "dryback_rate": { "name": "Dryback-Rate" },
       "transpiration_rate": { "name": "Transpiration" },
-      "plant_weight": { "name": "Pflanzengewicht (geschätzt)" },
+      "plant_weight": { "name": "Änderung der Pflanze seit Topf voll" },
       "runoff_bucket": { "name": "Abflusseimer (geschätzt)" },
       "p_phase": { "name": "Tagesphase", "state": { "P0": "P0 bis erster Shot", "P1": "P1 Aufbau", "P2": "P2 Halten", "P3": "P3 Rücktrocknung" } },
       "shot_volume": { "name": "Shot-Menge" },
@@ -427,7 +448,7 @@
       "saucer_volume_ml": { "name": "Untersetzer-Volumen" },
       "substrate_dry_g": { "name": "Substrat pro Topf, wie gekauft" },
       "runoff_bucket_l": { "name": "Größe Abflusseimer" },
-      "wilt_weight_pot": { "name": "{pot} Welkegewicht (g)" },
+      "wilt_weight_pot": { "name": "{pot} Notfall-Shot unter (g)" },
       "runoff_pot_input": { "name": "Abfluss Topf (Eingabe)" },
       "photoperiod": { "name": "Photoperiode Wachstum" },
       "flower_photoperiod": { "name": "Photoperiode Blüte" },
@@ -452,7 +473,7 @@
       "max_daily_runtime": { "name": "Max. Pumpenlaufzeit pro Tag (min)" },
       "max_saturation": { "name": "Max. Topfsättigung (%)" },
       "dripper_flow": { "name": "Durchfluss pro Topf (mL/min)" },
-      "wilt_weight": { "name": "Welkegewicht (g)" }
+      "wilt_weight": { "name": "Notfall-Shot unter (g)" }
     },
     "button": {
       "start_flush": { "name": "Spülung starten" },

@@ -115,6 +115,11 @@ def _grow_payload(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             for key in ("field_capacity", "dry_weight", "res_dist_empty", "res_dist_full")
         },
         "saturation_weight": coordinator.saturation_weight(),
+        # Running plant work ({since, done}) and safety limits set by hand
+        "work": {
+            k: (coordinator.state.get("work") or {}).get(k) for k in ("since", "done")
+        } if coordinator.state.get("work") else None,
+        "safety_overrides": coordinator.safety_overrides(),
         # Multi-pot: names, readings and per-pot calibration
         "pots": data.get("pots") or [],
         "runoff_slots": data.get("runoff_slots") or [],

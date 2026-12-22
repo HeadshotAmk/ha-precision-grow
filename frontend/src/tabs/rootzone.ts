@@ -9,7 +9,7 @@ import type { RunoffLog } from "../types";
 import "../plot";
 import { POT_COLORS, SERIES } from "./charts";
 import { onSubmit } from "./common";
-import { runoffEcBand, substrateReading } from "./overview";
+import { ecOffset, runoffEcBand, substrateReading } from "./overview";
 
 export const ROOTZONE_HISTORY: Record<string, number> = { ec: 24 * 14, ph: 24 * 14, substrate_ec_estimate: 24 * 14 };
 
@@ -88,24 +88,27 @@ function lastRunoff(c: Ctx): Tpl {
   const rows = [...latest.values()].sort((a, b) => a.pot - b.pot);
   const ratioBand = c.state("ec_ratio")?.attributes.target_band as [number, number] | undefined;
   const phBand = c.state("runoff_ph_delta")?.attributes.runoff_ph_target as [number, number] | undefined;
-  const cell = (v: number | null, dec: number, band: [number, number] | undefined, unit = "") => {
-    const pos = bandPos(v, band ?? null);
+  const offset = ecOffset(c);
+  const cell = (v: number | null, dec: number, band: [number, number] | undefined, unit = "", signed = false) => {
+    // 3.2 - 2.2 is 1.0000000000000002: judge the value that is shown
+    const pos = bandPos(v == null ? v : Number(v.toFixed(2)), band ?? null);
     const off = pos === "above" ? u.above : pos === "below" ? u.below : "";
-    return html`<td class=${off ? "off" : ""}>${v == null ? "–" : `${c.number(v, dec, true)}${unit}`}
+    return html`<td class=${off ? "off" : ""}>${v == null ? "–" : `${signed && v > 0 ? "+" : ""}${c.number(v, dec, true)}${unit}`}
       ${off ? html`<small>${off}</small>` : nothing}</td>`;
   };
   return html`<table class="tbl">
-    <thead><tr><th>${u.plant}</th><th>${u.measured_on}</th><th>EC</th><th>${u.times_feed}</th><th>pH</th><th>mL</th></tr></thead>
+    <thead><tr><th>${u.plant}</th><th>${u.measured_on}</th><th>EC</th><th>${offset ? u.above_feed : u.times_feed}</th><th>pH</th><th>mL</th></tr></thead>
     <tbody>${rows.map((l) => html`<tr>
       <td>${c.plant(l.pot, l.pot_name)}</td>
       <td>${c.shortDate(l.ts)}${l.fresh ? nothing : html`<small>${u.aged}</small>`}</td>
       ${cell(l.runoff_ec, 2, undefined)}
-      ${cell(l.ec_ratio, 1, ratioBand, " ×")}
+      ${offset ? cell(l.input_ec ? l.runoff_ec - l.input_ec : null, 2, offset, "", true) : cell(l.ec_ratio, 1, ratioBand, " ×")}
       ${cell(l.runoff_ph, 2, phBand)}
       <td>${l.volume_ml == null ? "–" : c.number(l.volume_ml, 0)}</td></tr>`)}</tbody>
   </table>
-  ${ratioBand && phBand ? html`<p class="muted">${fill(u.runoff_targets, {
-    r: `${c.number(ratioBand[0], 1, true)}–${c.number(ratioBand[1], 1, true)}`,
+  ${(offset || ratioBand) && phBand ? html`<p class="muted">${fill(offset ? u.runoff_targets_offset : u.runoff_targets, {
+    lo: offset ? c.number(offset[0], 1, true) : "", hi: offset ? c.number(offset[1], 1, true) : "",
+    r: !ratioBand ? "" : `${c.number(ratioBand[0], 1, true)}–${c.number(ratioBand[1], 1, true)}`,
     p: `${c.number(phBand[0], 1, true)}–${c.number(phBand[1], 1, true)}` })}</p>` : nothing}`;
 }
 
@@ -148,10 +151,15 @@ export function rootzoneTab(c: Ctx): Tpl {
   const rec = c.state("rootzone_recommendation")?.state;
   const noRunoff = c.num("days_without_runoff");
   const ratio = c.num("ec_ratio");
+  const offset = ecOffset(c);
+  const delta = (c.state("ec_ratio")?.attributes.delta ?? null) as number | null;
   return html`
     <section class="readings wide">
       ${substrateReading(c)}
-      ${c.reading({ key: "ec_ratio", label: u.ec_ratio, value: ratio, decimals: 2, unit: "",
+      ${offset ? c.reading({ key: "ec_ratio", label: u.ec_delta, value: delta, decimals: 2, unit: "mS/cm", signed: true,
+        band: offset, sub: u.ec_delta_sub,
+        missing: delta === null ? { title: u.missing_runoff_log, hint: u.missing_runoff_log_hint } : null })
+      : c.reading({ key: "ec_ratio", label: u.ec_ratio, value: ratio, decimals: 2, unit: "",
         band: Array.isArray(ratioBand) ? [ratioBand[0], ratioBand[1]] : null,
         missing: ratio === null ? { title: u.missing_runoff_log, hint: u.missing_runoff_log_hint } : null })}
       ${c.reading({ key: "runoff_ph_delta", label: u.ph_delta, value: c.num("runoff_ph_delta"), decimals: 2, unit: "",

@@ -15,39 +15,40 @@ _spec.loader.exec_module(const)
 analyze_runoff = const.analyze_runoff
 
 
-def test_stacking_below_target_keeps_ec():
-    # Runoff 2.3 above feed 1.9 (salts build up), still below target 2.4:
-    # raising the feed would make it worse.
-    r = analyze_runoff(runoff_ec=2.3, input_ec=1.9, target_ec=2.4, runoff_ph=6.1, input_ph=5.9)
-    assert r["ec_trend"] == "ec_stacking"
-    assert r["recommendation"] == "keep_ec"
+def test_high_against_the_target_reduces_the_feed():
+    r = analyze_runoff(3.4, 2.2, "high", 6.1, 5.9)
+    assert (r["ec_trend"], r["recommendation"]) == ("ec_stacking", "reduce_ec")
 
 
-def test_balanced_below_target_increases_ec():
-    r = analyze_runoff(runoff_ec=1.95, input_ec=1.9, target_ec=2.4, runoff_ph=6.1, input_ph=5.9)
-    assert r["ec_trend"] == "balanced"
-    assert r["recommendation"] == "increase_ec"
+def test_above_the_feed_but_in_target_is_no_stacking():
+    r = analyze_runoff(2.9, 2.2, "optimal", 6.1, 5.9)
+    assert (r["ec_trend"], r["recommendation"]) == ("balanced", "keep_ec")
 
 
-def test_falling_below_target_increases_ec():
-    r = analyze_runoff(runoff_ec=1.5, input_ec=1.9, target_ec=2.4, runoff_ph=6.1, input_ph=5.9)
-    assert r["ec_trend"] == "substrate_ec_falling"
-    assert r["recommendation"] == "increase_ec"
+def test_low_never_raises_the_feed_on_its_own():
+    # The root zone uses the water levers first and then asks for more EC
+    r = analyze_runoff(1.5, 1.9, "low", 6.1, 5.9)
+    assert (r["ec_trend"], r["recommendation"]) == ("substrate_ec_falling", "keep_ec")
 
 
-def test_far_above_target_reduces_or_flushes():
-    assert analyze_runoff(3.6, 2.0, 2.4, 6.1, 5.9)["recommendation"] == "reduce_ec"
-    assert analyze_runoff(4.6, 2.0, 2.4, 6.1, 5.9)["recommendation"] == "flush"
+def test_flush_wins():
+    assert analyze_runoff(4.6, 2.0, "high", 5.0, 5.9, flush=True)["recommendation"] == "flush"
 
 
 def test_ph_drop_checks_roots():
-    assert analyze_runoff(2.0, 1.9, 2.4, 5.5, 5.9)["recommendation"] == "check_roots"
+    assert analyze_runoff(2.0, 1.9, None, 5.5, 5.9)["recommendation"] == "check_roots"
 
 
 def test_ph_difference_within_meter_accuracy_is_no_alarm():
-    r = analyze_runoff(2.4, 2.2, 2.4, 5.96, 5.98)
-    assert r["ph_trend"] == "stable"
-    assert r["recommendation"] == "keep_ec"
+    r = analyze_runoff(2.5, 2.2, "optimal", 5.96, 5.98)
+    assert (r["ph_trend"], r["recommendation"]) == ("stable", "keep_ec")
+
+
+def test_sensor_follows_the_root_zone():
+    rec = const.nutrient_recommendation
+    assert rec([{"key": "no_runoff"}, {"key": "feed_ec_higher"}]) == "increase_ec"
+    assert rec([{"key": "flush"}, {"key": "feed_ec_lower"}]) == "flush"
+    assert rec([{"key": "log_runoff"}]) == rec([]) == "keep_ec"
 
 
 if __name__ == "__main__":

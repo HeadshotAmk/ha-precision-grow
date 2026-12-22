@@ -45,6 +45,7 @@ from .const import (
     CONF_PHOTO_TARGET,
     CONF_PLANT_AGE_DAYS,
     CONF_PLANT_COUNT,
+    CONF_PLANT_NAMES,
     CONF_PLANT_TYPE,
     CONF_POWER_ENTITIES,
     CONF_POWER_PRICE,
@@ -72,6 +73,7 @@ from .const import (
     CONF_TANK_VOLUME_L,
     CONF_POTS,
     MAX_POTS,
+    MAX_RUNOFF_SLOTS,
     default_pot_name,
     normalize_pots,
     CONF_THC,
@@ -658,7 +660,7 @@ class PrecisionGrowOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         return self.async_show_menu(
-            step_id="init", menu_options=["general", "devices", "power", "pots", "targets"]
+            step_id="init", menu_options=["general", "devices", "power", "pots", "plants", "targets"]
         )
 
     # ----- Devices (re-map; e.g. add a heater for the climate automation) - #
@@ -676,6 +678,44 @@ class PrecisionGrowOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="devices", data_schema=_device_schema(dict(self.config_entry.data))
         )
+
+    # ----- Names of the plants without own load cell --------------------- #
+    async def async_step_plants(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Name the plants without a scale; the others are named under "pots"."""
+        data = dict(self.config_entry.data)
+        first = max(1, len(normalize_pots(data))) + 1
+        count = int(self.config_entry.options.get(
+            CONF_PLANT_COUNT, data.get(CONF_PLANT_COUNT, DEFAULT_PLANT_COUNT)
+        ) or 1)
+        slots = range(first, min(MAX_RUNOFF_SLOTS, count) + 1)
+        if not slots:
+            return self.async_abort(reason="no_plants_without_scale")
+        current = data.get(CONF_PLANT_NAMES) or {}
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            names = {
+                str(i): name for i in slots
+                if (name := str(user_input.get(f"plant{i}_name") or "").strip())
+            }
+            used = [p["name"].casefold() for p in normalize_pots(data)]
+            used += [n.casefold() for n in names.values()]
+            if len(set(used)) != len(used):
+                errors["base"] = "duplicate_pot_name"
+                current = names
+            else:
+                data[CONF_PLANT_NAMES] = names
+                # Data change reloads the entry (update listener)
+                self.hass.config_entries.async_update_entry(self.config_entry, data=data)
+                return self.async_create_entry(title="", data=dict(self.config_entry.options))
+        fields = {
+            vol.Optional(
+                f"plant{i}_name", description={"suggested_value": current.get(str(i), "")}
+            ): selector.TextSelector()
+            for i in slots
+        }
+        return self.async_show_form(step_id="plants", data_schema=vol.Schema(fields), errors=errors)
 
     # ----- Power meters (costs) ------------------------------------------- #
     async def async_step_power(

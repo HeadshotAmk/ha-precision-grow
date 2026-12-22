@@ -498,3 +498,26 @@ def test_resolve_pot_index(value, index):
 @pytest.mark.parametrize(("index", "key"), [(1, "wilt_weight_g"), (2, "wilt_weight_g_pot2")])
 def test_wilt_weight_key(index, key):
     assert const.wilt_weight_key(index) == key
+
+
+# --------------------------------------------------------------------------- #
+# Feeds other than Athena: runoff EC = feed EC + 0.2 to 1.0
+# --------------------------------------------------------------------------- #
+def test_offset_band_follows_the_feed():
+    assert rz.offset_band("stretch", 2.0) == (1.1, 1.5)
+    assert rz.offset_band("veg", 1.0) == (1.2, 2.0)
+    assert rz.offset_band("stretch", None) is None
+    assert rz.offset_band("seedling", 2.0) is None
+
+
+@pytest.mark.parametrize("runoff,status", [
+    (2.2, "low"), (2.4, "optimal"), (3.2, "optimal"), (3.4, "high"), (4.8, "high"),
+])
+def test_offset_status_at_feed_2_2(runoff, status):
+    band = lambda feed: rz.offset_band("stretch", feed)  # noqa: E731
+    logs = [{"ts": ts(1), "pot": 1, "ec": runoff, "ph": 6.1, "fresh": True}]
+    fills = [{"ts": ts(3), "ec": 2.2, "ph": 5.9}]
+    p = rz.estimate_pot(1, logs, fills, NOW, band)
+    s = rz.summarize_rootzone([p], band)
+    assert p.ratio_status == s.ratio_status == status
+    assert s.feed_ec == 2.2

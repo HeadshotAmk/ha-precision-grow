@@ -140,7 +140,8 @@ from .const import (
     PHASE_STRETCH,
     PHASE_TARGETS,
     PHASE_VEG,
-    RESERVOIR_CRITICAL_PCT,
+    ATHENA_PRESETS,
+    CONF_PLANT_NAMES,
     RESERVOIR_LOW_PCT,
     TEXT_DIARY_COMMENT,
     TEXT_DIARY_IMAGE,
@@ -157,6 +158,7 @@ from .const import (
     calculate_vpd,
     determine_p_phase,
     next_training_event,
+    reservoir_locked,
     reservoir_pct_from_distance,
     STATUS_LOW,
     status_in_range,
@@ -197,6 +199,10 @@ WILTING_CLEAR_S = 7200.0  # own: keep the wilting alert for 2 h after the last e
 WORK_AUTO_END_MIN = 120.0  # own: plant work forgotten: go on 2 h after the scales last moved
 BACK_WAIT_MIN = 30.0       # own: without plant work: wait 30 min after the last pot is back
 SCALE_LOST_MIN = 60.0      # own: no weight for 1 h -> backup mode with yesterday's shots
+# Hard limits with an automatic value; the user may override them
+SAFETY_LIMITS = (
+    NUM_MAX_SHOT_SECONDS, NUM_MAX_SHOTS_PER_DAY, NUM_MAX_DAILY_RUNTIME, NUM_MAX_SATURATION,
+)
 BACKUP_FACTOR = 0.7        # own: backup mode gives 70 % of yesterday's water
 BUCKET_WARN_PCT = 75.0     # own: warn when the estimated runoff bucket is 75 % full
 POT_OFF_WARN_MIN = 60.0  # own: a pot off its scale for an hour was probably forgotten
@@ -526,7 +532,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
 
     def plant_name(self, index: int) -> str:
-        """Default name of plant ``index`` (1-based) in the server language."""
+        """Name of plant ``index`` (1-based): own name, else a default in the server language."""
+        own = (self.entry.data.get(CONF_PLANT_NAMES) or {}).get(str(index))
+        if own:
+            return str(own)
         lang = str(getattr(self.hass.config, "language", "") or "")
         return f"{'Pflanze' if lang.startswith('de') else 'Plant'} {index}"
 
@@ -578,13 +587,21 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not enabled:
             for i in range(self.pot_count()):
                 self._set_plant(i, 0.0)
-                self._pot_state(i).update(full_log=[], recheck=None)
+                self._pot_state(i).update(full_log=[], recheck=None, plant_base=0.0)
         await self.async_save_state()
         await self.async_request_refresh()
 
     def plant_weight(self, index: int) -> float:
         """Estimated plant weight on this scale (g)."""
         return float(self._pot_state(index).get("plant_g") or 0.0)
+
+    def plant_growth(self, index: int) -> float:
+        """Change on the scale since the pot was calibrated as full (g, may be negative).
+
+        Growth minus cuts; a net or a clip that carries part of the plant counts
+        as a loss. ``plant_base`` is the part that went into the field capacity.
+        """
+        return self.plant_weight(index) + float(self._pot_state(index).get("plant_base") or 0.0)
 
     def _set_plant(self, index: int, grams: float) -> None:
         """Set the plant weight and move all stored net weights along."""
@@ -612,11 +629,17 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _base_dry(self, index: int) -> float | None:
         """Dry weight: empty pot + substrate as bought, else the weighed dry pot."""
         empty = self._pot_state(index).get("empty_g")
-        mass = self._safety_num(NUM_SUBSTRATE_DRY_G, 0.0)
+        mass = self.substrate_mass(index)
         if empty is not None and mass > 0:
             return float(empty) + mass
         dry = self.state.get("dry_weight") if index == 0 else self._pot_state(index).get("w_dry")
         return float(dry) if dry is not None else None
+
+    def substrate_mass(self, index: int) -> float:
+        """Substrate of this pot as bought (g): coco + perlite, else the value for all pots."""
+        ps = self._pot_state(index)
+        own = float(ps.get("coco_g") or 0.0) + float(ps.get("perlite_g") or 0.0)
+        return own or self._safety_num(NUM_SUBSTRATE_DRY_G, 0.0)
 
     def pots_off_scale(self) -> list[str]:
         """Names of the pots that are not on their scale: irrigation pauses."""
@@ -758,7 +781,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 continue
             if res["moved"]:
                 ps["recheck"] = True
-                ps.setdefault("before_cut", self.plant_weight(i))
+                ps.setdefault("before_cut", self.plant_growth(i))
             if res["cut"]:
                 # The scale dropped by the same amount: the net weights stay valid.
                 # A first estimate, the next full pot settles it.
@@ -775,11 +798,15 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 ps["no_water_day"] = day.key
             elif found == "full":
                 self._learn_full(i, day.key, ps["shots"]["items"][-1]["w_full"])
-                gone = ps.pop("before_cut", 0.0) - self.plant_weight(i)
-                if gone >= potweight.CUT_MIN_G:
+                # One entry per handling: without "before_cut" nobody touched the pot
+                before = ps.pop("before_cut", None)
+                gone = before - self.plant_growth(i) if before is not None else 0.0
+                if abs(gone) >= potweight.CUT_MIN_G:
+                    grams = round(abs(gone), -1)
+                    word, event = ("lighter", "plant_cut") if gone > 0 else ("heavier", "plant_added")
                     self._grow_log_event(
-                        "training", f"{names[i]}: about {round(gone, -1):.0f} g lighter on the scale after plant work",
-                        "plant_cut", {"pot": names[i], "g": round(gone, -1)},
+                        "training", f"{names[i]}: about {grams:.0f} g {word} on the scale",
+                        event, {"pot": names[i], "g": grams},
                     )
                 ps.update(full_day=day.key, no_water_day=None, blocked_day=None)
                 self._schedule_state_save()
@@ -801,7 +828,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if new < -steering.pct_to_ml(potweight.NEAR_FULL_PCT, self.pot_ml()):
             # No plant weighs less than nothing: the calibrated FC was too high
             self._set_pot_cal(index, "fc", round(float(fc) + new, 1))
-            ps.update(plant_g=0.0, full_log=[])
+            ps.update(plant_g=0.0, full_log=[],
+                      plant_base=round(float(ps.get("plant_base") or 0.0) + new, 1))
             new = 0.0
         self._shift_plant(index, new - old)
 
@@ -895,8 +923,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if max_sat > 0 and vwc is not None and vwc >= max_sat:
             reasons.append("substrate_saturated")
         # Dry-run protection: reservoir critically low
-        pct = data.get("reservoir_pct")
-        if pct is not None and pct < RESERVOIR_CRITICAL_PCT:
+        if self._reservoir_locked(data.get("reservoir_pct")):
             reasons.append("reservoir_critical")
         # Dry-run protection independent of the level sensor: float switch
         tank_entity = self.entry.data.get(CONF_SENSOR_TANK_EMPTY)
@@ -906,6 +933,14 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if reason:
                 reasons.append(reason)
         return reasons
+
+    def _reservoir_locked(self, pct: float | None) -> bool:
+        """Dry-run lock of the level sensor, held until the tank was refilled."""
+        if not self.entry.data.get(CONF_SENSOR_RESERVOIR):
+            return False
+        locked = reservoir_locked(pct, bool(self.state.get("reservoir_lock")))
+        self.state["reservoir_lock"] = locked
+        return locked
 
     async def async_set_irrigation_enabled(self, enabled: bool) -> None:
         """Kill switch: OFF blocks all pump starts and stops a running pump."""
@@ -1696,7 +1731,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if held("wilting", steer == "wilting", 0.0, WILTING_CLEAR_S):
             add(
                 "critical", "steering",
-                "Wilting risk: dryback beyond target + 10 % or pot below wilting weight"
+                "Wilting risk: dryback beyond target + 10 % or pot below the emergency shot weight"
                 + (" (emergency shot)" if data.get("auto_irrigation") else ""),
                 "wilting",
             )
@@ -1738,7 +1773,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             n for i, (n, raw) in enumerate(zip(self.pot_names(), self._raw_weights()))
             if raw is None
         ] if self.pot_configs() else []
-        if held("scale_missing", bool(lost)):
+        lost_held = held("scale_missing", bool(lost))
+        self._log_outage(lost_held, lost, steer == "backup")
+        if lost_held and lost:
             add("warning", "steering",
                 f"No reading from the scale of {', '.join(lost)}", "scale_missing",
                 {"pot": ", ".join(lost)})
@@ -1798,6 +1835,27 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self._ALERT_RANK[alert["severity"]] > self._ALERT_RANK[level]:
                 level = alert["severity"]
         return level, alerts
+
+    def _log_outage(self, active: bool, lost: list[str], backup: bool) -> None:
+        """Grow log: scale without a reading, backup mode, scale back (once each)."""
+        now = dt_util.utcnow()
+        outage = self.state.get("outage")
+        if active and lost and not outage:
+            pots = ", ".join(lost)
+            outage = self.state["outage"] = {"pot": pots, "since": now.isoformat()}
+            self._grow_log_event(
+                "scale", f"No reading from the scale of {pots}", "scale_lost", {"pot": pots})
+        if outage and backup and not outage.get("backup"):
+            outage["backup"] = True
+            self._grow_log_event(
+                "scale", "Backup mode started: 70 % of yesterday's shots", "backup_started")
+        if outage and not active:
+            since = steering._ts(outage.get("since")) or now
+            minutes = round((now - since).total_seconds() / 60.0)
+            self.state.pop("outage")
+            self._grow_log_event(
+                "scale", f"Scale of {outage['pot']} is back after {minutes} min", "scale_back",
+                {"pot": outage["pot"], "min": minutes})
 
     def _alerts_muted(self) -> bool:
         until = self.state.get("alerts_muted_until")
@@ -2260,6 +2318,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _compute_pots(self, data: dict[str, Any]) -> None:
         """Per-pot readings (weight, dryback, runoff today) and the median runoff."""
         weights = self._pot_weights()
+        raws = self._raw_weights()
         pcts = self._pot_runoff_today_pcts()
         names = self.pot_names()
         out: list[dict[str, Any]] = []
@@ -2284,7 +2343,14 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "saturation_weight": round(w_sat, 0) if w_sat is not None else None,
                 "calibrated": calibrated,
                 "fc_measured": self._fc_measured(i),
-                "plant_g": round(self.plant_weight(i)) if self.full_detection() else None,
+                # Change since the pot was full for the first time, None before that
+                "plant_g": round(self.plant_growth(i))
+                if self.full_detection() and (ps.get("full_log") or ps.get("plant_base")) else None,
+                "raw_weight": raws[i] if i < len(raws) else None,
+                "empty_g": ps.get("empty_g"),
+                "coco_g": ps.get("coco_g"),
+                "perlite_g": ps.get("perlite_g"),
+                "substrate_g": self.substrate_mass(i) or None,
                 "on_scale": names[i] not in data["pots_off"] if i < len(names) else True,
                 "full_today": bool(ps.get("full_day")) and ps.get("full_day") == self._day_state().key,
             })
@@ -2322,6 +2388,22 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if all(checks):
             cd["ok"] = int(cd.get("ok", 0) or 0) + 1
 
+    def uses_athena(self) -> bool:
+        return self.entry.data.get(CONF_NUTRIENT_PRESET) in ATHENA_PRESETS
+
+    def ec_band(self, growth: steering.GrowthPhase) -> Any:
+        """Runoff EC target as ratio to the feed: fixed (Athena) or a function of the feed EC."""
+        if self.uses_athena():
+            return rootzone.ratio_band(growth.phase, growth.flower_week)
+        return functools.partial(rootzone.offset_band, growth.phase)
+
+    def flush_needed(self, logs: list[dict[str, Any]], growth: steering.GrowthPhase) -> dict[str, Any]:
+        """The one flush rule, for the sensor, the root zone and the runoff log."""
+        return nutrients.flush_needed(
+            logs, self.ec_band(growth),
+            offset_flush=None if self.uses_athena() else rootzone.EC_OFFSET_FLUSH,
+        )
+
     def _compute_rootzone(
         self,
         data: dict[str, Any],
@@ -2336,7 +2418,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         key = lights_on_at.date().isoformat()
         self._climate_sample(data, climate_targets, light, key)
         rz = self.state.setdefault("rootzone", {})
-        band = rootzone.ratio_band(growth.phase, growth.flower_week)
+        band = self.ec_band(growth)
         logs = self.state.get("runoff_log") or []
         fills = self.state.get("tank_log") or []
         live = (self._float_state(CONF_SENSOR_EC), self._float_state(CONF_SENSOR_PH))
@@ -2386,7 +2468,15 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["rootzone_pots"] = [asdict(p) for p in pots]
         data["ec_ratio"] = summary.ratio if summary else None
         data["ec_ratio_status"] = summary.ratio_status if summary else None
-        data["ec_ratio_band"] = band
+        feed = summary.feed_ec if summary else data["feed_ec"]
+        data["ec_ratio_band"] = rootzone.band_at(band, feed)
+        data["ec_offset_band"] = (
+            rootzone.EC_OFFSET if not self.uses_athena() and data["ec_ratio_band"] else None
+        )
+        data["ec_delta"] = (
+            round(summary.substrate_ec - summary.feed_ec, 2)
+            if summary and summary.substrate_ec is not None and summary.feed_ec else None
+        )
         data["runoff_ph_delta"] = summary.ph_delta if summary else None
         data["runoff_ph_delta_worst"] = summary.ph_delta_worst if summary else None
         data["runoff_ph_status"] = (
@@ -2723,7 +2813,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ec_per, samples = self.ec_per_mlpl()
         logs = self.state.get("runoff_log") or []
         fills = self.state.get("tank_log") or []
-        band = data.get("ec_ratio_band")
+        band = self.ec_band(growth)
         recipe = self.recipe_target_ec(info)
         data["nutrient_stage"] = info.stage
         data["nutrient_dose_default"] = info.dose_pct
@@ -2736,13 +2826,13 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             [r["key"] for r in recs], logs, band, fills[-1] if fills else None, info, recipe,
         )
         data["feed_ec_target"] = fe
-        need = nutrients.flush_needed(logs, band)
+        need = self.flush_needed(logs, growth)
         data["flush_needed"] = need
         if need["needed"] and not any(r["key"] == "flush" for r in recs):
             recs.insert(0, {
                 "key": "flush", "params": {"reason": need["reason"]},
                 "text": "Flush recommended: " + (
-                    "runoff EC ratio far above the band on 2 logs"
+                    "runoff EC far above the target on 2 logs"
                     if need["reason"] == "ec_ratio_high"
                     else "runoff pH outside 5.3-6.8 on 2 logs"),
             })
@@ -2981,13 +3071,17 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # ------------------------------------------------------------------ #
     # Energy integration
     # ------------------------------------------------------------------ #
-    def _energy_days(self) -> int:
-        """Days with power metering (at least 1)."""
-        try:
-            since = date.fromisoformat(str(self.state.get("energy_since")))
-        except ValueError:
-            return max(1, self._day_total())
-        return max(1, (dt_util.now().date() - since).days + 1)
+    def _energy_days(self) -> float:
+        """Days with power metering, today only as far as it went (at least 1)."""
+        now = dt_util.now()
+        since = steering._ts(self.state.get("energy_since_ts"))
+        if since is None:
+            try:
+                day = date.fromisoformat(str(self.state.get("energy_since")))
+            except ValueError:
+                return float(max(1, self._day_total()))
+            since = dt_util.start_of_local_day(day)
+        return max(1.0, (now - since).total_seconds() / 86400.0)
 
     def _accumulate_energy(self) -> None:
         power_entities = self.entry.data.get(CONF_POWER_ENTITIES) or []
@@ -3004,6 +3098,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if power_entities and not self.state.get("energy_since"):
             # Meters mapped later: the cost per day counts from here. Grows that
             # already have consumption were measured from the start.
+            if not self.state["energy_kwh"]:
+                self.state["energy_since_ts"] = now.isoformat()
             self.state["energy_since"] = (
                 self.entry.data.get(CONF_START_DATE) if self.state["energy_kwh"] else None
             ) or dt_util.now().date().isoformat()
@@ -3113,7 +3209,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         bucket_entity = self.entry.data.get(CONF_SENSOR_BUCKET_FULL)
         bucket_st = self.hass.states.get(bucket_entity) if bucket_entity else None
         data["bucket_full"] = bucket_st is not None and bucket_st.state == "on"
-        data["plant_weight"] = round(self.plant_weight(0)) if self.pot_configs() else None
+        data["plant_weight"] = round(self.plant_growth(0)) if self.pot_configs() else None
 
         # --- Substrate VWC/EC (preferred dryback source when mapped) ---
         vwc = self._float_state(CONF_SENSOR_VWC)
@@ -3222,7 +3318,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 tank_l = float(self._opt(CONF_TANK_VOLUME_L, DEFAULT_TANK_VOLUME_L))
                 data["reservoir_pct"] = round(pct, 1)
                 data["reservoir_liters"] = round(pct / 100.0 * tank_l, 1)
-                if pct < RESERVOIR_CRITICAL_PCT:
+                if self._reservoir_locked(pct):
                     data["reservoir_status"] = "critical"
                 elif pct < RESERVOIR_LOW_PCT:
                     data["reservoir_status"] = "low"
@@ -3456,11 +3552,11 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for i, raw in enumerate(self._raw_weights())
         ]
 
-    async def async_calibrate_field_capacity(self) -> None:
-        """Store the current weight of every pot as its field capacity."""
+    async def async_calibrate_field_capacity(self, index: int | None = None) -> None:
+        """Store the current weight of every pot (or one, 0-based) as its field capacity."""
         changed = False
         for i, w in enumerate(self._calibration_weights()):
-            if w is None:
+            if w is None or index not in (None, i):
                 continue
             if self.full_detection() and self._pot_state(i).get("full_log"):
                 # Plant in the pot: "full now" corrects the plant weight, not the pot
@@ -3469,6 +3565,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 w = (self._pot_weights() or [w])[i] or w
             else:
                 self._set_pot_cal(i, "fc", w)
+                self._pot_state(i)["plant_base"] = 0.0
             # The pot is at FC now: fresh dryback reference (W_peak). The learned
             # saturation weight belongs to the old pot; kept, it would switch
             # the overwatering lock off after moving to a lighter pot.
@@ -3499,10 +3596,42 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_save_state()
         await self.async_request_refresh()
 
-    async def async_calibrate_empty_pot(self) -> None:
+    async def async_calibrate_pot(self, index: int, step: str) -> None:
+        """One calibration step of one pot (0-based): ``empty`` or ``full``."""
+        weights = self._raw_weights()
+        if index >= len(weights):
+            raise ValueError("This plant has no scale")
+        if weights[index] is None:
+            raise ValueError("The scale sends no value")
+        if step == "empty":
+            await self.async_calibrate_empty_pot(index)
+        else:
+            await self.async_calibrate_field_capacity(index)
+
+    async def async_set_substrate(self, index: int, coco_g: float, perlite_g: float) -> None:
+        """Substrate of one pot (0-based) as it comes out of the bag."""
+        if index >= self.pot_count():
+            raise ValueError("This plant has no scale")
+        self._pot_state(index).update(coco_g=float(coco_g), perlite_g=float(perlite_g))
+        await self.async_save_state()
+        await self.async_request_refresh()
+
+    async def async_reset_safety(self) -> None:
+        """Back to the automatic safety limits (from pot size and flow)."""
+        numbers = self.state.get("numbers", {})
+        for key in SAFETY_LIMITS:
+            numbers.pop(key, None)
+        await self.async_save_state()
+        await self.async_request_refresh()
+
+    def safety_overrides(self) -> list[str]:
+        """Safety limits the user has set by hand."""
+        return [k for k in SAFETY_LIMITS if self.state.get("numbers", {}).get(k) is not None]
+
+    async def async_calibrate_empty_pot(self, index: int | None = None) -> None:
         """Weigh the empty pot (saucer and feet on the scale); with the substrate mass it is the dry weight."""
         for i, w in enumerate(self._raw_weights()):
-            if w is None:
+            if w is None or index not in (None, i):
                 continue
             self._new_pot(i)
             self._pot_state(i)["empty_g"] = round(w, 1)
@@ -3513,9 +3642,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """A new pot or fresh substrate: everything learned about the old one starts over."""
         self._set_plant(index, 0.0)
         self._set_pot_cal(index, "fc", None)
+        self._pot_state(index).pop("before_cut", None)
         self._pot_state(index).update(
             full_log=[], recheck=None, gain_ref=None, track={}, shots=None, w_sat=None,
-            empty_g=None, w_peak=None, w_peak_target=None, w_peak_day=None,
+            empty_g=None, plant_base=0.0, w_peak=None, w_peak_target=None, w_peak_day=None,
         )
 
     async def async_plant_work(self, start: bool) -> None:
@@ -3531,7 +3661,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if w is None and raw is not None and not self._off_scale(i, raw):
                     w = raw
                 if w is not None:
-                    ref[str(i)] = {"w": w, "t": now, "plant": self.plant_weight(i)}
+                    ref[str(i)] = {"w": w, "t": now, "plant": self.plant_growth(i)}
             self.state["work"] = {"since": dt_util.utcnow().isoformat(), "ref": ref}
             await self._async_pump_off()
         elif self.state.get("work"):
@@ -3569,7 +3699,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ps = self._pot_state(i)
             hours = min(12.0, max(0.0, now - ref["t"]) / 3600.0)
             change = ref["w"] - loss * hours - w  # everything beyond normal drinking: plant
-            ps.setdefault("before_cut", ref.get("plant", self.plant_weight(i)))
+            ps.setdefault("before_cut", ref.get("plant", self.plant_growth(i)))
             if abs(change) >= potweight.CUT_MIN_G:
                 potweight.apply_cut(ps, change, floor=False)
             ps["recheck"] = True
@@ -3681,9 +3811,6 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         input_ph = float(fill.get("ph") or 0.0) if fill else (sensor_ph or 0.0)
         target_ec = self.nutrient_target_ec()
 
-        analysis = analyze_runoff(
-            runoff_ec, input_ec, target_ec, runoff_ph, input_ph
-        )
         if index == 1:
             drain = self.state.get("last_drain") or {}
         elif index <= self.pot_count():
@@ -3714,16 +3841,17 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 round(self._pot_drain_day_ml(index - 1), 1)
                 if index <= self.pot_count() else None
             ),
-            **analysis,
         }
-        if entry["recommendation"] == "flush":
-            # One flush rule (nutrients.flush_needed, 2 log sessions): a single
-            # high log only asks for a lower EC.
-            growth = self.growth()
-            band = rootzone.ratio_band(growth.phase, growth.flower_week)
-            need = nutrients.flush_needed([*self.state["runoff_log"], entry], band)
-            if not need["needed"]:
-                entry["recommendation"] = "reduce_ec"
+        growth = self.growth()
+        entry.update(analyze_runoff(
+            runoff_ec, input_ec,
+            rootzone.band_status(
+                entry["ec_ratio"], rootzone.band_at(self.ec_band(growth), input_ec or None)
+            ),
+            runoff_ph, input_ph,
+            # 2 log sessions: a single high log only asks for a lower EC
+            flush=self.flush_needed([*self.state["runoff_log"], entry], growth)["needed"],
+        ))
         self.state["runoff_log"].append(entry)
         parts = [f"Runoff {entry['pot_name']}:"]
         if volume_ml:
@@ -3783,6 +3911,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             k: entry[k] for k in
             ("volume_l", "ec", "ph", "micro_ml", "bloom_ml", "calmag_ml", "note")
         })
+        self.state["reservoir_lock"] = False  # refilled; a low reading locks again at once
         await self.async_save_state()
         await self.async_request_refresh()
 

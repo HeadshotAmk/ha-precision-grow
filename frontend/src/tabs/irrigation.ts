@@ -2,7 +2,7 @@
 // night dryback and daily runoff inside their bands, dryback rates.
 
 import { html, nothing } from "lit";
-import { pressButton, type Ctx, type Tpl } from "../ctx";
+import { type Ctx, type Tpl } from "../ctx";
 import { fill } from "../i18n";
 import "../plot";
 import { SERIES, nightsChart, runoffDaysChart, weightChart, weightHistoryKeys } from "./charts";
@@ -44,12 +44,7 @@ function steeringCard(c: Ctx): Tpl {
       ${toggle(c, "irrigation_enabled", t.irrigation_enabled, u.irrigation_enabled_hint,
         locked ? html`<span class="badge critical">${t.irrigation_locked}</span>` : nothing)}
     </div>
-    <div class="actions">
-      ${steer === "plant_work"
-        ? pressButton(c, "work_done", u.work_done)
-        : pressButton(c, "work_start", u.work_start)}
-      <span class="muted">${u.work_hint}</span>
-    </div>
+    <p class="muted">${u.work_hint}</p>
     <div class="readings three">
       ${drybackReading(c)}
       ${c.reading({ key: "p3_dryback", label: t.p3_dryback, value: c.num("p3_dryback"), unit: "%",
@@ -90,12 +85,18 @@ function potsTable(c: Ctx): Tpl {
   if (pots.length < 2) return nothing;
   const t = c.t;
   const n = (v: number | null, d = 0, unit = "") => (v == null ? "–" : `${c.number(v, d)}${unit}`);
-  return html`<table class="tbl">
+  const signed = (v: number | null | undefined) => (v == null ? "–" : `${v > 0 ? "+" : ""}${c.number(v, 0)} g`);
+  return html`<table class="tbl pots">
     <thead><tr><th>${t.ui.pot}</th><th>${t.weight}</th><th>${t.dryback}</th><th>${t.runoff_today}</th><th>${t.ui.fc}</th><th>${t.ui.plant_est}</th></tr></thead>
     <tbody>${pots.map((p) => html`<tr>
-      <td>${p.name}</td><td>${p.on_scale === false ? t.steering_states.pot_off : n(p.weight, 0, " g")}</td><td>${n(p.dryback_pct, 1, " %")}</td>
-      <td>${n(p.runoff_today_pct, 1, " %")}</td><td>${n(p.field_capacity, 0, " g")}</td><td>${n(p.plant_g ?? null, 0, " g")}</td></tr>`)}</tbody>
-  </table>`;
+      <td>${p.name}</td>
+      <td data-label=${t.weight}>${p.on_scale === false ? t.ui.pot_off : n(p.weight, 0, " g")}</td>
+      <td data-label=${t.dryback}>${n(p.dryback_pct, 1, " %")}</td>
+      <td data-label=${t.runoff_today}>${n(p.runoff_today_pct, 1, " %")}</td>
+      <td data-label=${t.ui.fc}>${n(p.field_capacity, 0, " g")}</td>
+      <td data-label=${t.ui.plant_est}>${signed(p.plant_g)}</td></tr>`)}</tbody>
+  </table>
+  ${pots.some((p) => p.plant_g != null) ? html`<p class="muted">${t.ui.plant_est_hint}</p>` : nothing}`;
 }
 
 function ratesCard(c: Ctx): Tpl {
@@ -115,7 +116,7 @@ function ratesCard(c: Ctx): Tpl {
     <h3>${u.chart_rate_24h}</h3>
     <pg-plot .series=${[{ label: u.rate, color: SERIES.s1, points: pts, kind: "step" }]}
       .start=${now - 24 * 3600 * 1000} .end=${now} .height=${150} unit="%/h" .decimals=${1} .lang=${c.lang}
-      no-data=${c.has("dryback_rate") ? u.missing_history : u.missing_sensor}></pg-plot>
+      no-data=${c.has("dryback_rate") ? u.missing_history : c.absent("dryback_rate").title}></pg-plot>
   </section>`;
 }
 
