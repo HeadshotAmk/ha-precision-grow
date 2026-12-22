@@ -8,6 +8,7 @@ import { SERIES } from "./charts";
 import { flushAfter, flushAfterText, flushWaiting } from "./todo";
 import { itemText, type MixResult } from "./mix-calculator";
 import "./mix-calculator";
+import { mixPhBand, tankCard } from "./tank-form";
 
 export const NUTRIENTS_HISTORY: Record<string, number> = { ec: 24 * 7, ph: 24 * 7 };
 
@@ -46,6 +47,22 @@ function calculatorCard(c: Ctx): Tpl {
   </div>`;
 }
 
+/** Status line of the open flush follow-up, with its numbers. */
+export function flushAfterStatus(c: Ctx): Tpl {
+  const check = flushAfter(c);
+  if (!check) return nothing;
+  const { title, why } = flushAfterText(c, check);
+  return html`<p role="status">${title ? html`<b>${title}.</b> ` : nothing}${why}</p>`;
+}
+
+/** The guide "measuring after the flush", folded unless ``open``. */
+export function flushAfterGuide(c: Ctx, open = false): Tpl {
+  return html`<details ?open=${open}>
+    <summary>${c.t.flush_after_title}</summary>
+    <ul>${c.t.flush_after_guide.map((line) => html`<li>${line}</li>`)}</ul>
+  </details>`;
+}
+
 function flushCard(c: Ctx): Tpl {
   const t = c.t;
   const st = c.state("flush_status");
@@ -57,12 +74,10 @@ function flushCard(c: Ctx): Tpl {
   const recommended = c.state("flush_recommended")?.state === "on";
   const reason = c.state("flush_recommended")?.attributes.reason;
   const runoff = (a.runoff_ml ?? []) as number[];
-  const check = flushAfter(c);
-  const after = check ? flushAfterText(c, check) : null;
   return html`<div class="card">
     <h2>${t.flush_title}</h2>
     ${recommended ? html`<div class="alert critical">${t.flush_recommended}: ${t.flush_reasons[reason] ?? reason}</div>` : nothing}
-    ${after ? html`<p role="status">${after.title ? html`<b>${after.title}.</b> ` : nothing}${after.why}</p>` : nothing}
+    ${flushAfterStatus(c)}
     <div class="tiles">
       ${c.tile("flush_status", t.flush_status, { value: t.flush_states[st.state] ?? st.state, status: FLUSH_STATUS[st.state] })}
       ${running || runoff.length ? html`<div class="tile static"><span class="tlabel">${t.flush_runoff}</span>
@@ -85,10 +100,7 @@ function flushCard(c: Ctx): Tpl {
           <b>CalMag ${c.number(rec.mix.calmag_ml)} · Micro ${c.number(rec.mix.micro_ml)} · Bloom ${c.number(rec.mix.bloom_ml)} mL</b>` : nothing}
       </div>
       ${(rec.notes ?? []).filter((n: any) => n.key !== "flush_ph").map((n: any) => html`<p class="muted">${itemText(t, n, c.lang)}</p>`)}` : nothing}
-    <details>
-      <summary>${t.flush_after_title}</summary>
-      <ul>${t.flush_after_guide.map((line) => html`<li>${line}</li>`)}</ul>
-    </details>
+    ${flushAfterGuide(c)}
   </div>`;
 }
 
@@ -101,8 +113,6 @@ export function nutrientsTab(c: Ctx): Tpl {
   const [start, end] = chartRange(feed, 24 * 7);
   // targets of the calculator: EC of the next fill, pH band of the last mixing step
   const ecTarget = c.num("mix_target_ec");
-  const ph = ((c.state("mix_micro_ml")?.attributes.order ?? []) as { key: string; params?: Record<string, number> }[])
-    .find((o) => o.key === "adjust_ph")?.params;
   return html`
     <div class="cols wide"><div class="col">
     <div class="card">
@@ -111,11 +121,13 @@ export function nutrientsTab(c: Ctx): Tpl {
         ${c.reading({ key: "ec", label: t.ec, value: c.num("ec"), decimals: 2,
           sub: ecTarget ? `${t.target} ${c.number(ecTarget, 2, true)}` : undefined })}
         ${c.reading({ key: "ph", label: t.ph, value: c.num("ph"), decimals: 2, unit: "",
-          band: ph?.low != null && ph?.high != null ? [ph.low, ph.high] : null })}
+          band: mixPhBand(c) })}
       </div>
       <h3>${t.chart_feed}</h3>
       <pg-chart .series=${feed} .start=${start} .end=${end} .lang=${c.lang} no-data=${t.no_data}></pg-chart>
     </div>
+
+    ${tankCard(c)}
 
     ${flushCard(c)}
     </div><div class="col">

@@ -15,7 +15,7 @@ import { OVERVIEW_HISTORY, overviewTab } from "./tabs/overview";
 import { REPORTS_HISTORY, reportsTab } from "./tabs/reports";
 import { ROOTZONE_HISTORY, rootzoneTab } from "./tabs/rootzone";
 import { settingsTab } from "./tabs/settings";
-import { flushWaiting, workActive } from "./tabs/todo";
+import { flushWaiting, workActive, onlyBucketFull } from "./tabs/todo";
 import type { Grow, History, HomeAssistant } from "./types";
 
 const REFRESH_MS = 5 * 60 * 1000;
@@ -259,7 +259,7 @@ class PrecisionGrowPanel extends LitElement {
           ${mode ? html`<button class="chip" @click=${() => c.moreInfo("steering_mode")}>${t.modes[mode] ?? mode}</button>` : nothing}
           ${pPhase ? html`<button class="chip" title=${u.p_desc[pPhase] ?? ""} @click=${() => c.moreInfo("p_phase")}>${pPhase} ${u.p_short[pPhase] ?? ""}</button>` : nothing}
           ${auto ? html`<button class="chip ${paused ? "warning" : locked ? "critical" : auto.state === "on" ? "on" : ""}"
-            @click=${() => c.goTab("irrigation")}><span class="led"></span>${paused ? u.paused : locked ? u.locked : auto.state === "on" ? u.auto_on : u.auto_off}</button>` : nothing}
+            @click=${() => c.goTab("irrigation")}><span class="led"></span>${paused ? u.paused : locked ? (onlyBucketFull(c) ? u.emergency_only : u.locked) : auto.state === "on" ? u.auto_on : u.auto_off}</button>` : nothing}
           ${alert ? html`<button class="chip ${alert.state}" @click=${() => c.moreInfo("alert_level")}>
             ${count ? `${t.alerts}: ${count}` : t.no_alerts}</button>` : nothing}
           ${g.pots?.length ? pressButton(c, "work_start", u.work_start) : nothing}
@@ -613,6 +613,8 @@ class PrecisionGrowPanel extends LitElement {
     form button { font: inherit; cursor: pointer; height: 40px; padding: 0 18px; border: none; border-radius: 8px;
       background: var(--primary-color); color: var(--text-primary-color, #fff); justify-self: start; font-weight: 500; }
     form button:disabled { opacity: 0.5; cursor: default; }
+    form.tankform { align-items: start; }
+    form.tankform button { grid-column: 1 / -1; }
     .bars { display: flex; flex-direction: column; gap: 6px; }
     .bars .bar { all: unset; cursor: pointer; display: grid; grid-template-columns: minmax(80px, 30%) 1fr auto;
       gap: 8px; align-items: center; font-size: 13px; }

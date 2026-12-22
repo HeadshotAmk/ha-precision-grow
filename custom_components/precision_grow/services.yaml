@@ -111,8 +111,20 @@ log_tank_fill:
         text:
     volume_l:
       name: Volume
-      description: Tank volume after the refill (L).
-      required: true
+      description: Tank volume after the refill (L). Default: level sensor, else the tank size.
+      required: false
+      example: 10
+      selector:
+        number:
+          min: 0
+          max: 1000
+          step: 0.5
+          unit_of_measurement: L
+          mode: box
+    added_l:
+      name: Added
+      description: Litres filled in, 0 = only measured or pH corrected. Empty = complete fill.
+      required: false
       example: 10
       selector:
         number:

@@ -74,7 +74,8 @@ _RUNOFF_SCHEMA = vol.All(
 _TANK_FILL_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_ENTRY_ID): cv.string,
-        vol.Required("volume_l"): vol.All(vol.Coerce(float), vol.Range(min=0, max=10000)),
+        vol.Optional("volume_l"): vol.All(vol.Coerce(float), vol.Range(min=0, max=10000)),
+        vol.Optional("added_l"): vol.All(vol.Coerce(float), vol.Range(min=0, max=10000)),
         vol.Required("ec"): _EC,
         vol.Required("ph"): _PH,
         vol.Optional("micro_ml"): _ML,
@@ -219,7 +220,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         d = call.data
         for c in _coordinators(hass, d.get(ATTR_ENTRY_ID)):
             await c.async_log_tank_fill(
-                volume_l=d["volume_l"],
+                volume_l=d.get("volume_l"),
+                added_l=d.get("added_l"),
                 ec=d["ec"],
                 ph=d["ph"],
                 micro_ml=d.get("micro_ml"),

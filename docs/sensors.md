@@ -49,6 +49,10 @@ device name + entity name (examples below use the `grow1` prefix).
 | `flow_learned` | mL/min | flow per pot in use (learned from shots after 3 samples, else the setting) |
 | `pot{n}_weight` / `pot{n}_dryback` / `pot{n}_runoff_today` | g / % / % | per pot, only with more than one pot; the weight sensor holds the pot calibration as attributes |
 
+Runoff bucket alert keys: `bucket_high` (from 75 %), `bucket_critical` (from 85 %), `bucket_full`
+(from 95 % or the full sensor; also a lock reason, emergency and backup shots still run). Each level
+pushes once.
+
 ### Root zone (from the tank and runoff logs)
 | Entity | Unit | Notes |
 |---|---|---|
@@ -159,7 +163,8 @@ Inputs (forms): `runoff_ec_input`, `runoff_ph_input`, `runoff_volume_input`,
 
 ## Services
 `precision_grow.log_runoff` (per pot: `pot`, `volume_ml`, `ec`, `ph`, `fresh`),
-`log_tank_fill` (`volume_l`, `ec`, `ph`, optional doses), `set_phase`, `advance_phase`, `set_harvest`,
+`log_tank_fill` (`ec`, `ph`, optional `added_l` = litres filled in, 0 = only measured;
+optional `volume_l`, default level sensor or tank size; optional doses), `set_phase`, `advance_phase`, `set_harvest`,
 `add_diary_entry`, `export_csv`, `archive_grow`, `test_setup`, `test_pump`,
 `confirm_flower_switch`, `postpone_flower_switch`, `start_flush`, `confirm_flush`, `stop_flush`,
 `calibrate_pot` (`pot`, `step`: empty/full), `set_substrate` (`pot`, `coco_g`, `perlite_g`), both need

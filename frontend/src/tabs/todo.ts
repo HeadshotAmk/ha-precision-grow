@@ -70,6 +70,12 @@ export function flushAfterText(c: Ctx, check: FlushCheck): { title?: string; why
   }) };
 }
 
+/** The full runoff bucket is the only lock: emergency shots still run. */
+export function onlyBucketFull(c: Ctx): boolean {
+  const reasons = (c.state("irrigation_locked")?.attributes.reasons ?? []) as string[];
+  return reasons.length === 1 && reasons[0] === "bucket_full";
+}
+
 /** Plant work runs: the header shows it in red and carries the "done" button. */
 export function workActive(c: Ctx): boolean {
   return !!c.grow.work || c.state("steering_status")?.state === "plant_work";
@@ -88,7 +94,7 @@ export function todos(c: Ctx): Todo[] {
   const reasons = (c.state("irrigation_locked")?.attributes.reasons ?? []) as string[];
   // pauses are no lock: a pot taken out has its own entry, plant work the red header
   const locks = reasons.filter((r) => r !== "pot_off" && r !== "plant_work" && r !== "flush_pump");
-  if (on(c, "irrigation_locked") && (locks.length || !reasons.length)) {
+  if (on(c, "irrigation_locked") && (locks.length || !reasons.length) && !onlyBucketFull(c)) {
     out.push({ severity: "critical", title: u.locked, covers: ["irrigation_locked"],
       why: locks.map((r) => t.lock_reasons[r] ?? r).join(", "),
       action: html`<button class="action" @click=${() => c.moreInfo("irrigation_locked")}>${u.details}</button>` });
@@ -190,7 +196,7 @@ function explain(c: Ctx, key: string): { why?: string; auto?: boolean; action?: 
   if (steering && key === "substrate_wet") return { auto: true };
   if (key === "root_zone_wet") return { auto: steering, why: u.why_root_zone_wet };
   const why = u.why[key];
-  if (key === "bucket_high") return { why, action: pressButton(c, "bucket_emptied", u.bucket_emptied) };
+  if (key === "bucket_high" || key === "bucket_critical" || key === "bucket_full") return { why, action: pressButton(c, "bucket_emptied", u.bucket_emptied) };
   if (key === "peak_missed" || key.startsWith("calibration_")) return { why, action: goButton(c, "settings", u.go_settings) };
   return { why };
 }

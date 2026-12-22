@@ -4,6 +4,7 @@
 import { LitElement, html, nothing } from "lit";
 import { fill, type Strings } from "../i18n";
 import type { HomeAssistant } from "../types";
+import { fillTankForm } from "./tank-form";
 
 export interface MixItem { key: string; text: string; params?: Record<string, any> }
 
@@ -87,6 +88,12 @@ export class PgMixCalculator extends LitElement {
     }
   }
 
+  private _use(r: MixResult): void {
+    fillTankForm(this.getRootNode() as ParentNode, {
+      added_l: r.volume_l, micro_ml: r.micro_ml, bloom_ml: r.bloom_ml, calmag_ml: r.calmag_ml,
+    }, this.lang);
+  }
+
   render() {
     const t = this.t;
     const r = this._result ?? this.initial;
@@ -113,6 +120,7 @@ export class PgMixCalculator extends LitElement {
           <span class="tsub">${fill(t.mix_estimate, { v: this._n(r.ec_per_mlpl, 2) })}</span></div>
       </div>
       ${r.warnings.map((w) => html`<div class="alert warning">${itemText(t, w, this.lang)}</div>`)}
+      <div class="actions"><button type="button" class="action" @click=${() => this._use(r)}>${t.tank.use}</button></div>
       <h3>${t.mix_order}</h3>
       <ol>${r.order.map((o) => html`<li>${itemText(t, o, this.lang)}</li>`)}</ol>
       ${r.notes.map((n) => html`<p class="muted">${itemText(t, n, this.lang)}</p>`)}`;

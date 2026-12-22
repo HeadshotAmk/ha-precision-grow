@@ -371,9 +371,18 @@ def test_flush_check_next_day_result():
     r = _fc([_runoff(now, 3.2)], now)  # exactly +1.0 above the feed
     assert (r["step"], r["runoff_ec"], r["given_ec"]) == ("next_ok", 3.2, 2.2)
     high = [_runoff(now, 3.21)]
-    r = _fc(high, now, tank=2.4, target=2.2)  # exactly target + 0.2
-    assert (r["step"], r["tank_ec"], r["target_ec"]) == ("high_tank", 2.4, 2.2)
-    assert _fc(high, now, tank=2.39)["step"] == "high_pot"
+    r = _fc(high, now, tank=2.6, target=2.2)  # exactly target + 0.4
+    assert (r["step"], r["tank_ec"], r["target_ec"]) == ("high_tank", 2.6, 2.2)
+    assert _fc(high, now, tank=2.59)["step"] == "high_pot"
     assert _fc(high, now, tank=None)["step"] == "high_pot"
     assert _fc(high, now + timedelta(days=1) - timedelta(seconds=1))["step"] == "high_pot"
     assert _fc(high, now + timedelta(days=1)) is None
+
+
+def test_ec_sample_ignores_a_topped_up_fill():
+    full = {"volume_l": 20, "ec": 1.9, "micro_ml": 20, "bloom_ml": 40, "tap_ec": 0.5}
+    sample = nu.ec_sample(full, 0.5)
+    assert sample == pytest.approx(1.4 / 3)
+    assert nu.ec_sample({**full, "added_l": 18}, 0.5) == sample  # 90 % is a full fill
+    assert nu.ec_sample({**full, "added_l": 17.9}, 0.5) is None
+    assert nu.ec_sample({**full, "added_l": None}, 0.5) == sample

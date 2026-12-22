@@ -9,6 +9,8 @@ import type { RunoffLog } from "../types";
 import "../plot";
 import { POT_COLORS, SERIES } from "./charts";
 import { onSubmit } from "./common";
+import { flushAfterGuide, flushAfterStatus } from "./nutrients";
+import { flushAfter } from "./todo";
 import { ecOffset, runoffEcBand, substrateReading } from "./overview";
 
 export const ROOTZONE_HISTORY: Record<string, number> = { ec: 24 * 14, ph: 24 * 14, substrate_ec_estimate: 24 * 14 };
@@ -176,6 +178,9 @@ export function rootzoneTab(c: Ctx): Tpl {
   const ratio = c.num("ec_ratio");
   const offset = ecOffset(c);
   const delta = (c.state("ec_ratio")?.attributes.delta ?? null) as number | null;
+  // after a flush the guide stands open while there is something to measure or to do
+  const step = flushAfter(c)?.step;
+  const guideOpen = !!step && step !== "direct_ok" && step !== "next_ok";
   return html`
     <section class="readings wide">
       ${substrateReading(c)}
@@ -198,6 +203,8 @@ export function rootzoneTab(c: Ctx): Tpl {
     </section>
     <section class="card" id="log-runoff">
       <h2>${t.log_runoff}</h2>
+      ${flushAfterStatus(c)}
+      ${c.has("flush_status") ? flushAfterGuide(c, guideOpen) : nothing}
       ${logForm(c)}
     </section>
     <section class="card">

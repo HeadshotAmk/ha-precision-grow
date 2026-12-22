@@ -179,8 +179,8 @@ under Developer Tools → States.
   counts as plant, so also a net or clips pulling on the plant. Without the button a lifted pot
   pauses as well, until 30 minutes after the last pot is back.
 - **Runoff bucket:** enter its size. The level is estimated from the runoff of the weighed pots and
-  warns at 75 %; press *Runoff bucket emptied* after emptying. Only a real sensor (*Runoff bucket
-  full*, mapped in the sensors) stops the pump.
+  warns at 75 % (red from 85 %). From 95 %, or with a real sensor (*Runoff bucket full*, mapped
+  in the sensors), only emergency and backup shots run. Press *Bucket emptied* after emptying.
 - **No scale:** without any reading for an hour, *Automatic irrigation* repeats yesterday's shots
   at 70 % while the lights are on, with an alert.
 - **Automatic irrigation:** turn on the switch *Automatic irrigation* and disable the
@@ -196,8 +196,8 @@ under Developer Tools → States.
 
 Minimal routine, no settings needed (runoff can also be logged in the panel, tab *Root zone*):
 
-1. **Every tank refill:** `precision_grow.log_tank_fill` with `volume_l`, `ec`, `ph`
-   (optionally `micro_ml`, `bloom_ml`, `calmag_ml`, `note`).
+1. **Every tank refill:** `precision_grow.log_tank_fill` with `ec`, `ph`
+   (optionally `added_l`, `volume_l`, `micro_ml`, `bloom_ml`, `calmag_ml`, `note`).
 2. **When emptying the saucers:** per pot `precision_grow.log_runoff` with `pot`
    (index 1–4 or name), `volume_ml`, `ec`, `ph`. Set `fresh: true` only if the runoff was
    collected right after P2; runoff that stood in the saucer for days counts as *aged*
@@ -238,6 +238,15 @@ the **tap hardness** in °dH (0 = unknown). Everything else is automatic:
   0.40. CalMag by hardness: < 5 °dH full, 5–10 °dH half, > 10 °dH none.
 - **Expected EC** = tap EC + about 0.40 mS per mL/L product. Log the doses with every
   `log_tank_fill`: the integration learns the real value per mL/L from the measured tank EC.
+- **Log the tank** (*Nutrients* tab, service `log_tank_fill`): litres filled in (`added_l`,
+  0 = only measured or pH corrected), measured EC and pH, optionally the doses. The
+  calculator can hand its amounts over to the form. The EC you enter is the new starting
+  value of the target. Only a fill of at least 90 % of the tank volume teaches the EC per
+  mL/L; with `added_l` = 0 the grow log says *Tank measured* and an empty-tank lock stays.
+- **Runoff bucket** (size in *Settings*, 0 = none; level estimated from the runoff): warning
+  from 75 %, red from 85 %, from 95 % (or with the bucket-full sensor) only emergency and
+  backup shots run, so the coco never dries out. Each level pushes once; press *Bucket
+  emptied* afterwards.
 - **Target EC** for the next refill: the last tank EC is held; it moves by ± 0.2 only when
   the root zone recommends it *and* the last two runoff logs agree. The mix sensors show the
   doses for the refill volume (tank volume minus reservoir level, else the full tank).
@@ -258,7 +267,7 @@ the **tap hardness** in °dH (0 = unknown). Everything else is automatic:
   the flush worked (more than 1.0 mS/cm above the flush solution = volume not enough). The
   next day at the normal watering: this value counts for the steering, older logs and those
   of the flush day are ignored. If it is too high again, measure the tank EC before replacing
-  the tank. Tank above the target: dilute with water and set the pH again; replace it only if
+  the tank. Tank 0.4 mS/cm or more above the target: dilute with water and set the pH again; replace it only if
   pH or mix are off or the solution is old. Tank fine: salt builds up in the pot, more runoff
   per day helps, if needed a lower feed EC.
 

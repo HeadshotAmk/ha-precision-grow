@@ -76,6 +76,8 @@ HARD_WATER_CA_MG_L = 70.0       # TA (dealer info): Micro Hard Water above ~70 m
 # --------------------------------------------------------------------------- #
 FEED_EC_STEP = 0.2              # same as rootzone.FEED_EC_STEP (test keeps them equal)
 CONFIRM_LOGS = 2                # plan: feed EC change only over 2 consecutive runoff logs
+TANK_STRONG_EC = 0.4            # own: tank this far above its target explains a high runoff
+FULL_FILL_SHARE = 0.9           # own: a smaller refill mixes with the old solution
 FLUSH_CHECK_DAYS = 3            # own: stop asking for the runoff after a flush
 FLUSH_EC_DROP = 0.5             # CCI: flush solution = feed EC - 0.5
 FLUSH_PH_BAND = (6.0, 6.5)      # own: slightly higher flush pH (coco), within TA 5.5-6.5
@@ -208,6 +210,9 @@ def ec_sample(entry: dict[str, Any], tap_ec: float) -> float | None:
     total = sum(d for d in doses if d)
     if not vol or vol <= 0 or ec is None or total <= 0:
         return None
+    added = _f(entry.get("added_l"))
+    if added is not None and added < FULL_FILL_SHARE * vol:
+        return None  # topped up: the EC is a mixture with the old solution
     tap = _f(entry.get("tap_ec"))
     tap = tap_ec if tap is None else tap
     return (ec - tap) / (total / vol)
@@ -622,7 +627,7 @@ def flush_check(
         out["step"] = "next_ok"
     elif (
         tank_ec is not None and target_ec is not None
-        and tank_ec >= round(target_ec + FEED_EC_STEP, 2)
+        and tank_ec >= round(target_ec + TANK_STRONG_EC, 2)
     ):
         out["step"] = "high_tank"
     else:

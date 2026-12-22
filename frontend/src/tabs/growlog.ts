@@ -83,7 +83,7 @@ function eventText(c: Ctx, e: LogEvent): string {
     from: name(p.from), to: name(p.to), shots: p.shots ?? "", ml: p.ml ?? "",
     pot: p.pot ?? "", g: n(p.g, 0), min: n(p.min, 0),
     status: t.flush_states[p.status] ?? p.status ?? "", plant: c.plant(p.pot, p.name),
-    l: n(p.volume_l, 1), ec: n(p.ec, 2), ph: n(p.ph, 2),
+    l: n(p.added_l ?? p.volume_l, 1), ec: n(p.ec, 2), ph: n(p.ph, 2),
   }) + (extra ? ` (${extra})` : "");
 }
 

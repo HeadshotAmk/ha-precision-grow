@@ -1705,3 +1705,88 @@ async def test_flush_follow_up_reminds_once_next_day(hass, freezer, tmp_path):
     c._compute_flush_check({"p_phase": "P2"})
     c._compute_flush_check({"p_phase": "P2"})
     assert len([t for t in sent if "after the flush" in t]) == 1
+
+
+async def _bucket(c, ml):
+    c.state.setdefault("numbers", {})["runoff_bucket_l"] = 16
+    c.state["bucket_ml"] = float(ml)
+    await c.async_refresh()
+    await c.hass.async_block_till_done()
+
+
+async def test_bucket_pushes_once_per_level(hass, freezer, tmp_path):
+    _entry, c = await _flush_ready(hass, freezer, tmp_path)
+    sent = []
+    c._notify = lambda message, title, notification_id, push_cooldown_s=0: sent.append((title, message))
+
+    def pushes():
+        return [t for t, m in sent if "bucket" in (t + m).lower()]
+
+    for ml, count, key in ((12000, 1, "bucket_high"), (13600, 2, "bucket_critical"),
+                           (15200, 3, "bucket_full")):
+        await _bucket(c, ml)
+        await _bucket(c, ml + 50)
+        assert len(pushes()) == count, sent
+        assert key in [a.get("key") for a in c.data["alerts"]]
+    await c.async_bucket_emptied()
+    await hass.async_block_till_done()
+    assert c.state["bucket_level"] == 0 and not c.data["bucket_full"]
+    await _bucket(c, 12000)
+    assert len(pushes()) == 4
+
+
+async def test_full_bucket_only_lets_emergency_shots_run(hass, freezer, tmp_path):
+    _entry, c = await _flush_ready(hass, freezer, tmp_path)
+    await c.async_set_auto_irrigation(True)
+    await _bucket(c, 15360)  # 96 %
+    assert c.data["irrigation_lock_reasons"] == ["bucket_full"]
+    for kind in ("p1", "p2"):
+        c._pending_shot = {"ml": 60, "kind": kind}
+        await c._async_auto_irrigate(c.data)
+        await hass.async_block_till_done()
+        assert hass.states.get(PUMP).state == "off"
+    # a second lock stops the emergency shot as well
+    c.state["irrigation_enabled"] = False
+    await c.async_refresh()
+    c._pending_shot = {"ml": 60, "kind": "emergency"}
+    await c._async_auto_irrigate(c.data)
+    await hass.async_block_till_done()
+    assert hass.states.get(PUMP).state == "off"
+    c.state["irrigation_enabled"] = True
+    await c.async_refresh()
+    await hass.async_block_till_done()
+    c._pending_shot = {"ml": 60, "kind": "emergency"}
+    await c._async_auto_irrigate(c.data)
+    await hass.async_block_till_done()
+    assert hass.states.get(PUMP).state == "on"  # the pump guard lets it run
+    assert c.state.get("irrigation_forced_off", 0) == 0
+
+
+async def test_flush_refused_with_a_full_bucket(hass, freezer, tmp_path):
+    _entry, c = await _flush_ready(hass, freezer, tmp_path)
+    await _bucket(c, 15360)
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(DOMAIN, "start_flush", {}, blocking=True)
+    assert c.flush_waiting() is None
+
+
+async def test_tank_measured_and_topped_up(hass, freezer, tmp_path):
+    _entry, c = await _flush_ready(hass, freezer, tmp_path)
+    c.state["reservoir_lock"] = True
+    await hass.services.async_call(
+        DOMAIN, "log_tank_fill", {"added_l": 0, "ec": 2.35, "ph": 5.9}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert c.state["reservoir_lock"] is True
+    day = c.state["diary"][dt_util.now().date().isoformat()]
+    assert day["events"][-1]["key"] == "tank_measured"
+    assert c.state["tank_log"][-1]["volume_l"] > 0
+    await c.async_refresh()
+    assert c.data["feed_ec_target"]["target_ec"] == pytest.approx(2.35)
+    await hass.services.async_call(
+        DOMAIN, "log_tank_fill", {"added_l": 5, "ec": 2.4, "ph": 5.9}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert c.state["reservoir_lock"] is False
+    assert day["events"][-1]["key"] == "tank_fill"
+    assert day["events"][-1]["params"]["added_l"] == 5
