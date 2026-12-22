@@ -38,12 +38,14 @@ You first choose:
 
 The weight sensor of the wizard is pot 1. More pots: *Configure → Pots and load cells*,
 one name and one load cell per pot (one pump with drippers waters all pots). The
-steering uses the median pot, the safety (wilting point, emergency shot) the driest pot
+steering uses the median pot, the safety (emergency shot) the driest pot
 and the anti-drown lock the wettest pot. Keep the order of existing pots: calibration
 and logs belong to the pot position. Grows created before 0.6.0 are migrated
 automatically (config entry version 2: the weight sensor becomes pot 1, entity IDs stay).
-With more than one pot each pot gets its own weight, dryback and runoff-today sensor and
-a wilting-weight number.
+With more than one pot each pot gets its own weight, dryback and runoff-today sensor.
+
+Plants without a scale are named under *Configure → Name plants without a scale*; the names
+appear in the runoff log, the grow log and the tables.
 
 ## 4. Synology / media (diary photos, CSV, archive)
 
@@ -161,8 +163,9 @@ under Developer Tools → States.
 ## 10. Calibration checklist
 
 - **Empty pot and substrate:** put the empty pot with saucer and pot feet on its scale and press
-  *Save empty pot*. Enter *Substrate per pot, as bought*: the coco brick and perlite before
-  soaking, your share for one pot. Nothing has to be dried. Then plant, water until runoff and
+  *Save empty pot*. Enter the coco and perlite of this pot as they come out of the bag (moist is
+  fine, nothing has to be dried). The panel does this pot by pot (services `calibrate_pot` and
+  `set_substrate`); the number *Substrate per pot* still sets one value for all pots. Then plant, water until runoff and
   press *Pot is full*. (A pot weighed with dry substrate can still be saved as *Dry weight*.)
 - **Field capacity:** with *Full pot detection* (switch, default on) it is measured by itself on the
   first day and follows the growing plant. The runoff has to drip off beside the scale: keep
@@ -175,13 +178,15 @@ under Developer Tools → States.
   counts as plant, so also a net or clips pulling on the plant. Without the button a lifted pot
   pauses as well, until 30 minutes after the last pot is back.
 - **Runoff bucket:** enter its size. The level is estimated from the runoff of the weighed pots and
-  warns at 75 %; press *Runoff bucket emptied* after emptying. Only a real sensor (*Runoff bucket
-  full*, mapped in the sensors) stops the pump.
+  warns at 75 % (red from 85 %). From 95 %, or with a real sensor (*Runoff bucket full*, mapped
+  in the sensors), only emergency and backup shots run. Press *Bucket emptied* after emptying.
 - **No scale:** without any reading for an hour, *Automatic irrigation* repeats yesterday's shots
   at 70 % while the lights are on, with an alert.
 - **Automatic irrigation:** turn on the switch *Automatic irrigation* and disable the
-  `dryback_irrigation` blueprint. The flow per pot is learned from the first shots;
-  optionally set *Wilting weight (g)* as a hard lower limit.
+  `dryback_irrigation` blueprint. The flow per pot is learned from the first shots. The
+  emergency shot comes by itself when a pot dries back further than the phase allows.
+- **Low tank:** below 10 % the pump is locked, and only a refill to 15 % (or a logged tank fill)
+  opens it again. A silent level sensor does not open the lock.
 - **Reservoir:** press *Calibrate Reservoir Empty* (pump just covered) and
   *Calibrate Reservoir Full*.
 - **Load cell (HX711):** set the two `calibrate_linear` points in the ESPHome config.
@@ -190,8 +195,8 @@ under Developer Tools → States.
 
 Minimal routine, no settings needed (runoff can also be logged in the panel, tab *Root zone*):
 
-1. **Every tank refill:** `precision_grow.log_tank_fill` with `volume_l`, `ec`, `ph`
-   (optionally `micro_ml`, `bloom_ml`, `calmag_ml`, `note`).
+1. **Every tank refill:** `precision_grow.log_tank_fill` with `ec`, `ph`
+   (optionally `added_l`, `volume_l`, `micro_ml`, `bloom_ml`, `calmag_ml`, `note`).
 2. **When emptying the saucers:** per pot `precision_grow.log_runoff` with `pot`
    (index 1–4 or name), `volume_ml`, `ec`, `ph`. Set `fresh: true` only if the runoff was
    collected right after P2; runoff that stood in the saucer for days counts as *aged*
@@ -206,8 +211,9 @@ What happens automatically (water levers first, the feed EC is never changed):
 
 - **Substrate EC estimate** = runoff EC of the last log per pot (lower bound), median pot.
   Between logs the daily runoff gives the trend (below the runoff band = rising).
-- **Runoff/feed EC ratio** vs the phase band (Athena Pro line: veg 1.33–1.67, flower
-  W1–3 2.0–2.33, W4–6 1.67–2.0, W7 1.33–1.67, W8+ 1.0–1.17). Too high → one step
+- **Runoff EC vs feed EC:** target is the feed EC + 0.2 to + 1.0 mS/cm. (The ratio table of the
+  Athena Pro line, 1.0–2.33 × feed, belongs to that line only; none of the presets uses it.)
+  Too high → one step
   vegetative per day (smaller P2 buffer = more P2 shots, larger P2 shots, runoff target in
   the upper half). Too low → one step generative (fewer/smaller P2 shots, runoff target in
   the lower half), only with a fresh log and the climate in range the day before
@@ -231,20 +237,65 @@ the **tap hardness** in °dH (0 = unknown). Everything else is automatic:
   0.40. CalMag by hardness: < 5 °dH full, 5–10 °dH half, > 10 °dH none.
 - **Expected EC** = tap EC + about 0.40 mS per mL/L product. Log the doses with every
   `log_tank_fill`: the integration learns the real value per mL/L from the measured tank EC.
+- **Log the tank** (*Nutrients* tab, service `log_tank_fill`): litres filled in (`added_l`,
+  0 = only measured or pH corrected), measured EC and pH, optionally the doses. The
+  calculator can hand its amounts over to the form. The EC you enter is the new starting
+  value of the target. Only a fill of at least 90 % of the tank volume teaches the EC per
+  mL/L; with `added_l` = 0 the grow log says *Tank measured* and an empty-tank lock stays.
+- **Runoff bucket** (size in *Settings*, 0 = none; level estimated from the runoff): warning
+  from 75 %, red from 85 %, from 95 % (or with the bucket-full sensor) only emergency and
+  backup shots run, so the coco never dries out. Each level pushes once; press *Bucket
+  emptied* afterwards.
 - **Target EC** for the next refill: the last tank EC is held; it moves by ± 0.2 only when
   the root zone recommends it *and* the last two runoff logs agree. The mix sensors show the
   doses for the refill volume (tank volume minus reservoir level, else the full tank).
 - Mixing order: CalMag → Micro → Bloom → stir → measure EC → pH last (5.8–6.2) → EC again.
-- **Flush:** recommended when the runoff/feed EC ratio is far above the band or the runoff
-  pH is outside 5.3–6.8 on two logs. *Start flush* (lights-on only, load cell needed) runs
-  shots of the maximum size about every 10 min until each pot had 25 % of its substrate
-  volume as runoff (750 mL at 3 L) or the saucer limit is reached. Empty the saucers first.
+- **Flush:** recommended when the runoff EC is 1.5 mS/cm or more above the feed or the runoff
+  pH is outside 5.3–6.8 on two logs. *Start flush* (lights-on only, load cell needed)
+  pauses the irrigation first. Put the pump into a separate container with the flush solution
+  and confirm it: now shots of the maximum size run about every 10 min until each pot got the
+  set *flush volume per pot*. Then the irrigation pauses again until you confirm that the pump
+  is back in the tank; a push reminds you every 30 min. *Cancel* works before the first shot. The panel recommends a volume: refill plus 25 % of the substrate as runoff (750 mL
+  at 3 L). Empty saucers or bucket first.
   Mix the flush solution shown in the panel (feed EC − 0.5, CalMag stays in, pH 6.0–6.5).
-  All pump safety gates stay active; only the anti-drown (saturation) lock is ignored.
+  The amount includes 1 L reserve, no sensor watches that container.
+  All pump safety gates stay active; only the saturation lock and the tank locks (the pump is
+  not in the tank) are ignored.
+- **After the flush** (if at least half of the volume was given) the *To do* list and the
+  flush card ask for the runoff twice. Right after it, best the last runoff: it shows whether
+  the flush worked (more than 1.0 mS/cm above the flush solution = volume not enough). The
+  next day at the normal watering: this value counts for the steering, older logs and those
+  of the flush day are ignored. If it is too high again, measure the tank EC before replacing
+  the tank. Tank 0.4 mS/cm or more above the target: dilute with water and set the pH again; replace it only if
+  pH or mix are off or the solution is old. Tank fine: salt builds up in the pot, more runoff
+  per day helps, if needed a lower feed EC.
 
 ## 13. Phases and transplant
 
 The flower phase follows the flower day automatically (stretch W1–4, bulk from W5,
 finish the last 14 days). Picking a phase in the select overrides this until the next
-phase boundary. The 12/12 switch (veg → stretch) and the harvest stay manual. After
-transplanting press **Transplanted**: veg waits for the first 50 % dryback before P1.
+phase boundary. The 12/12 switch (veg → stretch) and the harvest stay manual.
+
+### Repotting into new pots
+
+Use the guided repotting in the panel: tab **Settings**, **Repotting** above the pot
+calibration. Irrigation pauses from then on, the header is red on every tab and a push
+reminds you every 2 hours.
+
+1. Enter the new pot size in litres (comma or dot).
+2. For each scale: put the new empty pot with saucer and feet on it and weigh it
+   (**Save empty pot**).
+3. Weigh and enter only the **new** coco and perlite. The substrate of the old pot moves
+   along and is added by itself.
+4. Put the plant in, water until runoff, wait until it stops dripping, press **Pot is full**.
+   The plant weight known from the old pot is taken off, so it does not count as water.
+5. Press **Repotting done**. Veg then waits for the first 50 % dryback before P1.
+
+**Cancel** is offered only before the first weighing (empty pot or substrate); after that the
+repotting has to be finished. **Repotting done** needs the new size and every pot with a
+working scale weighed as full. A pot whose scale sends no value does not block it; if it was
+never weighed, the values of the old pot are dropped (the heavier new pot would look wet).
+Check the scales before you start, and calibrate such a pot as soon as its scale works again. Plants without a scale are just repotted.
+
+The button **Transplanted** remains for a transplant without new weighing (for example
+without scales): veg waits for the first 50 % dryback before P1.

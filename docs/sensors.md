@@ -36,11 +36,11 @@ device name + entity name (examples below use the `grow1` prefix).
 | `transpiration_rate` | g/h | smoothed weight loss per pot, 10 min samples, runoff after a shot excluded |
 | `weight` | g | pot and water: load cell minus `plant_weight` (unknown while the pot is off the scale) |
 | `runoff_bucket` | % | estimated level of the runoff bucket (attribute `liters`) |
-| `plant_weight` | g | estimated plant weight of pot 1, all pots in the attribute `pots` |
+| `plant_weight` | g | change of the plant in pot 1 since the pot was full (growth minus cuts; negative when a net carries the plant), all pots in the attribute `pots` |
 | `p_phase` | enum | P0 lights-on until first shot · P1 ramp · P2 hold · P3 last shot until lights-on (state machine; time-based fallback without calibration) |
 | `shot_volume` | mL | next planned shot (P1 = 3 % of the substrate, P2 = measured dryback, 1–6 %) |
 | `steering_mode` | enum | vegetative / generative / mixed (finish: EC vegetative, dryback generative) |
-| `steering_status` | enum | ok · wilting · substrate_wet · first_dryback · saturated · needs_calibration · inactive_phase · no_weight · peak_missed (P1 ended, pot still below field capacity) · pot_off (paused, a pot is not on its scale) · plant_work · backup (no scale, yesterday's shots at 70 %) · shot_missing · drain_blocked |
+| `steering_status` | enum | ok · wilting · substrate_wet · first_dryback · saturated · needs_calibration · inactive_phase · no_weight · peak_missed (P1 ended, pot still below field capacity) · flush_pump · pot_off (paused, a pot is not on its scale) · plant_work · repot (paused while repotting) · backup (no scale, yesterday's shots at 70 %) · shot_missing · drain_blocked |
 | `dryback_target_min` / `_max` | % | P3 dryback band of the steering phase (veg: 50 % until the first dryback after potting, then 25–40 %) |
 | `p3_dryback` | % | night dryback measured right before the first shot |
 | `runoff_today_pct` | % | runoff today in % of the substrate volume (target: vegetative 8–16, generative 1–7) |
@@ -49,11 +49,15 @@ device name + entity name (examples below use the `grow1` prefix).
 | `flow_learned` | mL/min | flow per pot in use (learned from shots after 3 samples, else the setting) |
 | `pot{n}_weight` / `pot{n}_dryback` / `pot{n}_runoff_today` | g / % / % | per pot, only with more than one pot; the weight sensor holds the pot calibration as attributes |
 
+Runoff bucket alert keys: `bucket_high` (from 75 %), `bucket_critical` (from 85 %), `bucket_full`
+(from 95 % or the full sensor; also a lock reason, emergency and backup shots still run). Each level
+pushes once.
+
 ### Root zone (from the tank and runoff logs)
 | Entity | Unit | Notes |
 |---|---|---|
 | `substrate_ec_estimate` | mS/cm | runoff EC of the last log, median pot (lower bound); attrs: `aged`, `trend` (rising/falling/stable from the daily runoff), `athena_reference_band` (reference only), per-pot details |
-| `ec_ratio` | — | runoff EC / feed EC (median pot); attrs: target band of the phase/week, feed EC |
+| `ec_ratio` | — | runoff EC / feed EC (median pot); attrs: `target_band` (ratio), `target_offset` (feed + 0.2 to + 1.0 mS/cm), `delta` (runoff − feed), feed EC |
 | `ec_ratio_status` | enum | optimal / high / low |
 | `runoff_ph_delta` | — | runoff pH − feed pH, median pot; attr `worst_pot_delta` |
 | `runoff_ph_status` | enum | ok / too_wet (any pot below 0) |
@@ -70,14 +74,14 @@ device name + entity name (examples below use the `grow1` prefix).
 | `mix_target_ec` | mS/cm | target for the next refill; attr `reason` (hold · raise · lower · wait_second_log · recipe · final_flush) |
 | `nutrient_stage` | enum | veg · bloom · final_flush; attrs `dose_pct`, `days_to_final_flush` |
 | `ec_per_ml_learned` | mS/cm per mL/L | learned from tank fills with doses (default 0.40); attr `samples` |
-| `flush_status` | enum | idle · running · complete · stopped · saucer_full · lights_off · locked · max_shots; attrs runoff per pot, shots, flush recipe |
+| `flush_status` | enum | idle · wait_pump · running · wait_tank · cancelled · complete · stopped · lights_off · locked · max_shots; attrs runoff per pot, shots, flush recipe, `check` (follow-up after a flush, else empty: step, runoff, given, tank and target EC) |
 
 ### Reservoir
 | Entity | Unit | Notes |
 |---|---|---|
 | `reservoir_pct` | % | from ultrasonic (JSN-SR04T) distance via 2-point calibration |
 | `reservoir_liters` | L | `reservoir_pct × tank volume` |
-| `reservoir_status` | enum | ok / low / critical |
+| `reservoir_status` | enum | ok / low / critical (below 10 %, until refilled to 15 %) |
 
 ### Nutrients (live)
 | Entity | Unit | Notes |
@@ -103,7 +107,9 @@ device name + entity name (examples below use the `grow1` prefix).
 |---|---|---|
 | `energy_total_kwh` | kWh | sum of mapped power sensors; attr `energy_by_device` |
 | `energy_cost_eur` | € | total |
-| `daily_cost_eur` | € | per day |
+| `energy_today_kwh` | kWh | since midnight |
+| `energy_today_cost_eur` | € | since midnight |
+| `daily_cost_eur` | € | average per day |
 | `cost_per_gram` | €/g | after harvest |
 | `test_status` | enum | pass / warning / fail / running; attrs hold full results |
 | `comparison` | text | "A vs B"; attrs hold rows + both summaries |
@@ -126,11 +132,10 @@ Settings: `photoperiod`, `flower_photoperiod`, `leaf_offset`, `power_price`,
 `container_size`, `tank_volume`, `flower_postpone_days`,
 `ppfd_at_full`, `ppfd_ref_distance`, `light_distance`, `ppfd_manual`.
 Nutrients: `tap_water_ec`, `tap_hardness_dh` (0 = unknown), `final_flush_days` (0 = off),
-`saucer_volume_ml` (runoff limit per pot during a flush).
+`flush_volume_ml` (flush solution per pot and flush, default a third of the substrate; the recipe adds 1 L reserve).
 Safety: `max_shot_seconds` and `max_daily_runtime_min` (empty = derived from pot size and
 flow), `max_shots_per_day`, `max_saturation_pct` (vs full saturation), `dripper_flow_ml_min`
-(default until the flow is learned), `wilt_weight_g` (minimum pot weight, 0 = off; pots 2–4:
-`wilt_weight_g_pot{n}`).
+(default until the flow is learned).
 Climate automation: `night_temp_drop` (°C, −1 = phase default: 0 until stretch, 6 in bulk and
 ripen), `exhaust_on_min` / `exhaust_period_min` (minimum air exchange, default 5 of 30 min,
 0 = off), `dehumidifier_min_run_min` / `dehumidifier_min_pause_min` (5/5),
@@ -150,16 +155,20 @@ Inputs (forms): `runoff_ec_input`, `runoff_ph_input`, `runoff_volume_input`,
 `calibrate_reservoir_empty`, `calibrate_reservoir_full`, `submit_runoff`,
 `submit_harvest`, `export_csv`, `save_diary`, `test_setup`, `test_pump`, `archive_grow`,
 `compare_grows`, `confirm_flower_switch`, `postpone_flower_switch`, `transplanted`
-(veg waits for the first 50 % dryback), `start_flush`, `stop_flush`.
+(veg waits for the first 50 % dryback), `start_flush`, `confirm_flush` (pump moved), `stop_flush`.
 
 ## Text
 `diary_comment`, `diary_image` (path/URL for the day's photo).
 
 ## Services
 `precision_grow.log_runoff` (per pot: `pot`, `volume_ml`, `ec`, `ph`, `fresh`),
-`log_tank_fill` (`volume_l`, `ec`, `ph`, optional doses), `set_phase`, `advance_phase`, `set_harvest`,
+`log_tank_fill` (`ec`, `ph`, optional `added_l` = litres filled in, 0 = only measured;
+optional `volume_l`, default level sensor or tank size; optional doses), `set_phase`, `advance_phase`, `set_harvest`,
 `add_diary_entry`, `export_csv`, `archive_grow`, `test_setup`, `test_pump`,
-`confirm_flower_switch`, `postpone_flower_switch`, `start_flush`, `stop_flush`,
+`confirm_flower_switch`, `postpone_flower_switch`, `start_flush`, `confirm_flush`, `stop_flush`,
+`calibrate_pot` (`pot`, `step`: empty/full), `set_substrate` (`pot`, `coco_g`, `perlite_g`),
+`repot` (`action`: start/size/finish/cancel, `container_size_ml` with size), all three need
+`entry_id` (while repotting `set_substrate` takes only the new substrate); `reset_safety_limits`,
 `calculate_mix` (`volume_l`, optional `target_ec`, `stage`; returns the mix, response only).
-All accept an optional `entry_id`
+All others accept an optional `entry_id`
 (otherwise they apply to all configured grows). See `services.yaml` for fields.

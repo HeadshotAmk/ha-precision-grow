@@ -143,6 +143,9 @@
     }
   },
   "options": {
+    "abort": {
+      "no_plants_without_scale": "Alle Pflanzen stehen auf Waagen. Namen unter „Töpfe und Wägezellen“ ändern oder unter „Allgemein“ die Anzahl der Pflanzen erhöhen."
+    },
     "error": {
       "duplicate_pot_sensor": "Jeder Topf braucht eine eigene Wägezelle.",
       "duplicate_pot_name": "Topfnamen müssen eindeutig sein."
@@ -192,7 +195,25 @@
           "devices": "Geräte (Heizung, Befeuchter, Abluft …)",
           "power": "Strommesser (Kosten)",
           "pots": "Töpfe und Wägezellen",
+          "plants": "Pflanzen ohne Waage benennen",
           "targets": "Phasenziele ändern"
+        }
+      },
+      "plants": {
+        "title": "Pflanzen ohne Waage",
+        "description": "Namen für Abfluss, Tagebuch und Tabellen. Leer = „Pflanze 3“ usw. Pflanzen mit Waage heißen wie unter „Töpfe und Wägezellen“.",
+        "data": {
+          "plant2_name": "Name Pflanze 2",
+          "plant3_name": "Name Pflanze 3",
+          "plant4_name": "Name Pflanze 4",
+          "plant5_name": "Name Pflanze 5",
+          "plant6_name": "Name Pflanze 6",
+          "plant7_name": "Name Pflanze 7",
+          "plant8_name": "Name Pflanze 8",
+          "plant9_name": "Name Pflanze 9",
+          "plant10_name": "Name Pflanze 10",
+          "plant11_name": "Name Pflanze 11",
+          "plant12_name": "Name Pflanze 12"
         }
       },
       "general": {
@@ -284,7 +305,7 @@
       "mix_target_ec": { "name": "Mischung Ziel-EC" },
       "nutrient_stage": { "name": "Düngerstufe", "state": { "veg": "Wachstum", "bloom": "Blüte", "final_flush": "Endspülung", "seedling": "Sämling (nur CalMag)" } },
       "ec_per_ml_learned": { "name": "EC je mL/L (gelernt)" },
-      "flush_status": { "name": "Spülung Status", "state": { "idle": "Inaktiv", "running": "Läuft", "complete": "Fertig", "stopped": "Gestoppt", "saucer_full": "Untersetzer voll", "lights_off": "Beendet: Licht aus", "locked": "Beendet: Bewässerung gesperrt", "max_shots": "Beendet: Shot-Limit" } },
+      "flush_status": { "name": "Spülung Status", "state": { "idle": "Inaktiv", "running": "Läuft", "complete": "Fertig", "stopped": "Gestoppt", "saucer_full": "Untersetzer voll", "lights_off": "Beendet: Licht aus", "locked": "Beendet: Bewässerung gesperrt", "max_shots": "Beendet: Shot-Limit", "wait_pump": "Wartet: Pumpe in die Spül-Nährlösung", "wait_tank": "Wartet: Pumpe zurück in den Tank", "cancelled": "Abgebrochen" } },
       "substrate_ec_estimate": { "name": "Substrat-EC Schätzung" },
       "ec_ratio": { "name": "Verhältnis Abfluss-/Zulauf-EC" },
       "ec_ratio_status": {
@@ -348,14 +369,14 @@
       "dryback_status": { "name": "Dryback-Status", "state": { "optimal": "Im Ziel", "high": "Zu trocken", "low": "Zu nass", "day": "Tag (Bewertung nachts)", "waiting": "Warte auf Nachtwert" } },
       "dryback_rate": { "name": "Dryback-Rate" },
       "transpiration_rate": { "name": "Transpiration" },
-      "plant_weight": { "name": "Pflanzengewicht (geschätzt)" },
+      "plant_weight": { "name": "Änderung der Pflanze seit Topf voll" },
       "runoff_bucket": { "name": "Abflusseimer (geschätzt)" },
       "p_phase": { "name": "Tagesphase", "state": { "P0": "P0 bis erster Shot", "P1": "P1 Aufbau", "P2": "P2 Halten", "P3": "P3 Rücktrocknung" } },
       "shot_volume": { "name": "Shot-Menge" },
       "drain_last": { "name": "Abfluss letzter Shot" },
       "drain_today_pct": { "name": "Abfluss heute (% der Shots)" },
       "steering_mode": { "name": "Steuerungsart", "state": { "vegetative": "Vegetativ", "generative": "Generativ", "mixed": "EC vegetativ, Dryback generativ" } },
-      "steering_status": { "name": "Steuerungsstatus", "state": { "plant_work": "Pflanzenarbeit: pausiert", "backup": "Notbetrieb (keine Waage)", "pot_off": "Topf nicht auf der Waage", "shot_missing": "Shot kommt nicht an", "drain_blocked": "Ablauf prüfen", "peak_missed": "Topf nicht voll", "ok": "OK", "wilting": "Welkegefahr", "substrate_wet": "Substrat noch nass", "first_dryback": "Erster Dryback nach Umtopfen", "saturated": "Topf gesättigt", "needs_calibration": "Kalibrierung nötig", "inactive_phase": "In dieser Phase inaktiv", "no_weight": "Kein Gewichtssensor" } },
+      "steering_status": { "name": "Steuerungsstatus", "state": { "repot": "Umtopfen: pausiert", "flush_pump": "Spülen: Pumpe umstellen", "plant_work": "Pflanzenarbeit: pausiert", "backup": "Notbetrieb (keine Waage)", "pot_off": "Topf nicht auf der Waage", "shot_missing": "Shot kommt nicht an", "drain_blocked": "Ablauf prüfen", "peak_missed": "Topf nicht voll", "ok": "OK", "wilting": "Welkegefahr", "substrate_wet": "Substrat noch nass", "first_dryback": "Erster Dryback nach Umtopfen", "saturated": "Topf gesättigt", "needs_calibration": "Kalibrierung nötig", "inactive_phase": "In dieser Phase inaktiv", "no_weight": "Kein Gewichtssensor" } },
       "dryback_target_min": { "name": "Dryback-Ziel min" },
       "dryback_target_max": { "name": "Dryback-Ziel max" },
       "p3_dryback": { "name": "Nacht-Dryback (P3)" },
@@ -390,6 +411,8 @@
       "pore_ec": { "name": "Porenwasser-EC" },
       "irrigation_today": { "name": "Bewässerung heute" },
       "energy_cost_eur": { "name": "Stromkosten" },
+      "energy_today_kwh": { "name": "Stromverbrauch heute" },
+      "energy_today_cost_eur": { "name": "Stromkosten heute" },
       "daily_cost_eur": { "name": "Stromkosten pro Tag (Ø)" },
       "cost_per_gram": { "name": "Kosten pro Gramm" }
     },
@@ -424,10 +447,9 @@
       "tap_water_ec": { "name": "Leitungswasser-EC" },
       "tap_hardness_dh": { "name": "Wasserhärte Leitungswasser" },
       "final_flush_days": { "name": "Tage Endspülung" },
-      "saucer_volume_ml": { "name": "Untersetzer-Volumen" },
+      "flush_volume_ml": { "name": "Spülmenge pro Topf" },
       "substrate_dry_g": { "name": "Substrat pro Topf, wie gekauft" },
       "runoff_bucket_l": { "name": "Größe Abflusseimer" },
-      "wilt_weight_pot": { "name": "{pot} Welkegewicht (g)" },
       "runoff_pot_input": { "name": "Abfluss Topf (Eingabe)" },
       "photoperiod": { "name": "Photoperiode Wachstum" },
       "flower_photoperiod": { "name": "Photoperiode Blüte" },
@@ -451,11 +473,11 @@
       "max_shots_per_day": { "name": "Max. Shots pro Tag" },
       "max_daily_runtime": { "name": "Max. Pumpenlaufzeit pro Tag (min)" },
       "max_saturation": { "name": "Max. Topfsättigung (%)" },
-      "dripper_flow": { "name": "Durchfluss pro Topf (mL/min)" },
-      "wilt_weight": { "name": "Welkegewicht (g)" }
+      "dripper_flow": { "name": "Durchfluss pro Topf (mL/min)" }
     },
     "button": {
       "start_flush": { "name": "Spülung starten" },
+      "confirm_flush": { "name": "Pumpe umgestellt" },
       "stop_flush": { "name": "Spülung stoppen" },
       "transplanted": { "name": "Umgetopft" },
       "advance_phase": { "name": "Nächste Phase" },

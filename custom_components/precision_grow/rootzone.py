@@ -9,8 +9,9 @@ derives (Athena spec 5.2-5.4, rules R13, R18-R22, R26; CCI 2.5):
   flagged ``aged`` when the runoff was not collected right after P2)
 * trend between logs from the daily runoff % (below band = stacking/rising,
   above band = falling)
-* runoff/feed EC ratio against the phase band (Athena Pro line ratios, plan
-  decision; the Athena absolute substrate EC bands are reference only)
+* runoff EC against the feed EC: with an Athena feed the phase ratio of the Pro
+  line, with every other line a fixed distance (0.2-1.0 mS/cm above the feed);
+  the Athena absolute substrate EC bands are reference only
 * pH delta runoff - feed (< 0 = root zone too wet)
 * days without runoff (CCI: at most 1-2 days)
 * a steering bias (water levers first, one step per day) and recommendations
@@ -52,6 +53,11 @@ RATIO_BY_PHASE = {
     PHASE_BULK: (1.67, 2.0),
     PHASE_RIPEN: RATIO_FLOWER_LATE,
 }
+# Other lines (Ironhead/GH, tap water): the Athena ratio would ask for 4.4-5.1 at
+# a feed of 2.2. Coco guides (cocoforcannabis.com, uaorganic.com, FloraFlex) want
+# the runoff a little above the feed and a flush once it is far above.
+EC_OFFSET = (0.2, 1.0)       # runoff EC - feed EC in target (mS/cm)
+EC_OFFSET_FLUSH = 1.5        # flush from here on (mS/cm above the feed)
 # Athena S. 40/P8 substrate EC (pwEC) per phase: reference attributes only
 # (plan decision: not reachable with a ~1.8-2.2 GH feed)
 SUBSTRATE_EC_REF = {
@@ -97,6 +103,23 @@ def ratio_band(phase: str | None, flower_week: int | None) -> tuple[float, float
         if flower_week <= last_week:
             return band
     return RATIO_FLOWER_LATE
+
+
+def offset_band(
+    phase: str | None, feed_ec: float | None
+) -> tuple[float, float] | None:
+    """Runoff/feed ratio band for feeds other than Athena: feed EC + EC_OFFSET."""
+    if phase != PHASE_VEG and phase not in FLOWER_PHASES:
+        return None
+    if feed_ec is None or feed_ec <= 0:
+        return None
+    # two decimals like the ratio itself: a value on the bound counts as in band
+    return tuple(round(1.0 + d / feed_ec, 2) for d in EC_OFFSET)
+
+
+def band_at(band: Any, feed_ec: float | None) -> tuple[float, float] | None:
+    """Ratio band for one feed EC; ``band`` is fixed (Athena) or a function of the feed."""
+    return band(feed_ec) if callable(band) else band
 
 
 def substrate_ec_reference(phase: str | None) -> tuple[float, float] | None:
@@ -295,13 +318,13 @@ def estimate_pot(
     logs: list[dict[str, Any]],
     fills: list[dict[str, Any]],
     now: datetime,
-    band: tuple[float, float] | None,
+    band: Any,
     live_feed: tuple[float | None, float | None] = (None, None),
 ) -> PotRootZone | None:
     """Estimate of one pot (None without a runoff log with EC).
 
     The feed comes from the tank fill that fed the runoff; without tank logs
-    ``live_feed`` (tank EC/pH sensors) is used.
+    ``live_feed`` (tank EC/pH sensors) is used. ``band``: see ``band_at``.
     """
     entry = last_runoff_for_pot(logs, pot)
     if entry is None:
@@ -331,7 +354,7 @@ def estimate_pot(
         feed_ec=feed_ec,
         feed_ph=feed_ph,
         ratio=ratio,
-        ratio_status=band_status(ratio, band),
+        ratio_status=band_status(ratio, band_at(band, feed_ec)),
         ph_delta=delta,
         ph_status=ph_delta_status(delta),
     )
@@ -351,6 +374,7 @@ class RootZoneSummary:
     stale: bool                  # every log older than STALE_LOG_DAYS
     trend: str | None            # rising / falling / stable since the last log
     pots: int
+    feed_ec: float | None = None # median feed EC behind these logs
 
     @property
     def ph_wet(self) -> bool:
@@ -370,7 +394,7 @@ def _med(values: list[float | None]) -> float | None:
 
 def summarize_rootzone(
     pots: list[PotRootZone],
-    band: tuple[float, float] | None,
+    band: Any,
     trend: str | None = None,
 ) -> RootZoneSummary | None:
     """Median pot for control, worst pot for warnings (spec 5.2.5)."""
@@ -378,11 +402,12 @@ def summarize_rootzone(
     if not pots:
         return None
     ratio = _med([p.ratio for p in pots])
+    feed = _med([p.feed_ec for p in pots])
     deltas = [p.ph_delta for p in pots if p.ph_delta is not None]
     return RootZoneSummary(
         substrate_ec=_med([p.substrate_ec for p in pots]),
         ratio=ratio,
-        ratio_status=band_status(ratio, band),
+        ratio_status=band_status(ratio, band_at(band, feed)),
         ph_delta=_med(deltas),
         ph_delta_worst=min(deltas) if deltas else None,
         runoff_ph=_med([p.runoff_ph for p in pots]),
@@ -390,6 +415,7 @@ def summarize_rootzone(
         stale=all(p.stale for p in pots),
         trend=trend,
         pots=len(pots),
+        feed_ec=feed,
     )
 
 

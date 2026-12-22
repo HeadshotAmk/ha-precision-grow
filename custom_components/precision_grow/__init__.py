@@ -7,6 +7,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.typing import ConfigType
 
 from .blueprint_sync import sync_blueprints
@@ -86,6 +87,13 @@ async def async_setup_entry(
     await coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = coordinator
+    # Gone since v0.13.0 (flush_volume_ml, automatic emergency limit)
+    registry = er.async_get(hass)
+    gone = ["saucer_volume_ml", "wilt_weight_g", *(f"wilt_weight_g_pot{i}" for i in (2, 3, 4))]
+    for key in gone:
+        old = registry.async_get_entity_id("number", DOMAIN, f"{entry.entry_id}_{key}")
+        if old:
+            registry.async_remove(old)
     await coordinator.async_collect_compare_sources()
 
     # Irrigation safety layer: watch the mapped pump entity

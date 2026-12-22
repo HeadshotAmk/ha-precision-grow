@@ -41,6 +41,46 @@ function refillMix(c: Ctx): string | undefined {
   });
 }
 
+/** The flush waits for the pump: into the flush solution, or back into the tank. */
+export function flushWaiting(c: Ctx): string | null {
+  const s = c.state("flush_status")?.state;
+  return s === "wait_pump" || s === "wait_tank" ? s : null;
+}
+
+export interface FlushCheck {
+  step: "measure_direct" | "direct_ok" | "direct_high" | "measure_next" | "next_ok" | "high_tank" | "high_pot";
+  runoff_ec: number | null;
+  given_ec: number | null;
+  tank_ec: number | null;
+  target_ec: number | null;
+}
+
+/** Open follow-up of the last flush (measure twice, then what to do). */
+export function flushAfter(c: Ctx): FlushCheck | null {
+  return c.state("flush_status")?.attributes.check ?? null;
+}
+
+/** Title and explanation of a follow-up step; the "ok" steps have no title. */
+export function flushAfterText(c: Ctx, check: FlushCheck): { title?: string; why: string } {
+  const texts: { title?: string; why: string } = c.t.flush_after[check.step];
+  const why = check.step === "high_pot" && check.tank_ec == null ? c.t.flush_after.high_pot.why_no_tank : texts.why;
+  const ec = (v: number | null) => (v == null ? "–" : c.number(v, 2, true));
+  return { title: texts.title, why: fill(why, {
+    runoff: ec(check.runoff_ec), given: ec(check.given_ec), tank: ec(check.tank_ec), target: ec(check.target_ec),
+  }) };
+}
+
+/** The full runoff bucket is the only lock: emergency shots still run. */
+export function onlyBucketFull(c: Ctx): boolean {
+  const reasons = (c.state("irrigation_locked")?.attributes.reasons ?? []) as string[];
+  return reasons.length === 1 && reasons[0] === "bucket_full";
+}
+
+/** Plant work runs: the header shows it in red and carries the "done" button. */
+export function workActive(c: Ctx): boolean {
+  return !!c.grow.work || c.state("steering_status")?.state === "plant_work";
+}
+
 export function todos(c: Ctx): Todo[] {
   const t = c.t;
   const u = t.ui;
@@ -52,10 +92,11 @@ export function todos(c: Ctx): Todo[] {
       action: html`<button class="action" @click=${() => c.goTab("irrigation")}>${u.details}</button>` });
   }
   const reasons = (c.state("irrigation_locked")?.attributes.reasons ?? []) as string[];
-  // a pot taken out only pauses, that has its own entry
-  if (on(c, "irrigation_locked") && reasons.join() !== "pot_off") {
+  // pauses are no lock: a pot taken out has its own entry, plant work the red header
+  const locks = reasons.filter((r) => r !== "pot_off" && r !== "plant_work" && r !== "repot" && r !== "flush_pump");
+  if (on(c, "irrigation_locked") && (locks.length || !reasons.length) && !onlyBucketFull(c)) {
     out.push({ severity: "critical", title: u.locked, covers: ["irrigation_locked"],
-      why: reasons.map((r) => t.lock_reasons[r] ?? r).join(", "),
+      why: locks.map((r) => t.lock_reasons[r] ?? r).join(", "),
       action: html`<button class="action" @click=${() => c.moreInfo("irrigation_locked")}>${u.details}</button>` });
   }
   // The alert, not the raw status: it does not flicker at the threshold
@@ -69,7 +110,7 @@ export function todos(c: Ctx): Todo[] {
     out.push({ severity: "warning", title: u.todo_calibrate, why: u.todo_calibrate_why,
       covers: ["steering_needs_calibration"], action: goButton(c, "settings", u.go_settings) });
   }
-  if (on(c, "flush_recommended")) {
+  if (on(c, "flush_recommended") && !flushWaiting(c) && c.state("flush_status")?.state !== "running") {
     const reason = c.state("flush_recommended")?.attributes.reason;
     out.push({ severity: "warning", title: u.todo_flush, why: t.flush_reasons[reason] ?? reason,
       action: goButton(c, "nutrients", u.go_flush) });
@@ -90,8 +131,21 @@ export function todos(c: Ctx): Todo[] {
       action: html`${pressButton(c, "confirm_flower", t.confirm_flower, t.confirm_flower_q)}
         ${pressButton(c, "postpone_flower", t.postpone_flower)}` });
   }
+  const check = flushAfter(c);
+  // the follow-up of a flush says what to measure and when: no generic runoff entry beside it
+  const flushMeasuring = !!check && ["measure_direct", "direct_ok", "direct_high", "measure_next"].includes(check.step);
+  if (check) {
+    const { title, why } = flushAfterText(c, check);
+    if (title) {
+      const measure = check.step === "measure_direct" || check.step === "measure_next";
+      out.push({ severity: measure ? "info" : "warning", title, why,
+        action: measure ? goButton(c, "rootzone", u.go_rootzone)
+          : check.step === "high_pot" ? goButton(c, "irrigation", u.details)
+          : goButton(c, "nutrients", u.go_nutrients) });
+    }
+  }
   const rec = c.state("rootzone_recommendation")?.state;
-  if (rec === "log_runoff" || rec === "log_fresh_runoff") {
+  if ((rec === "log_runoff" || rec === "log_fresh_runoff") && !flushMeasuring) {
     out.push({ severity: "info", title: rec === "log_runoff" ? u.todo_runoff : u.todo_fresh_runoff,
       why: rec === "log_runoff" ? u.todo_runoff_why : u.todo_fresh_runoff_why,
       action: goButton(c, "rootzone", u.go_rootzone) });
@@ -117,7 +171,8 @@ export function todos(c: Ctx): Todo[] {
       action: html`<button class="action" @click=${() => c.goTab("log")}>${u.details}</button>` });
   }
 
-  const covered = new Set(out.flatMap((o) => o.covers ?? []));
+  const covered = new Set([...out.flatMap((o) => o.covers ?? []), "plant_work", "repot", "flush_wait_pump", "flush_wait_tank",
+    ...(c.grow.repot ? ["steering_needs_calibration"] : [])]);
   const alerts = (c.state("alert_level")?.attributes.items ?? []) as Alert[];
   for (const a of alerts) {
     if (a.key && covered.has(a.key)) continue;
@@ -142,8 +197,7 @@ function explain(c: Ctx, key: string): { why?: string; auto?: boolean; action?: 
   if (steering && key === "substrate_wet") return { auto: true };
   if (key === "root_zone_wet") return { auto: steering, why: u.why_root_zone_wet };
   const why = u.why[key];
-  if (key === "plant_work") return { why, action: pressButton(c, "work_done", u.work_done) };
-  if (key === "bucket_high") return { why, action: pressButton(c, "bucket_emptied", u.bucket_emptied) };
+  if (key === "bucket_high" || key === "bucket_critical" || key === "bucket_full") return { why, action: pressButton(c, "bucket_emptied", u.bucket_emptied) };
   if (key === "peak_missed" || key.startsWith("calibration_")) return { why, action: goButton(c, "settings", u.go_settings) };
   return { why };
 }

@@ -76,6 +76,9 @@ HARD_WATER_CA_MG_L = 70.0       # TA (dealer info): Micro Hard Water above ~70 m
 # --------------------------------------------------------------------------- #
 FEED_EC_STEP = 0.2              # same as rootzone.FEED_EC_STEP (test keeps them equal)
 CONFIRM_LOGS = 2                # plan: feed EC change only over 2 consecutive runoff logs
+TANK_STRONG_EC = 0.4            # own: tank this far above its target explains a high runoff
+FULL_FILL_SHARE = 0.9           # own: a smaller refill mixes with the old solution
+FLUSH_CHECK_DAYS = 3            # own: stop asking for the runoff after a flush
 FLUSH_EC_DROP = 0.5             # CCI: flush solution = feed EC - 0.5
 FLUSH_PH_BAND = (6.0, 6.5)      # own: slightly higher flush pH (coco), within TA 5.5-6.5
 FLUSH_RUNOFF_PCT = 25.0         # CCI: 20-30 % runoff of the substrate volume
@@ -85,7 +88,6 @@ PH_LOCKOUT_LOW = 5.3            # own: runoff pH below = lockout risk
 PH_LOCKOUT_HIGH = 6.8           # own: runoff pH above = lockout risk
 FLUSH_SHOT_INTERVAL_MIN = 10    # task: one flush shot about every 10 min
 FLUSH_MAX_SHOTS = 30            # own: hard stop for a runaway flush
-DEFAULT_SAUCER_ML = 1000.0      # own default saucer capacity per pot
 
 
 def _f(value: Any) -> float | None:
@@ -208,6 +210,9 @@ def ec_sample(entry: dict[str, Any], tap_ec: float) -> float | None:
     total = sum(d for d in doses if d)
     if not vol or vol <= 0 or ec is None or total <= 0:
         return None
+    added = _f(entry.get("added_l"))
+    if added is not None and added < FULL_FILL_SHARE * vol:
+        return None  # topped up: the EC is a mixture with the old solution
     tap = _f(entry.get("tap_ec"))
     tap = tap_ec if tap is None else tap
     return (ec - tap) / (total / vol)
@@ -377,6 +382,15 @@ def _entry_ratio(entry: dict[str, Any]) -> float | None:
     return round(ec / feed, 2)
 
 
+def _entry_feed(entry: dict[str, Any]) -> float | None:
+    return _f(entry.get("input_ec")) or None
+
+
+def _band_at(band: Any, feed_ec: float | None) -> tuple[float, float] | None:
+    """Fixed ratio band or the band for this feed EC (rootzone.band_at)."""
+    return band(feed_ec) if callable(band) else band
+
+
 def _entry_ph(entry: dict[str, Any]) -> float | None:
     ph = _f(entry.get("ph"))
     return ph if ph is not None else _f(entry.get("runoff_ph"))
@@ -385,7 +399,7 @@ def _entry_ph(entry: dict[str, Any]) -> float | None:
 def log_sessions(logs: list[dict[str, Any]], count: int = CONFIRM_LOGS) -> list[dict[str, Any]]:
     """Last ``count`` runoff log sessions (one per calendar day, all pots), oldest first.
 
-    Each session: ``{"date", "ratio" (median), "ph" (median), "pots"}``.
+    Each session: ``{"date", "ratio", "feed", "ph" (medians), "pots"}``.
     """
     by_day: dict[str, list[dict[str, Any]]] = {}
     for entry in logs or []:
@@ -396,10 +410,12 @@ def log_sessions(logs: list[dict[str, Any]], count: int = CONFIRM_LOGS) -> list[
     for day in sorted(by_day)[-count:]:
         entries = by_day[day]
         ratios = [r for r in (_entry_ratio(e) for e in entries) if r is not None]
+        feeds = [f for f in (_entry_feed(e) for e in entries) if f is not None]
         phs = [p for p in (_entry_ph(e) for e in entries) if p is not None]
         out.append({
             "date": day,
             "ratio": round(median(ratios), 2) if ratios else None,
+            "feed": round(median(feeds), 2) if feeds else None,
             "ph": round(median(phs), 2) if phs else None,
             "pots": len(entries),
         })
@@ -407,7 +423,7 @@ def log_sessions(logs: list[dict[str, Any]], count: int = CONFIRM_LOGS) -> list[
 
 
 def confirmed_ratio_status(
-    logs: list[dict[str, Any]], band: tuple[float, float] | None, count: int = CONFIRM_LOGS
+    logs: list[dict[str, Any]], band: Any, count: int = CONFIRM_LOGS
 ) -> str | None:
     """``high``/``low`` when the last ``count`` sessions agree against the band, else None."""
     if band is None:
@@ -417,10 +433,10 @@ def confirmed_ratio_status(
         return None
     states = set()
     for s in sessions:
-        r = s["ratio"]
-        if r is None:
+        r, b = s["ratio"], _band_at(band, s["feed"])
+        if r is None or b is None:
             return None
-        states.add("high" if r > band[1] else "low" if r < band[0] else "optimal")
+        states.add("high" if r > b[1] else "low" if r < b[0] else "optimal")
     if len(states) == 1:
         state = states.pop()
         return state if state in ("high", "low") else None
@@ -433,7 +449,7 @@ def confirmed_ratio_status(
 def recommend_feed_ec(
     rec_keys: list[str],
     logs: list[dict[str, Any]],
-    band: tuple[float, float] | None,
+    band: Any,
     last_fill: dict[str, Any] | None,
     stage: StageInfo,
     recipe_target: float | None,
@@ -529,18 +545,111 @@ def flush_recipe(
     }
 
 
+def ec_far_high(session: dict[str, Any], band: Any, offset_flush: float | None) -> bool:
+    """Runoff EC of one log session so high that a flush is due."""
+    ratio, feed = session["ratio"], session.get("feed")
+    if ratio is None:
+        return False
+    if offset_flush is not None:
+        # the ratio carries two decimals: 3.7 at a feed of 2.2 is 1.68
+        return feed is not None and ratio >= round(1.0 + offset_flush / feed, 2)
+    limits = _band_at(band, feed)
+    return limits is not None and ratio > limits[1] + FLUSH_RATIO_MARGIN
+
+
+def logs_after_flush(
+    logs: list[dict[str, Any]], check: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """Runoff logs that count for the steering.
+
+    After a flush the old logs describe a root zone that no longer exists, and the
+    runoff of the same day is still flush solution: start at the next lights-on.
+    """
+    start = _ts((check or {}).get("next_from"))
+    if start is None:
+        return logs
+    return [e for e in logs if (ts := _ts(e.get("ts"))) is not None and ts >= start]
+
+
+def flush_check(
+    check: dict[str, Any] | None,
+    logs: list[dict[str, Any]],
+    now: datetime,
+    tank_ec: float | None,
+    target_ec: float | None,
+    limit: float = 1.0,
+) -> dict[str, Any] | None:
+    """Follow-up of a flush: measure twice, then what to do. None = nothing open.
+
+    ``step``: ``measure_direct`` -> ``direct_ok`` / ``direct_high`` (until the next
+    lights-on) -> ``measure_next`` -> ``next_ok`` / ``high_tank`` / ``high_pot``
+    (for a day). Too high = more than ``limit`` (mS/cm) above the
+    solution that was given.
+    """
+    ended, start = _ts((check or {}).get("ended_at")), _ts((check or {}).get("next_from"))
+    if check is None or ended is None or start is None:
+        return None
+    stamped = [(ts, e) for e in logs if (ts := _ts(e.get("ts"))) is not None and ts >= ended]
+    out: dict[str, Any] = {
+        "step": None, "runoff_ec": None, "given_ec": check.get("flush_ec"),
+        "tank_ec": None, "target_ec": None,
+    }
+
+    def runoff(entries: list[dict[str, Any]]) -> float | None:
+        values = [v for v in (_f(e.get("ec")) for e in entries) if v is not None]
+        return round(median(values), 2) if values else None
+
+    if now < start:
+        out["runoff_ec"] = ec = runoff([e for _, e in stamped])
+        given = _f(check.get("flush_ec"))
+        if ec is None:
+            out["step"] = "measure_direct"
+        else:
+            high = given is not None and ec > round(given + limit, 2)
+            out["step"] = "direct_high" if high else "direct_ok"
+        return out
+    later = sorted(((ts, e) for ts, e in stamped if ts >= start), key=lambda x: x[0])
+    if not later:
+        if now >= start + timedelta(days=FLUSH_CHECK_DAYS):
+            return None
+        out["step"] = "measure_next"
+        return out
+    first = later[0][0]
+    if now >= first + timedelta(days=1):
+        return None
+    # all pots of the first measuring round, not a later one
+    entries = [e for ts, e in later if ts < first + timedelta(hours=12)]
+    feeds = [f for f in (_entry_feed(e) for e in entries) if f is not None]
+    feed = round(median(feeds), 2) if feeds else None
+    ec = runoff(entries)
+    out.update(runoff_ec=ec, given_ec=feed, tank_ec=tank_ec, target_ec=target_ec)
+    if ec is None or feed is None or ec <= round(feed + limit, 2):
+        out["step"] = "next_ok"
+    elif (
+        tank_ec is not None and target_ec is not None
+        and tank_ec >= round(target_ec + TANK_STRONG_EC, 2)
+    ):
+        out["step"] = "high_tank"
+    else:
+        out["step"] = "high_pot"
+    return out
+
+
 def flush_needed(
-    logs: list[dict[str, Any]], band: tuple[float, float] | None, count: int = CONFIRM_LOGS
+    logs: list[dict[str, Any]], band: Any, count: int = CONFIRM_LOGS,
+    offset_flush: float | None = None,
 ) -> dict[str, Any]:
-    """Flush when on the last 2 log sessions the EC ratio is well above the band
-    (> max + 0.5) or the runoff pH is outside 5.3-6.8 (lockout risk)."""
+    """Flush when on the last 2 log sessions the runoff EC is far too high or the
+    runoff pH is outside 5.3-6.8 (lockout risk).
+
+    Far too high: ratio above the band + 0.5 (Athena), or with ``offset_flush``
+    runoff EC at least that much above the feed EC (all other lines).
+    """
     sessions = log_sessions(logs, count)
     out = {"needed": False, "reason": None, "sessions": sessions}
     if len(sessions) < count:
         return out
-    if band is not None and all(
-        s["ratio"] is not None and s["ratio"] > band[1] + FLUSH_RATIO_MARGIN for s in sessions
-    ):
+    if band is not None and all(ec_far_high(s, band, offset_flush) for s in sessions):
         out.update(needed=True, reason="ec_ratio_high")
         return out
     if all(
@@ -556,6 +665,11 @@ def flush_target_ml(substrate_ml: float) -> float:
     return round(float(substrate_ml) * FLUSH_RUNOFF_PCT / 100.0, 1)
 
 
+def default_flush_ml(substrate_ml: float) -> float:
+    """Default flush volume per pot: a third of the substrate (runoff target plus refill)."""
+    return max(50.0, round(float(substrate_ml) / 3.0 / 50.0) * 50.0)
+
+
 @dataclass(frozen=True)
 class FlushStep:
     """Decision of one flush control step."""
@@ -569,28 +683,25 @@ def flush_step(
     light: bool,
     locked: bool,
     busy: bool,
-    runoff_ml: list[float | None],
+    applied_ml: float,
     target_ml: float,
-    saucer_ml: float,
     last_shot_at: str | datetime | None,
     shots: int,
     interval_min: float = FLUSH_SHOT_INTERVAL_MIN,
     max_shots: int = FLUSH_MAX_SHOTS,
+    min_ml: float = 5.0,
 ) -> FlushStep:
     """One flush step: end conditions first, then the shot interval.
 
     * lights off -> done ``lights_off``; irrigation lock -> done ``locked``
-    * every pot reached the runoff target -> done ``complete``
-    * any pot reached the saucer limit -> done ``saucer_full``
+    * the set volume is applied and the last shot has settled -> done ``complete``
     * too many shots -> done ``max_shots``
     * pump busy or drain still settling -> wait
     * otherwise a shot every ``interval_min`` minutes
     """
-    vals = [float(v or 0.0) for v in runoff_ml] or [0.0]
-    if saucer_ml > 0 and max(vals) >= saucer_ml:
-        return FlushStep("done", "saucer_full")
-    if min(vals) >= target_ml:
-        return FlushStep("done", "complete")
+    if target_ml - applied_ml < min_ml:
+        # applied_ml counts from the pump start: let the shot and its runoff finish
+        return FlushStep("wait", "running") if busy else FlushStep("done", "complete")
     if not light:
         return FlushStep("done", "lights_off")
     if locked:

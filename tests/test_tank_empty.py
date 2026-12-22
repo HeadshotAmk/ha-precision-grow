@@ -26,3 +26,17 @@ def test_filled_does_not_block():
 def test_offline_switch_blocks_fail_safe():
     for st in ("unavailable", "unknown", ""):
         assert reason(st) == "reservoir_sensor_unavailable"
+
+
+def test_level_lock_opens_only_after_a_refill():
+    locked = False
+    seen = []
+    for pct in (12, 9.8, 10.2, 9.9, 10.4, 14.9, 15.0, 10.1):
+        locked = const.reservoir_locked(pct, locked)
+        seen.append(locked)
+    assert seen == [False, True, True, True, True, True, False, False]
+
+
+def test_level_lock_stays_without_a_reading():
+    assert const.reservoir_locked(None, True) is True
+    assert const.reservoir_locked(None, False) is False

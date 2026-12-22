@@ -5,13 +5,15 @@ import { numberField, pressButton, type Ctx, type Status, type Tpl } from "../ct
 import { fill } from "../i18n";
 import { chartRange } from "./common";
 import { SERIES } from "./charts";
+import { flushAfter, flushAfterText, flushWaiting } from "./todo";
 import { itemText, type MixResult } from "./mix-calculator";
 import "./mix-calculator";
+import { mixPhBand, tankCard } from "./tank-form";
 
 export const NUTRIENTS_HISTORY: Record<string, number> = { ec: 24 * 7, ph: 24 * 7 };
 
 const FLUSH_STATUS: Record<string, Status> = {
-  running: "warning", complete: "optimal", saucer_full: "warning", locked: "critical",
+  running: "warning", wait_pump: "warning", wait_tank: "warning", complete: "optimal", saucer_full: "warning", locked: "critical",
   lights_off: "warning", max_shots: "warning",
 };
 
@@ -45,12 +47,29 @@ function calculatorCard(c: Ctx): Tpl {
   </div>`;
 }
 
+/** Status line of the open flush follow-up, with its numbers. */
+export function flushAfterStatus(c: Ctx): Tpl {
+  const check = flushAfter(c);
+  if (!check) return nothing;
+  const { title, why } = flushAfterText(c, check);
+  return html`<p role="status">${title ? html`<b>${title}.</b> ` : nothing}${why}</p>`;
+}
+
+/** The guide "measuring after the flush", folded unless ``open``. */
+export function flushAfterGuide(c: Ctx, open = false): Tpl {
+  return html`<details ?open=${open}>
+    <summary>${c.t.flush_after_title}</summary>
+    <ul>${c.t.flush_after_guide.map((line) => html`<li>${line}</li>`)}</ul>
+  </details>`;
+}
+
 function flushCard(c: Ctx): Tpl {
   const t = c.t;
   const st = c.state("flush_status");
   if (!st) return nothing;
   const a = st.attributes;
   const running = !!a.active;
+  const waiting = flushWaiting(c);
   const rec = a.recipe ?? {};
   const recommended = c.state("flush_recommended")?.state === "on";
   const reason = c.state("flush_recommended")?.attributes.reason;
@@ -58,30 +77,30 @@ function flushCard(c: Ctx): Tpl {
   return html`<div class="card">
     <h2>${t.flush_title}</h2>
     ${recommended ? html`<div class="alert critical">${t.flush_recommended}: ${t.flush_reasons[reason] ?? reason}</div>` : nothing}
+    ${flushAfterStatus(c)}
     <div class="tiles">
       ${c.tile("flush_status", t.flush_status, { value: t.flush_states[st.state] ?? st.state, status: FLUSH_STATUS[st.state] })}
       ${running || runoff.length ? html`<div class="tile static"><span class="tlabel">${t.flush_runoff}</span>
         <span class="tval small">${runoff.map((v) => c.number(v ?? 0, 0)).join(" / ")} mL</span>
-        <span class="tsub">${t.target} ${c.number(a.target_ml ?? 0, 0)} mL · ${a.shots ?? 0} ${t.flush_shots}</span></div>` : nothing}
+        <span class="tsub">${fill(t.flush_applied, { ml: c.number(a.applied_ml ?? 0, 0), of: c.number(a.target_ml ?? 0, 0) })} · ${a.shots ?? 0} ${t.flush_shots}</span></div>` : nothing}
     </div>
-    <div class="actions">
-      ${running
-        ? pressButton(c, "stop_flush", t.flush_stop)
-        : pressButton(c, "start_flush", t.flush_start, t.flush_start_q)}
-    </div>
+    ${running || waiting ? nothing : html`<div class="fields">${numberField(c, "flush_volume_ml", t.flush_volume, {
+      hint: rec.recommended_ml ? fill(t.flush_volume_hint, { ml: c.number(rec.recommended_ml, 0), p: rec.runoff_target_pct }) : undefined })}</div>`}
+    ${waiting ? nothing : html`<div class="actions">
+      ${running ? pressButton(c, "stop_flush", t.flush_stop) : pressButton(c, "start_flush", t.flush_start)}
+    </div>`}
     ${rec.target_ec != null ? html`
       <h3>${t.flush_recipe}</h3>
       <div class="kv">
         <span>${t.target_ec}</span><b>${c.number(rec.target_ec, 2, true)} mS/cm (${t.feed} ${rec.feed_ec != null ? c.number(rec.feed_ec, 2, true) : "–"} − ${c.number(0.5, 1)})</b>
         <span>pH</span><b>${rec.ph_band ? `${c.number(rec.ph_band[0], 1, true)}–${c.number(rec.ph_band[1], 1, true)}` : "–"}</b>
-        <span>${t.flush_runoff_target}</span><b>${rec.runoff_target_pct} % = ${c.number(rec.runoff_target_ml ?? 0, 0)} mL</b>
         ${rec.mix ? html`<span>${t.flush_need}</span>
           <b>${fill(t.flush_need_value, { l: c.number(rec.mix.volume_l, 1), n: c.grow.runoff_slots?.length ?? 1 })}</b>
           <span>${t.flush_mix}</span>
           <b>CalMag ${c.number(rec.mix.calmag_ml)} · Micro ${c.number(rec.mix.micro_ml)} · Bloom ${c.number(rec.mix.bloom_ml)} mL</b>` : nothing}
       </div>
       ${(rec.notes ?? []).filter((n: any) => n.key !== "flush_ph").map((n: any) => html`<p class="muted">${itemText(t, n, c.lang)}</p>`)}` : nothing}
-    <div class="fields">${numberField(c, "saucer_volume_ml", t.saucer_volume)}</div>
+    ${flushAfterGuide(c)}
   </div>`;
 }
 
@@ -94,8 +113,6 @@ export function nutrientsTab(c: Ctx): Tpl {
   const [start, end] = chartRange(feed, 24 * 7);
   // targets of the calculator: EC of the next fill, pH band of the last mixing step
   const ecTarget = c.num("mix_target_ec");
-  const ph = ((c.state("mix_micro_ml")?.attributes.order ?? []) as { key: string; params?: Record<string, number> }[])
-    .find((o) => o.key === "adjust_ph")?.params;
   return html`
     <div class="cols wide"><div class="col">
     <div class="card">
@@ -104,11 +121,13 @@ export function nutrientsTab(c: Ctx): Tpl {
         ${c.reading({ key: "ec", label: t.ec, value: c.num("ec"), decimals: 2,
           sub: ecTarget ? `${t.target} ${c.number(ecTarget, 2, true)}` : undefined })}
         ${c.reading({ key: "ph", label: t.ph, value: c.num("ph"), decimals: 2, unit: "",
-          band: ph?.low != null && ph?.high != null ? [ph.low, ph.high] : null })}
+          band: mixPhBand(c) })}
       </div>
       <h3>${t.chart_feed}</h3>
       <pg-chart .series=${feed} .start=${start} .end=${end} .lang=${c.lang} no-data=${t.no_data}></pg-chart>
     </div>
+
+    ${tankCard(c)}
 
     ${flushCard(c)}
     </div><div class="col">

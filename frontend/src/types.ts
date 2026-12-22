@@ -37,10 +37,27 @@ export interface Grow {
   power_mapped?: boolean;
   calibration?: Record<string, number | null>;
   saturation_weight?: number | null;
+  /** Running plant work, null when there is none. */
+  work?: { since: string | null; done: boolean | null } | null;
+  /** Guided repotting, null when there is none. ``missing``: names of pots with a scale, not full yet. */
+  repot?: { since: string; size: boolean; pots: RepotPot[]; missing: string[] } | null;
+  /** Dryback (%) at which the emergency shot comes. */
+  emergency_dryback?: number | null;
+  /** Safety limits set by hand; the others are derived. */
+  safety_overrides?: string[];
   pots?: PotInfo[];
   runoff_slots?: { index: number; name: string }[];
   history?: GrowHistory;
   dryback_rates?: Record<string, number | null>;
+}
+
+export interface RepotPot {
+  /** Old substrate (g) that moves along. */
+  coco: number;
+  perlite: number;
+  empty: boolean;
+  substrate: boolean;
+  full: boolean;
 }
 
 export interface PotInfo {
@@ -51,12 +68,18 @@ export interface PotInfo {
   runoff_today_pct: number | null;
   field_capacity: number | null;
   dry_weight: number | null;
-  wilt_weight: number | null;
   saturation_weight: number | null;
   calibrated: boolean;
   fc_measured?: boolean;
-  /** Estimated plant weight, already taken off ``weight``. */
+  /** Change on the scale since the pot was full, already taken off ``weight``. */
   plant_g?: number | null;
+  /** Reading of the scale, plant included. */
+  raw_weight?: number | null;
+  empty_g?: number | null;
+  coco_g?: number | null;
+  perlite_g?: number | null;
+  /** Substrate used for the dry weight (own values or the one for all pots). */
+  substrate_g?: number | null;
   on_scale?: boolean;
   full_today?: boolean;
 }

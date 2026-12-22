@@ -32,7 +32,8 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
   3 % below it, size = measured dryback, 1–6 %; veg only above 20 %), the last shot is planned
   from the measured day/night/P0 dryback rates (3-day mean, max ±15 min per day) so the P3
   target is reached at lights-on. Safety: emergency 2 % shot + alarm at the wilting point
-  (dryback > target max + 10 % or below the wilting weight, also at night), P1 delay of up to
+  (dryback > target max + 10 %, also at night; with a full runoff bucket already in the middle
+  of the night target, at most 45 %), P1 delay of up to
   4 h when the substrate is still wet, no single shot above 6 %. The flow per pot is learned
   from the weight rise of shots. Needs the dry weight of the pot, weighed once before planting. Disable the
   `dryback_irrigation` blueprint when the automatic is on. Stretch starts P1 at lights-on
@@ -126,23 +127,28 @@ the scale hides when a pot is full and blocks *Full pot detection*. Keep the cab
 HX711 dry. With several plants on one pump, put the thirstiest and the most frugal plant on the
 scales; plants without a scale get the same water but are not watched.
 
-**Calibrate, once per pot and grow:**
+**Calibrate, once per pot and grow** (panel, tab Settings, one pot at a time):
 
 1. Put the **empty pot** with saucer and pot feet on its scale and press **Save empty pot**.
-2. Enter **Substrate per pot, as bought**: the coco brick and perlite *before* soaking, your share
-   for one pot (e.g. a 5 kg brick for 20 pots = 250 g, plus the perlite). Nothing has to be dried.
+2. Weigh the **coco** and the **perlite** that go into this pot, straight from the bag, and enter
+   both. Moist is fine, nothing has to be dried.
    Empty pot + substrate is the dry weight; without the entry nothing is estimated and
    *Automatic irrigation* waits.
 3. Plant, water until runoff, let it drip and press **Pot is full**.
 
 That is all. From then on *Full pot detection* (switch, default on) waters P1 until a shot no
 longer makes the pot heavier. That weight is the field capacity of the day; what it gained
-since the first one is the plant. Field capacity, dry weight and wilting limit follow the
-growing plant, also a net or clips pulling on it. After repotting, start again at step 1.
+since the first one is the plant. Field capacity, dry weight and the emergency shot line follow the
+growing plant, also a net or clips pulling on it.
+
+**Repotting:** press **Repotting** in the settings. The panel leads through the new pot size and,
+per scale, empty pot, new coco and perlite, then plant, water and **Pot is full**. Irrigation
+pauses until **Repotting done**. See [docs/setup.md](docs/setup.md#repotting-into-new-pots).
 
 **Plant work** (defoliating, lollipopping, training, taking plants out of the tent):
 
-- Press **Start plant work** first, **Plant work done** at the end. Irrigation pauses in between,
+- Press **Start plant work** at the top of the panel. The header turns red on every tab until you
+  press **Done**. Irrigation pauses in between,
   for all plants, also a running shot. Forgotten: it goes on 2 hours after the last movement
   on the scales.
 - Best after the morning refill, when the pots are full. A long pause before the first shot of
@@ -152,7 +158,7 @@ growing plant, also a net or clips pulling on it. After repotting, start again a
   after the last pot is back. No decision is made while a scale moves.
 
 **Runoff bucket:** enter its size (*Runoff bucket*). The level is estimated from the runoff of
-the weighed pots and warns at 75 %; press **Runoff bucket emptied** after emptying it. Only a real
+the weighed pots and warns at 75 %; press **Bucket emptied** after emptying it. Size 0 = no bucket, no warning. Only a real
 sensor at the bucket (*Runoff bucket full*, mapped under Reconfigure) stops the pump.
 
 **When a scale fails:** an alert names the scale and the other scales go on steering. Without
@@ -257,11 +263,11 @@ several, and eight tabs:
   with the mix amounts, calibration, training, remaining alerts) and the key readings, each on
   a scale with its target band: dryback, runoff today, substrate EC, VPD, temperature and
   humidity, DLI so far, tank, next shot, next training. Main chart: pot weight 24 h with
-  day-phase bands, field capacity, peak target, dryback target band, wilting point, shot
+  day-phase bands, field capacity, peak target, dryback target band, emergency shot line, shot
   markers and the previous day dashed.
 - **Irrigation:** automatic and safety switches, steering state, pot weight 24 h per pot,
   night dryback per night and runoff per day inside their target bands, dryback rates.
-- **Root zone:** substrate EC estimate, EC ratio, pH delta, days without runoff, steering
+- **Root zone:** substrate EC estimate, runoff EC against the feed, pH delta, days without runoff, steering
   bias, next-refill recommendation; feed EC vs. runoff EC per pot and substrate estimate,
   feed pH vs. runoff pH; last runoff and the runoff form (pot, fresh flag).
 - **Climate:** readings with target bands, VPD map (temperature × humidity with the target
@@ -269,12 +275,12 @@ several, and eight tabs:
   its target pace, transpiration.
 - **Nutrients:** feed EC/pH (7 days), nutrient calculator, flush programme.
 - **Grow log:** phase timeline, next training step, diary form and entries.
-- **Reports:** daily report (coming), energy cost, kWh per device, extra costs and harvest.
+- **Costs:** energy today and in total, kWh per device, extra costs, cost per gram and harvest.
 - **Settings:** lights-on time and photoperiods, PPFD estimate (reference PPFD and
   distances), phase (select, next phase, 12/12 confirm/postpone), calibration (reservoir
-  empty/full, dry weight, field capacity, dryback reset, leaf offset) with the current raw
-  value, irrigation safety limits, grow data, and tools (setup test, pump test, CSV export,
-  mute alerts, archive). Risky actions need a second click within 5 s.
+  empty/full, per pot: empty pot, substrate, full pot; runoff bucket, leaf offset) with the
+  current raw value, safety limits (expert section, automatic unless you override them), grow data, and tools (setup test, pump test, CSV export,
+  mute alerts, dryback reset, archive). Risky actions need a second click within 5 s.
 
 Missing data is named with the step that fills it (no runoff log yet, no light reading,
 pots not calibrated) instead of showing "unknown". The panel follows the active Home

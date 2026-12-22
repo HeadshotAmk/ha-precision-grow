@@ -91,6 +91,7 @@ VEG_P2_TRIGGER_PCT = 20.0      # plan decision (R11, Athena S. 36): veg no P2 un
 P2_SHOT_MIN_PCT = 1.0          # plan decision (CCI S. 27 shot = intershot dryback, min 1 %)
 MAX_SHOT_PCT = 6.0             # R9, Athena S. 36: no single shot above 6 % (channeling)
 MIN_SHOT_GAP_MIN = 20          # own: minimum gap between any two automatic shots (= P1 interval)
+BUCKET_FULL_DRYBACK_PCT = 45.0  # own: with a full runoff bucket the emergency shot comes here at the latest
 EMERGENCY_SHOT_PCT = 2.0       # R23, plan decision: emergency shot 2 %
 WET_DELAY_MAX_MIN = 240        # R24, plan decision: delay P1 at most until lights-on + 4 h
 
@@ -241,6 +242,7 @@ class Targets:
     p2_shot_factor: float = 1.0  # root zone bias: P2 shot = dryback x factor
     bias: int = 0                # root zone bias (+ vegetative, - generative)
     dryback_raised: bool = False # R19: dryback target at the upper bound (runoff pH < feed pH)
+    emergency_only: bool = False # runoff bucket full: no P1/P2 shots, so water earlier
 
     @property
     def peak_above_fc(self) -> bool:
@@ -254,7 +256,16 @@ class Targets:
 
     @property
     def wilting_dryback(self) -> float:
-        """R23: dryback above this is treated as wilting risk."""
+        """R23: dryback above this gets an emergency shot.
+
+        Normally a safety net 10 % beyond the target. When only emergency shots run,
+        the middle of the night target, at most 45 % (the wanted first dryback after a
+        transplant stays): the pot never gets drier than a normal night.
+        """
+        if self.emergency_only:
+            return self.dryback_target if self.first_dryback else min(
+                self.dryback_target, BUCKET_FULL_DRYBACK_PCT
+            )
         return self.dryback_max + DRYBACK_TOLERANCE_PCT
 
     @property
@@ -396,7 +407,6 @@ class Pot:
     w_dry: float
     w_fc: float
     w_sat: float | None = None
-    w_wilt: float | None = None
     w_peak: float | None = None
     w_peak_target: float | None = None
     w_peak_day: float | None = None  # peak before an emergency shot (night dryback reference)
@@ -430,7 +440,6 @@ class PotSummary:
     above_fc: bool                # median pot at or above FC
     at_saturation: bool           # median pot at or above full saturation
     wettest_at_saturation: bool   # any pot at or above full saturation
-    below_wilt: bool              # any pot below its wilting weight
     pots: int
     day_dryback: float            # median relative dryback vs the peak of the regular shots (%)
     fc_dryback: float             # max relative dryback vs field capacity (driest pot, %)
@@ -465,7 +474,6 @@ def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
         above_fc=median(p.weight - p.w_fc for p in pots) >= 0,
         at_saturation=median(1.0 if s else 0.0 for s in at_sat) >= 0.5,
         wettest_at_saturation=any(at_sat),
-        below_wilt=any(p.w_wilt is not None and p.w_wilt > 0 and p.weight < p.w_wilt for p in pots),
         pots=len(pots),
         day_dryback=round(
             median(relative_dryback(p.day_peak(), p.weight, p.w_dry) or 0.0 for p in pots), 2
@@ -481,15 +489,12 @@ def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
 # Safety
 # =========================================================================== #
 def is_wilting(targets: Targets, summary: PotSummary) -> bool:
-    """R23: driest pot beyond target_max + 10 % or below its wilting weight.
+    """R23: driest pot beyond the emergency limit (``wilting_dryback``).
 
     Judged against the last peak and against field capacity: the peak sinks
     when a pot is not refilled, field capacity is a fixed reference.
     """
-    return (
-        max(summary.safety_dryback, summary.fc_dryback) > targets.wilting_dryback
-        or summary.below_wilt
-    )
+    return max(summary.safety_dryback, summary.fc_dryback) > targets.wilting_dryback
 
 
 def is_substrate_wet(targets: Targets, dryback: float) -> bool:

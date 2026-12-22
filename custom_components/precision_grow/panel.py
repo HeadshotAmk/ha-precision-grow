@@ -115,6 +115,17 @@ def _grow_payload(hass: HomeAssistant, entry: Any) -> dict[str, Any]:
             for key in ("field_capacity", "dry_weight", "res_dist_empty", "res_dist_full")
         },
         "saturation_weight": coordinator.saturation_weight(),
+        # Running plant work ({since, done}) and safety limits set by hand
+        "work": {
+            k: (coordinator.state.get("work") or {}).get(k) for k in ("since", "done")
+        } if coordinator.state.get("work") else None,
+        # Guided repotting: {since, size, pots: [{coco, perlite, empty, substrate, full}], missing}
+        "repot": {
+            **{k: coordinator.state["repot"].get(k) for k in ("since", "size", "pots")},
+            "missing": coordinator.repot_missing(),
+        } if coordinator.state.get("repot") else None,
+        "emergency_dryback": data.get("emergency_dryback"),
+        "safety_overrides": coordinator.safety_overrides(),
         # Multi-pot: names, readings and per-pot calibration
         "pots": data.get("pots") or [],
         "runoff_slots": data.get("runoff_slots") or [],

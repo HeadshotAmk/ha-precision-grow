@@ -12,7 +12,7 @@ from homeassistant.core import (
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 
-from .const import DOMAIN, PHASES
+from .const import DOMAIN, MAX_POTS, PHASES
 from .phase_flow import next_phase
 from .coordinator import PrecisionGrowCoordinator
 
@@ -33,6 +33,11 @@ SERVICE_MUTE_ALERTS = "mute_alerts"
 SERVICE_CALCULATE_MIX = "calculate_mix"
 SERVICE_START_FLUSH = "start_flush"
 SERVICE_STOP_FLUSH = "stop_flush"
+SERVICE_CONFIRM_FLUSH = "confirm_flush"
+SERVICE_CALIBRATE_POT = "calibrate_pot"
+SERVICE_REPOT = "repot"
+SERVICE_SET_SUBSTRATE = "set_substrate"
+SERVICE_RESET_SAFETY = "reset_safety_limits"
 
 ATTR_ENTRY_ID = "entry_id"
 
@@ -70,7 +75,8 @@ _RUNOFF_SCHEMA = vol.All(
 _TANK_FILL_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_ENTRY_ID): cv.string,
-        vol.Required("volume_l"): vol.All(vol.Coerce(float), vol.Range(min=0, max=10000)),
+        vol.Optional("volume_l"): vol.All(vol.Coerce(float), vol.Range(min=0, max=10000)),
+        vol.Optional("added_l"): vol.All(vol.Coerce(float), vol.Range(min=0, max=10000)),
         vol.Required("ec"): _EC,
         vol.Required("ph"): _PH,
         vol.Optional("micro_ml"): _ML,
@@ -140,6 +146,35 @@ _MIX_SCHEMA = vol.Schema(
     }
 )
 
+_POT = vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_POTS))
+_SUBSTRATE_G = vol.All(vol.Coerce(float), vol.Range(min=0, max=20000))
+
+# Both change one pot of one grow: the grow has to be named
+_REPOT_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_ENTRY_ID): cv.string,
+        vol.Required("action"): vol.In(["start", "size", "finish", "cancel"]),
+        vol.Optional("container_size_ml"): vol.All(vol.Coerce(float), vol.Range(min=100, max=50000)),
+    }
+)
+
+_CALIBRATE_POT_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_ENTRY_ID): cv.string,
+        vol.Required("pot"): _POT,
+        vol.Required("step"): vol.In(["empty", "full"]),
+    }
+)
+
+_SUBSTRATE_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_ENTRY_ID): cv.string,
+        vol.Required("pot"): _POT,
+        vol.Required("coco_g"): _SUBSTRATE_G,
+        vol.Optional("perlite_g", default=0.0): _SUBSTRATE_G,
+    }
+)
+
 _HARVEST_SCHEMA = vol.Schema(
     {
         vol.Optional(ATTR_ENTRY_ID): cv.string,
@@ -194,7 +229,8 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         d = call.data
         for c in _coordinators(hass, d.get(ATTR_ENTRY_ID)):
             await c.async_log_tank_fill(
-                volume_l=d["volume_l"],
+                volume_l=d.get("volume_l"),
+                added_l=d.get("added_l"),
                 ec=d["ec"],
                 ph=d["ph"],
                 micro_ml=d.get("micro_ml"),
@@ -259,15 +295,56 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             except ValueError as err:
                 raise ServiceValidationError(str(err)) from err
 
+    async def _confirm_flush(call: ServiceCall) -> None:
+        for c in _coordinators(hass, call.data.get(ATTR_ENTRY_ID)):
+            try:
+                await c.async_confirm_flush()
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
     async def _stop_flush(call: ServiceCall) -> None:
         for c in _coordinators(hass, call.data.get(ATTR_ENTRY_ID)):
             await c.async_stop_flush()
 
+    async def _repot(call: ServiceCall) -> None:
+        for c in _coordinators(hass, call.data[ATTR_ENTRY_ID]):
+            try:
+                await c.async_repot(call.data["action"], call.data.get("container_size_ml"))
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
+    async def _calibrate_pot(call: ServiceCall) -> None:
+        for c in _coordinators(hass, call.data[ATTR_ENTRY_ID]):
+            try:
+                await c.async_calibrate_pot(call.data["pot"] - 1, call.data["step"])
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
+    async def _set_substrate(call: ServiceCall) -> None:
+        for c in _coordinators(hass, call.data[ATTR_ENTRY_ID]):
+            try:
+                await c.async_set_substrate(
+                    call.data["pot"] - 1, call.data["coco_g"], call.data["perlite_g"]
+                )
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
+    async def _reset_safety(call: ServiceCall) -> None:
+        for c in _coordinators(hass, call.data.get(ATTR_ENTRY_ID)):
+            await c.async_reset_safety()
+
+    hass.services.async_register(DOMAIN, SERVICE_REPOT, _repot, _REPOT_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, SERVICE_CALIBRATE_POT, _calibrate_pot, _CALIBRATE_POT_SCHEMA
+    )
+    hass.services.async_register(DOMAIN, SERVICE_SET_SUBSTRATE, _set_substrate, _SUBSTRATE_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_RESET_SAFETY, _reset_safety, _EXPORT_SCHEMA)
     hass.services.async_register(
         DOMAIN, SERVICE_CALCULATE_MIX, _calculate_mix, _MIX_SCHEMA,
         supports_response=SupportsResponse.ONLY,
     )
     hass.services.async_register(DOMAIN, SERVICE_START_FLUSH, _start_flush, _EXPORT_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_CONFIRM_FLUSH, _confirm_flush, _EXPORT_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_STOP_FLUSH, _stop_flush, _EXPORT_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_LOG_RUNOFF, _log_runoff, _RUNOFF_SCHEMA)
     hass.services.async_register(
@@ -350,6 +427,10 @@ _ALL_SERVICES = (
     SERVICE_CALCULATE_MIX,
     SERVICE_START_FLUSH,
     SERVICE_STOP_FLUSH,
+    SERVICE_CALIBRATE_POT,
+    SERVICE_REPOT,
+    SERVICE_SET_SUBSTRATE,
+    SERVICE_RESET_SAFETY,
 )
 
 

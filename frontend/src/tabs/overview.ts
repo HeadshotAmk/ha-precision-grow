@@ -42,29 +42,49 @@ function clock(c: Ctx, iso: string | null | undefined): string | null {
 }
 
 function uncalibrated(c: Ctx): boolean {
-  const s = c.state("steering_status")?.state;
-  return s === "needs_calibration" || s === "no_weight";
+  return c.state("steering_status")?.state === "needs_calibration" || !c.grow.sources?.sensor_weight;
+}
+
+/** Above the P2 trigger the next shot is due; this much more is still normal. */
+const DAY_DRYBACK_MARGIN = 1.5;
+
+/**
+ * Dryback band that counts right now. P1/P2: from full to just above the P2
+ * trigger. P3 and P0 (the night dryback ends with the first shot): the night band.
+ */
+export function drybackDayBand(c: Ctx): [number, number] | null {
+  const phase = c.state("p_phase")?.state;
+  const trigger = c.state("steering_bias")?.attributes.p2_trigger_pct;
+  return (phase === "P1" || phase === "P2") && typeof trigger === "number"
+    ? [0, trigger + DAY_DRYBACK_MARGIN] : null;
 }
 
 export function drybackReading(c: Ctx): Tpl {
   const u = c.t.ui;
-  const band = c.band("dryback_p3");
+  const nightBand = c.band("dryback_p3");
+  const dayBand = drybackDayBand(c);
+  const band = dayBand ?? nightBand;
   const last = c.grow.history?.day?.p3_dryback ?? c.num("p3_dryback");
-  // The P3 band judges only the night dryback (measured at lights-on). The
-  // live value is shown against it for orientation, never as "below target".
+  // Only P2 holds the pot inside a band, so only P2 is judged. While the pot
+  // fills up (P1) or dries down (P3, P0) the value has to travel to its band.
+  const phase = c.state("p_phase")?.state;
+  const judged = phase === "P2" && dayBand !== null;
   const light = lightOn(c);
   const night = light === false || (light == null && c.state("dryback_status")?.state === "waiting");
   const steer = c.state("steering_status")?.state;
   const sub = [
-    band ? fill(u.night_target, { lo: c.number(band[0], 0), hi: c.number(band[1], 0) }) : "",
+    dayBand ? fill(u.day_target, { hi: c.number(dayBand[1], 1) }) : "",
+    nightBand ? fill(u.night_target, { lo: c.number(nightBand[0], 0), hi: c.number(nightBand[1], 0) }) : "",
     last != null ? fill(u.last_night, { v: c.number(last, 1) }) : "",
   ].filter(Boolean).join(" · ");
   return c.reading({
     key: "dryback_pct", label: u.dryback_now, value: c.num("dryback_pct"), unit: "%", band, sub,
-    neutral: true,
-    word: night ? u.dryback_night : u.dryback_day,
+    neutral: !judged,
+    word: judged ? undefined : u.p_short[phase ?? ""] ?? (night ? u.dryback_night : u.dryback_day),
     status: steer === "wilting" ? "critical" : undefined,
-    missing: steer === "pot_off" || steer === "plant_work" ? { title: steer === "pot_off" ? u.pot_off : u.work_active } : uncalibrated(c) || c.num("dryback_pct") === null
+    missing: steer === "pot_off" || steer === "plant_work" || steer === "repot" || steer === "flush_pump"
+      ? { title: steer === "pot_off" ? u.pot_off : steer === "flush_pump" ? c.t.flush_paused : steer === "repot" ? u.repot_running : u.work_active }
+      : c.silent("weight") ? c.absent("weight") : uncalibrated(c) || c.num("dryback_pct") === null
       ? { title: u.missing_calibration, hint: u.missing_calibration_hint, tab: "settings" } : null,
   });
 }
@@ -85,32 +105,45 @@ export function runoffReading(c: Ctx): Tpl {
   });
 }
 
+/** Target distance runoff EC - feed EC (mS/cm); null with an Athena feed, there the ratio counts. */
+export function ecOffset(c: Ctx): [number, number] | null {
+  const o = c.state("ec_ratio")?.attributes.target_offset;
+  return Array.isArray(o) ? [o[0], o[1]] : null;
+}
+
 /**
- * Runoff/substrate EC target: the phase ratio times the feed EC. Athena's absolute
+ * Runoff/substrate EC target: the feed EC plus a fixed distance, with Athena the phase ratio times the feed EC. Athena's absolute
  * substrate band belongs to its own 3.0 feed and is not reachable with other lines.
  */
 export function runoffEcBand(c: Ctx, feed: number | null = c.num("feed_ec")): [number, number] | null {
+  const offset = ecOffset(c);
+  if (offset) return feed ? [feed + offset[0], feed + offset[1]] : null;
   const r = c.state("ec_ratio")?.attributes.target_band;
   return Array.isArray(r) && feed ? [r[0] * feed, r[1] * feed] : null;
 }
 
-export function substrateReading(c: Ctx): Tpl {
+export function substrateReading(c: Ctx, tab?: string): Tpl {
   const u = c.t.ui;
   const v = c.num("substrate_ec_estimate");
   const feed = c.num("feed_ec");
   const ratio = c.num("ec_ratio");
   // the ratio uses the feed that produced this runoff, not a tank filled since then
-  const band = runoffEcBand(c, v !== null && ratio ? v / ratio : feed);
+  const delta = c.state("ec_ratio")?.attributes.delta;
+  const band = runoffEcBand(c, v !== null && typeof delta === "number" ? v - delta : v !== null && ratio ? v / ratio : feed);
   return c.reading({
-    key: "substrate_ec_estimate", label: u.substrate_ec, value: v, unit: "mS/cm", decimals: 2, band,
+    key: "substrate_ec_estimate", label: u.substrate_ec, value: v, unit: "mS/cm", decimals: 2, band, tab,
     sub: band ? fill(u.substrate_target, { lo: c.number(band[0], 1, true), hi: c.number(band[1], 1, true) }) : undefined,
     missing: v === null ? { title: u.missing_runoff_log, hint: u.missing_runoff_log_hint, tab: "rootzone" } : null,
   });
 }
 
 export function vpdReading(c: Ctx): Tpl {
+  const band = c.band("vpd");
+  // the band follows the climate phase, in flower it changes by week
+  const phase = c.t.phases[c.state("steering_mode")?.attributes.climate_phase ?? c.grow.phase];
   return c.reading({
-    key: "vpd", label: c.t.vpd, value: c.num("vpd"), unit: "kPa", decimals: 2, band: c.band("vpd"),
+    key: "vpd", label: c.t.vpd, value: c.num("vpd"), unit: "kPa", decimals: 2, band,
+    sub: band ? [`${c.t.target} ${c.number(band[0], 1, true)}–${c.number(band[1], 1, true)} kPa`, phase].filter(Boolean).join(" · ") : undefined,
     status: mapStatus(c, "vpd_status"),
   });
 }
@@ -137,7 +170,7 @@ export function tempRhReading(c: Ctx): Tpl {
     text: temp === null ? undefined
       : html`${c.number(temp, 1)}<small>°C</small> · ${rh === null ? "–" : c.number(rh, rhOff ? 1 : 0)}<small>%</small>`,
     sub: sub ? `${c.t.target} ${sub}` : undefined,
-    missing: temp === null ? { title: u.missing_sensor } : null,
+    missing: temp === null ? c.absent("temperature") : null,
   });
 }
 
@@ -172,7 +205,7 @@ export function tankReading(c: Ctx): Tpl {
     status: s === "critical" ? "critical" : s === "low" || s === "warning" ? "warning" : undefined,
     word: s === "critical" ? u.tank_empty : s === "low" || s === "warning" ? u.tank_low : undefined,
     sub: c.num("water_temp") !== null ? `${c.t.water_temp} ${c.fmt("water_temp")}` : undefined,
-    missing: pct === null ? { title: u.missing_sensor } : null,
+    missing: pct === null ? c.absent("reservoir_pct") : null,
   });
 }
 
@@ -213,7 +246,7 @@ export function overviewTab(c: Ctx): Tpl {
     <section class="readings ov-read" aria-label=${c.t.tabs.overview}>
       ${drybackReading(c)}
       ${runoffReading(c)}
-      ${substrateReading(c)}
+      ${substrateReading(c, "rootzone")}
       ${vpdReading(c)}
       ${tempRhReading(c)}
       ${dliReading(c)}

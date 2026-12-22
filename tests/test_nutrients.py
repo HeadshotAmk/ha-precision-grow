@@ -282,8 +282,8 @@ def test_flush_needed():
 # ------------------------------------------------------------------ flush step #
 
 def _step(**kw):
-    args = dict(now=NOW, light=True, locked=False, busy=False, runoff_ml=[0.0, 0.0],
-                target_ml=750.0, saucer_ml=1000.0, last_shot_at=None, shots=0)
+    args = dict(now=NOW, light=True, locked=False, busy=False, applied_ml=0.0,
+                target_ml=1000.0, last_shot_at=None, shots=0)
     args.update(kw)
     return nu.flush_step(**args)
 
@@ -294,11 +294,95 @@ def test_flush_step():
     assert _step(last_shot_at=last).action == "wait"
     assert _step(last_shot_at=(NOW - timedelta(minutes=10)).isoformat()).action == "shot"
     assert _step(busy=True).action == "wait"
-    assert _step(runoff_ml=[760, 750]) == nu.FlushStep("done", "complete")
-    assert _step(runoff_ml=[760, 300]).action == "shot"
-    assert _step(runoff_ml=[1000, 300]) == nu.FlushStep("done", "saucer_full")
+    assert _step(applied_ml=1000) == nu.FlushStep("done", "complete")
+    assert _step(applied_ml=1000, busy=True).action == "wait"  # last shot still running
+    assert _step(applied_ml=900).action == "shot"
+    assert _step(applied_ml=997).reason == "complete"  # less than the pump can give
     assert _step(light=False) == nu.FlushStep("done", "lights_off")
     assert _step(locked=True) == nu.FlushStep("done", "locked")
     assert _step(shots=nu.FLUSH_MAX_SHOTS) == nu.FlushStep("done", "max_shots")
-    assert _step(runoff_ml=[None]).action == "shot"
+    assert nu.default_flush_ml(3000) == 1000 and nu.default_flush_ml(100) == 50
     assert nu.flush_target_ml(3000) == 750
+
+
+def _offset(feed):
+    return (round(1 + 0.2 / feed, 2), round(1 + 1.0 / feed, 2)) if feed else None
+
+
+def _two_logs(ec, feed=2.2):
+    return [{"ts": f"2026-12-0{d}T17:00:00+01:00", "ec": ec, "ph": 6.0, "input_ec": feed}
+            for d in (1, 4)]
+
+
+def test_offset_flush_from_1_5_above_the_feed():
+    need = lambda ec: nu.flush_needed(_two_logs(ec), _offset, offset_flush=1.5)  # noqa: E731
+    assert not need(3.6)["needed"]
+    assert need(3.7)["reason"] == "ec_ratio_high"
+    assert not nu.flush_needed(_two_logs(4.5)[:1], _offset, offset_flush=1.5)["needed"]
+
+
+def test_offset_confirms_direction_with_the_feed_of_the_log():
+    assert nu.confirmed_ratio_status(_two_logs(3.4), _offset) == "high"
+    assert nu.confirmed_ratio_status(_two_logs(2.2), _offset) == "low"
+    assert nu.confirmed_ratio_status(_two_logs(2.9), _offset) is None
+
+
+# ------------------------------------------------------- follow-up of a flush #
+
+_ENDED = datetime(2026, 12, 8, 12, 0)
+_NEXT = datetime(2026, 12, 9, 6, 0)
+_CHECK = {"ended_at": _ENDED.isoformat(), "next_from": _NEXT.isoformat(), "flush_ec": 1.7}
+
+
+def _runoff(ts, ec, feed=2.2):
+    return {"ts": ts.isoformat(), "ec": ec, "ph": 6.0, "input_ec": feed}
+
+
+def _fc(logs, now, tank=2.2, target=2.2):
+    return nu.flush_check(_CHECK, logs, now, tank, target)
+
+
+def test_logs_after_flush():
+    logs = [_runoff(_ENDED - timedelta(days=1), 4.0), _runoff(_ENDED + timedelta(hours=1), 3.0),
+            _runoff(_NEXT, 2.5)]
+    assert nu.logs_after_flush(logs, None) == logs
+    assert nu.logs_after_flush(logs, _CHECK) == logs[2:]
+
+
+def test_flush_check_direct():
+    assert nu.flush_check(None, [], NOW, 2.2, 2.2) is None
+    now = _ENDED + timedelta(hours=1)
+    old = [_runoff(_ENDED - timedelta(hours=1), 5.0)]  # before the flush ended
+    assert _fc(old, now)["step"] == "measure_direct"
+    r = _fc([_runoff(now, 2.7)], now)  # exactly +1.0
+    assert (r["step"], r["runoff_ec"], r["given_ec"]) == ("direct_ok", 2.7, 1.7)
+    assert _fc([_runoff(now, 2.71)], now)["step"] == "direct_high"
+
+
+def test_flush_check_measure_next_ends_after_three_days():
+    assert _fc([], _NEXT)["step"] == "measure_next"
+    last = _NEXT + timedelta(days=nu.FLUSH_CHECK_DAYS)
+    assert _fc([], last - timedelta(seconds=1))["step"] == "measure_next"
+    assert _fc([], last) is None
+
+
+def test_flush_check_next_day_result():
+    now = _NEXT + timedelta(hours=4)
+    r = _fc([_runoff(now, 3.2)], now)  # exactly +1.0 above the feed
+    assert (r["step"], r["runoff_ec"], r["given_ec"]) == ("next_ok", 3.2, 2.2)
+    high = [_runoff(now, 3.21)]
+    r = _fc(high, now, tank=2.6, target=2.2)  # exactly target + 0.4
+    assert (r["step"], r["tank_ec"], r["target_ec"]) == ("high_tank", 2.6, 2.2)
+    assert _fc(high, now, tank=2.59)["step"] == "high_pot"
+    assert _fc(high, now, tank=None)["step"] == "high_pot"
+    assert _fc(high, now + timedelta(days=1) - timedelta(seconds=1))["step"] == "high_pot"
+    assert _fc(high, now + timedelta(days=1)) is None
+
+
+def test_ec_sample_ignores_a_topped_up_fill():
+    full = {"volume_l": 20, "ec": 1.9, "micro_ml": 20, "bloom_ml": 40, "tap_ec": 0.5}
+    sample = nu.ec_sample(full, 0.5)
+    assert sample == pytest.approx(1.4 / 3)
+    assert nu.ec_sample({**full, "added_l": 18}, 0.5) == sample  # 90 % is a full fill
+    assert nu.ec_sample({**full, "added_l": 17.9}, 0.5) is None
+    assert nu.ec_sample({**full, "added_l": None}, 0.5) == sample

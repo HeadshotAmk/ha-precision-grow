@@ -35,7 +35,6 @@ from .const import (
     INPUT_RUNOFF_POT,
     MAX_POTS,
     MAX_RUNOFF_SLOTS,
-    wilt_weight_key,
     INPUT_RUNOFF_PPM,
     INPUT_RUNOFF_VOLUME,
     DEFAULT_DRIPPER_FLOW,
@@ -48,17 +47,15 @@ from .const import (
     NUM_MAX_SATURATION,
     NUM_MAX_SHOT_SECONDS,
     NUM_MAX_SHOTS_PER_DAY,
-    NUM_WILT_WEIGHT,
     NUM_PPFD_AT_FULL,
     NUM_PPFD_MANUAL,
     NUM_PPFD_REF_DISTANCE,
     DEFAULT_FINAL_FLUSH_DAYS,
-    DEFAULT_SAUCER_VOLUME,
     DEFAULT_TAP_HARDNESS,
     DEFAULT_TAP_WATER_EC,
     NUM_FINAL_FLUSH_DAYS,
     NUM_BUCKET_L,
-    NUM_SAUCER_VOLUME,
+    NUM_FLUSH_VOLUME,
     NUM_SUBSTRATE_DRY_G,
     NUM_TAP_HARDNESS,
     NUM_TAP_WATER_EC,
@@ -286,14 +283,6 @@ SAFETY_NUMBERS: tuple[PGNumberDescription, ...] = (
         icon="mdi:water-pump",
         default_fn=lambda c: c._safety_num(NUM_DRIPPER_FLOW, DEFAULT_DRIPPER_FLOW),
     ),
-    PGNumberDescription(
-        key=NUM_WILT_WEIGHT,
-        translation_key="wilt_weight",
-        native_min_value=0, native_max_value=50000, native_step=10,
-        native_unit_of_measurement="g", mode=NumberMode.BOX,
-        icon="mdi:flower-pollen-outline",
-        default_fn=lambda c: _staged(c, NUM_WILT_WEIGHT),
-    ),
 )
 
 # Nutrient calculator and flush (nutrients.py)
@@ -323,12 +312,12 @@ NUTRIENT_NUMBERS: tuple[PGNumberDescription, ...] = (
         default_fn=lambda c: c._safety_num(NUM_FINAL_FLUSH_DAYS, DEFAULT_FINAL_FLUSH_DAYS),
     ),
     PGNumberDescription(
-        key=NUM_SAUCER_VOLUME,
-        translation_key="saucer_volume_ml",
-        native_min_value=0, native_max_value=5000, native_step=50,
+        key=NUM_FLUSH_VOLUME,
+        translation_key="flush_volume_ml",
+        native_min_value=50, native_max_value=5000, native_step=50,
         native_unit_of_measurement="mL", mode=NumberMode.BOX,
-        icon="mdi:bowl-outline",
-        default_fn=lambda c: c._safety_num(NUM_SAUCER_VOLUME, DEFAULT_SAUCER_VOLUME),
+        icon="mdi:water-sync",
+        default_fn=lambda c: c.flush_volume_ml(),
     ),
     PGNumberDescription(
         key=NUM_SUBSTRATE_DRY_G,
@@ -425,21 +414,6 @@ async def async_setup_entry(
             *CLIMATE_NUMBERS,
         )
     ]
-    # Pots 2-4: own wilting weight (R23); pot 1 keeps the "wilt_weight_g" entity
-    names = coordinator.pot_names()
-    for index in range(2, coordinator.pot_count() + 1):
-        key = wilt_weight_key(index)
-        desc = PGNumberDescription(
-            key=key,
-            translation_key="wilt_weight_pot",
-            native_min_value=0, native_max_value=50000, native_step=10,
-            native_unit_of_measurement="g", mode=NumberMode.BOX,
-            icon="mdi:flower-pollen-outline",
-            default_fn=lambda c, k=key: _staged(c, k),
-        )
-        entities.append(PrecisionGrowNumber(
-            coordinator, desc, placeholders={"pot": names[index - 1]}
-        ))
     async_add_entities(entities)
 
 

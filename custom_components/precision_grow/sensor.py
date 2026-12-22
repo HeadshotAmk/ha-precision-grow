@@ -21,7 +21,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import PrecisionGrowConfigEntry, climate
-from .const import PHASES
+from .const import PHASES, nutrient_recommendation
 from .coordinator import PrecisionGrowCoordinator
 from .entity import PrecisionGrowEntity
 
@@ -286,7 +286,10 @@ SENSORS: tuple[PGSensorDescription, ...] = (
             "check_roots",
         ],
         icon="mdi:flask",
-        value_fn=lambda d: (d.get("last_runoff") or {}).get("recommendation"),
+        # Same source as the root zone recommendation, not a second opinion
+        value_fn=lambda d: (
+            nutrient_recommendation(d.get("recommendations")) if d.get("last_runoff") else None
+        ),
         attrs_fn=lambda c: (c.data or {}).get("last_runoff") or {},
     ),
     # --- Irrigation / substrate (extended) ---
@@ -402,7 +405,7 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=[
             "ok", "wilting", "substrate_wet", "first_dryback", "saturated",
-            "needs_calibration", "inactive_phase", "no_weight", "peak_missed", "pot_off", "plant_work", "backup",
+            "needs_calibration", "inactive_phase", "no_weight", "peak_missed", "pot_off", "plant_work", "repot", "flush_pump", "backup",
             "shot_missing", "drain_blocked",
         ],
         icon="mdi:sprout-outline",
@@ -685,6 +688,23 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         value_fn=lambda d: d.get("energy_cost_eur"),
     ),
     PGSensorDescription(
+        key="energy_today_kwh",
+        translation_key="energy_today_kwh",
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        value_fn=lambda d: d.get("energy_today_kwh"),
+    ),
+    PGSensorDescription(
+        key="energy_today_cost_eur",
+        translation_key="energy_today_cost_eur",
+        native_unit_of_measurement="€",
+        suggested_display_precision=2,
+        icon="mdi:cash-clock",
+        value_fn=lambda d: d.get("energy_today_cost_eur"),
+    ),
+    PGSensorDescription(
         key="daily_cost_eur",
         translation_key="daily_cost_eur",
         native_unit_of_measurement="€",
@@ -729,6 +749,9 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         value_fn=lambda d: d.get("ec_ratio"),
         attrs_fn=lambda c: {
             "target_band": _lst((c.data or {}).get("ec_ratio_band")),
+            # Not Athena: target as distance to the feed EC (mS/cm)
+            "target_offset": _lst((c.data or {}).get("ec_offset_band")),
+            "delta": (c.data or {}).get("ec_delta"),
             "feed_ec": (c.data or {}).get("feed_ec"),
         },
     ),
@@ -920,13 +943,14 @@ NUTRIENT_SENSORS: tuple[PGSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=[
             "idle", "running", "complete", "stopped", "saucer_full", "lights_off",
-            "locked", "max_shots",
+            "locked", "max_shots", "wait_pump", "wait_tank", "cancelled",
         ],
         icon="mdi:water-sync",
         value_fn=lambda d: (d.get("flush") or {}).get("status") or "idle",
         attrs_fn=lambda c: {
             **{k: v for k, v in ((c.data or {}).get("flush") or {}).items() if k != "status"},
             "recipe": (c.data or {}).get("flush_recipe"),
+            "check": (c.data or {}).get("flush_check"),
         },
     ),
 )
@@ -1053,5 +1077,5 @@ class PrecisionGrowPotSensor(PrecisionGrowEntity, SensorEntity):
         return {
             k: pot.get(k)
             for k in ("name", "field_capacity", "dry_weight", "saturation_weight",
-                      "wilt_weight", "calibrated", "runoff_today_ml")
+                      "calibrated", "runoff_today_ml")
         }

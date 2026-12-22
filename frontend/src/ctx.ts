@@ -50,6 +50,16 @@ export function bandPos(v: number | null | undefined, band: [number, number] | n
   return "in";
 }
 
+/** Source sensors behind a derived value (keys of the setup flow). */
+const SOURCES: Record<string, string[]> = {
+  weight: ["sensor_weight"], dryback_pct: ["sensor_weight"], dryback_rate: ["sensor_weight"],
+  transpiration_rate: ["sensor_weight"],
+  temperature: ["sensor_temp"], humidity: ["sensor_humidity"],
+  vpd: ["sensor_temp", "sensor_humidity"], lvpd: ["sensor_temp", "sensor_humidity"],
+  co2: ["sensor_co2"], ppfd: ["sensor_ppfd"], ec: ["sensor_ec"], ph: ["sensor_ph"],
+  water_temp: ["sensor_water_temp"], reservoir_pct: ["sensor_reservoir"],
+};
+
 export class Ctx {
   constructor(
     public hass: HomeAssistant,
@@ -165,6 +175,7 @@ export class Ctx {
     try {
       await this.hass.callService("precision_grow", service, { entry_id: this.grow.entry_id, ...data });
       this.toast(this.t.saved);
+      this.reload();
       return true;
     } catch (err: any) {
       this.toast(`${this.t.save_failed}: ${err?.message ?? err}`);
@@ -172,6 +183,22 @@ export class Ctx {
     }
   }
 
+  /** A source sensor is mapped but sends nothing: no reason to look for it in the settings. */
+  silent(key: string): boolean {
+    return (SOURCES[key] ?? []).some((s) => {
+      const id = this.grow.sources?.[s];
+      if (!id) return false;
+      const st = this.hass.states[id]?.state;
+      return st === undefined || st === "unavailable" || st === "unknown";
+    });
+  }
+
+  /** Why a value is missing: sensor silent or not mapped. */
+  absent(key: string): Missing {
+    return { title: this.silent(key) ? this.t.ui.sensor_silent : this.t.ui.missing_sensor };
+  }
+
+  /** History of an entity; a gap (sensor away) is one point with the value NaN. */
   points(key: string, live = true): [number, number][] {
     const id = this.grow.entities[key];
     const raw = id ? this.history[id] : undefined;
@@ -180,6 +207,7 @@ export class Ctx {
     for (const p of raw) {
       const v = parseFloat(p.s);
       if (isFinite(v)) out.push([p.lu * 1000, v]);
+      else if (out.length && isFinite(out[out.length - 1][1])) out.push([p.lu * 1000, NaN]);
     }
     const cur = this.num(key);
     if (live && out.length && cur !== null) out.push([Date.now(), cur]);
@@ -189,6 +217,11 @@ export class Ctx {
   /** Re-render the panel (local view state such as the selected pot changed). */
   refresh(): void {
     (this.host as any).requestUpdate?.();
+  }
+
+  /** Fetch the grow again after a change (calibration, plant work). */
+  reload(): void {
+    (this.host as any).reload?.();
   }
 
   /** Open another panel tab (handled by the panel shell). */
@@ -220,7 +253,7 @@ export class Ctx {
       else if (o.key) this.moreInfo(o.key);
     };
     if (o.missing || (o.value == null && o.text == null)) {
-      const m = o.missing ?? { title: t.ui.missing_sensor };
+      const m = o.missing ?? this.absent(o.key ?? "");
       return html`<button class="reading missing" @click=${click}>
         <span class="rhead"><span class="rlabel">${o.label}</span></span>
         <span class="rmiss">${m.title}</span>
@@ -247,7 +280,8 @@ export class Ctx {
     } else if (o.band && sv != null) {
       const [b0, b1] = o.band;
       const w = Math.max(b1 - b0, Math.abs(b1) * 0.1, 0.1);
-      const lo = Math.min(b0 - w * 0.75, sv - w * 0.1);
+      // a band from 0 has nothing below it (dryback by day)
+      const lo = b0 === 0 && sv >= 0 ? 0 : Math.min(b0 - w * 0.75, sv - w * 0.1);
       const hi = Math.max(b1 + w * 0.75, sv + w * 0.1);
       const pct = (v: number) => ((v - lo) / (hi - lo)) * 100;
       scale = html`<span class="scale" aria-hidden="true">
@@ -286,10 +320,11 @@ export interface FieldOpts {
 }
 
 /** Call an entity service and toast the result. */
-async function entityCall(c: Ctx, domain: string, service: string, entityId: string, data: Record<string, unknown> = {}): Promise<boolean> {
+export async function entityCall(c: Ctx, domain: string, service: string, entityId: string, data: Record<string, unknown> = {}): Promise<boolean> {
   try {
     await c.hass.callService(domain, service, { entity_id: entityId, ...data });
     c.toast(c.t.saved);
+    c.reload();
     return true;
   } catch (err: any) {
     c.toast(`${c.t.save_failed}: ${err?.message ?? err}`);
@@ -345,7 +380,10 @@ export function timeField(c: Ctx, key: string, label: string, opts: FieldOpts = 
   return fieldWrap(label, html`<input type="time" .value=${st.state.slice(0, 5)} @change=${onChange}>`, opts.hint);
 }
 
-/** Press a button entity, optionally behind a two-step confirmation. */
+/**
+ * Press a button entity, optionally behind a two-step confirmation. Filled in the
+ * accent colour like the submit buttons; links to other tabs stay outlined.
+ */
 export function pressButton(c: Ctx, key: string, label: string, confirm?: string, disabled = false): Tpl {
   const id = c.grow.entities[key];
   if (!id) return nothing;
@@ -354,7 +392,7 @@ export function pressButton(c: Ctx, key: string, label: string, confirm?: string
     return html`<pg-confirm-button label=${label} confirm-label=${confirm} ?disabled=${disabled}
       @confirmed=${press}></pg-confirm-button>`;
   }
-  return html`<button class="action" ?disabled=${disabled} @click=${press}>${label}</button>`;
+  return html`<button class="action primary" ?disabled=${disabled} @click=${press}>${label}</button>`;
 }
 
 /** Select entity: choose an option, apply it behind a confirmation. */

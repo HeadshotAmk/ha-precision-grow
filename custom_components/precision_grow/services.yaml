@@ -111,8 +111,20 @@ log_tank_fill:
         text:
     volume_l:
       name: Volume
-      description: Tank volume after the refill (L).
-      required: true
+      description: Tank volume after the refill (L). Default: level sensor, else the tank size.
+      required: false
+      example: 10
+      selector:
+        number:
+          min: 0
+          max: 1000
+          step: 0.5
+          unit_of_measurement: L
+          mode: box
+    added_l:
+      name: Added
+      description: Litres filled in, 0 = only measured or pH corrected. Empty = complete fill.
+      required: false
       example: 10
       selector:
         number:
@@ -469,9 +481,23 @@ calculate_mix:
 start_flush:
   name: Start flush
   description: >-
-    Run flush shots (max shot size, about every 10 min, lights-on only) until
-    the runoff per pot reaches 25 % of the substrate volume or the saucer
-    limit. All pump safety gates stay active. Empty the saucers first.
+    Pause the irrigation until "Confirm pump position" tells that the pump
+    stands in the flush solution. Then run flush shots (max shot size, about every
+    10 min, lights-on only) until every pot got the set flush volume, and pause
+    again until the pump is confirmed back in the tank. Tank and saturation
+    locks are ignored, all other pump safety gates stay active.
+  fields:
+    entry_id:
+      name: Grow
+      required: false
+      selector:
+        text:
+
+confirm_flush:
+  name: Confirm pump position
+  description: >-
+    The pump stands in the flush solution (starts the flush shots) or is back in the
+    tank (normal irrigation goes on).
   fields:
     entry_id:
       name: Grow
@@ -481,7 +507,120 @@ start_flush:
 
 stop_flush:
   name: Stop flush
-  description: Stop a running flush.
+  description: >-
+    Stop a running flush (then confirm the pump back in the tank), or cancel it
+    before the first shot.
+  fields:
+    entry_id:
+      name: Grow
+      required: false
+      selector:
+        text:
+
+repot:
+  name: Repot
+  description: >-
+    Guided repotting. "start" pauses the irrigation, "size" stores the new pot
+    size, then calibrate_pot (empty), set_substrate (only the new substrate, the
+    old root ball is added) and calibrate_pot (full) per pot with a scale,
+    "finish" goes on (veg waits for the first 50 % dryback). "cancel" works
+    until the first new pot is weighed.
+  fields:
+    entry_id:
+      name: Grow
+      required: true
+      selector:
+        text:
+    action:
+      name: Action
+      required: true
+      selector:
+        select:
+          options:
+            - start
+            - size
+            - finish
+            - cancel
+    container_size_ml:
+      name: Pot size
+      description: New substrate volume per pot (mL), for "size".
+      required: false
+      selector:
+        number:
+          min: 100
+          max: 50000
+          step: 100
+          unit_of_measurement: mL
+          mode: box
+
+calibrate_pot:
+  name: Calibrate pot
+  description: >-
+    Store the current weight of one pot. "empty" = empty pot with saucer and
+    feet (starts a new pot), "full" = watered until runoff.
+  fields:
+    entry_id:
+      name: Grow
+      required: true
+      selector:
+        text:
+    pot:
+      name: Pot
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+    step:
+      name: Step
+      required: true
+      selector:
+        select:
+          options:
+            - empty
+            - full
+
+set_substrate:
+  name: Set substrate
+  description: Substrate of one pot as it comes out of the bag (moist is fine).
+  fields:
+    entry_id:
+      name: Grow
+      required: true
+      selector:
+        text:
+    pot:
+      name: Pot
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+    coco_g:
+      name: Coco
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 20000
+          unit_of_measurement: g
+          mode: box
+    perlite_g:
+      name: Perlite
+      required: false
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 20000
+          unit_of_measurement: g
+          mode: box
+
+reset_safety_limits:
+  name: Reset safety limits
+  description: Drop the limits set by hand and use the automatic values again.
   fields:
     entry_id:
       name: Grow

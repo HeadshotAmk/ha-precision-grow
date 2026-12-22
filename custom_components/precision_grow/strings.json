@@ -143,6 +143,9 @@
     }
   },
   "options": {
+    "abort": {
+      "no_plants_without_scale": "Every plant has a scale. Change the names under Pots or raise the number of plants under General."
+    },
     "error": {
       "duplicate_pot_sensor": "Each pot needs its own load cell.",
       "duplicate_pot_name": "Pot names must be unique."
@@ -192,7 +195,25 @@
           "devices": "Devices (heater, humidifier, exhaust …)",
           "power": "Power meters (costs)",
           "pots": "Pots and load cells",
+          "plants": "Name plants without a scale",
           "targets": "Edit phase targets"
+        }
+      },
+      "plants": {
+        "title": "Plants without a scale",
+        "description": "Names for runoff, grow log and tables. Empty = \"Plant 3\" and so on. Plants on a scale are named under \"Pots and load cells\".",
+        "data": {
+          "plant2_name": "Name of plant 2",
+          "plant3_name": "Name of plant 3",
+          "plant4_name": "Name of plant 4",
+          "plant5_name": "Name of plant 5",
+          "plant6_name": "Name of plant 6",
+          "plant7_name": "Name of plant 7",
+          "plant8_name": "Name of plant 8",
+          "plant9_name": "Name of plant 9",
+          "plant10_name": "Name of plant 10",
+          "plant11_name": "Name of plant 11",
+          "plant12_name": "Name of plant 12"
         }
       },
       "general": {
@@ -284,7 +305,7 @@
       "mix_target_ec": { "name": "Mix target EC" },
       "nutrient_stage": { "name": "Nutrient stage", "state": { "veg": "Veg", "bloom": "Bloom", "final_flush": "Final flush", "seedling": "Seedling (CalMag only)" } },
       "ec_per_ml_learned": { "name": "EC per mL/L (learned)" },
-      "flush_status": { "name": "Flush status", "state": { "idle": "Idle", "running": "Running", "complete": "Complete", "stopped": "Stopped", "saucer_full": "Saucer full", "lights_off": "Ended: lights off", "locked": "Ended: irrigation locked", "max_shots": "Ended: shot limit" } },
+      "flush_status": { "name": "Flush status", "state": { "idle": "Idle", "running": "Running", "complete": "Complete", "stopped": "Stopped", "saucer_full": "Saucer full", "lights_off": "Ended: lights off", "locked": "Ended: irrigation locked", "max_shots": "Ended: shot limit", "wait_pump": "Waiting: pump into the flush solution", "wait_tank": "Waiting: pump back into the tank", "cancelled": "Cancelled" } },
       "substrate_ec_estimate": { "name": "Substrate EC estimate" },
       "ec_ratio": { "name": "Runoff/feed EC ratio" },
       "ec_ratio_status": {
@@ -348,14 +369,14 @@
       "dryback_status": { "name": "Dryback status", "state": { "optimal": "Optimal", "high": "Too dry", "low": "Too wet", "day": "Day (judged at night)", "waiting": "Waiting for night value" } },
       "dryback_rate": { "name": "Dryback rate" },
       "transpiration_rate": { "name": "Transpiration rate" },
-      "plant_weight": { "name": "Plant weight (estimate)" },
+      "plant_weight": { "name": "Plant change since the pot was full" },
       "runoff_bucket": { "name": "Runoff bucket (estimate)" },
       "p_phase": { "name": "P phase", "state": { "P0": "P0 until first shot", "P1": "P1 ramp", "P2": "P2 hold", "P3": "P3 dryback" } },
       "shot_volume": { "name": "Shot volume" },
       "drain_last": { "name": "Drain last shot" },
       "drain_today_pct": { "name": "Drain today" },
       "steering_mode": { "name": "Steering mode", "state": { "vegetative": "Vegetative", "generative": "Generative", "mixed": "Vegetative EC, generative dryback" } },
-      "steering_status": { "name": "Steering status", "state": { "plant_work": "Plant work: paused", "backup": "Backup mode (no scale)", "pot_off": "Pot not on the scale", "shot_missing": "Shot does not arrive", "drain_blocked": "Check the drain", "peak_missed": "Pot not refilled", "ok": "OK", "wilting": "Wilting risk", "substrate_wet": "Substrate still wet", "first_dryback": "First dryback after transplant", "saturated": "Pot saturated", "needs_calibration": "Calibration needed", "inactive_phase": "Not active in this phase", "no_weight": "No weight sensor" } },
+      "steering_status": { "name": "Steering status", "state": { "repot": "Repotting: paused", "flush_pump": "Flush: move the pump", "plant_work": "Plant work: paused", "backup": "Backup mode (no scale)", "pot_off": "Pot not on the scale", "shot_missing": "Shot does not arrive", "drain_blocked": "Check the drain", "peak_missed": "Pot not refilled", "ok": "OK", "wilting": "Wilting risk", "substrate_wet": "Substrate still wet", "first_dryback": "First dryback after transplant", "saturated": "Pot saturated", "needs_calibration": "Calibration needed", "inactive_phase": "Not active in this phase", "no_weight": "No weight sensor" } },
       "dryback_target_min": { "name": "Dryback target min" },
       "dryback_target_max": { "name": "Dryback target max" },
       "p3_dryback": { "name": "Night dryback (P3)" },
@@ -390,6 +411,8 @@
       "pore_ec": { "name": "Pore EC" },
       "irrigation_today": { "name": "Irrigation today" },
       "energy_cost_eur": { "name": "Energy cost" },
+      "energy_today_kwh": { "name": "Energy today" },
+      "energy_today_cost_eur": { "name": "Energy cost today" },
       "daily_cost_eur": { "name": "Daily cost" },
       "cost_per_gram": { "name": "Cost per gram" }
     },
@@ -424,10 +447,9 @@
       "tap_water_ec": { "name": "Tap water EC" },
       "tap_hardness_dh": { "name": "Tap water hardness" },
       "final_flush_days": { "name": "Final flush days" },
-      "saucer_volume_ml": { "name": "Saucer volume" },
+      "flush_volume_ml": { "name": "Flush volume per pot" },
       "substrate_dry_g": { "name": "Substrate per pot, as bought" },
       "runoff_bucket_l": { "name": "Runoff bucket size" },
-      "wilt_weight_pot": { "name": "{pot} wilting weight (g)" },
       "runoff_pot_input": { "name": "Runoff pot (input)" },
       "photoperiod": { "name": "Photoperiod (veg)" },
       "flower_photoperiod": { "name": "Photoperiod (flower)" },
@@ -451,11 +473,11 @@
       "max_shots_per_day": { "name": "Max shots per day" },
       "max_daily_runtime": { "name": "Max daily pump runtime (min)" },
       "max_saturation": { "name": "Max pot saturation (%)" },
-      "dripper_flow": { "name": "Flow per pot (mL/min)" },
-      "wilt_weight": { "name": "Wilting weight (g)" }
+      "dripper_flow": { "name": "Flow per pot (mL/min)" }
     },
     "button": {
       "start_flush": { "name": "Start flush" },
+      "confirm_flush": { "name": "Confirm pump position" },
       "stop_flush": { "name": "Stop flush" },
       "transplanted": { "name": "Transplanted" },
       "advance_phase": { "name": "Advance phase" },
