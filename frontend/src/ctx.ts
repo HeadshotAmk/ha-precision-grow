@@ -384,12 +384,12 @@ export function timeField(c: Ctx, key: string, label: string, opts: FieldOpts = 
  * Press a button entity, optionally behind a two-step confirmation. Filled in the
  * accent colour like the submit buttons; links to other tabs stay outlined.
  */
-export function pressButton(c: Ctx, key: string, label: string, confirm?: string, disabled = false): Tpl {
+export function pressButton(c: Ctx, key: string, label: string, confirm?: string, disabled = false, warning = ""): Tpl {
   const id = c.grow.entities[key];
   if (!id) return nothing;
   const press = () => entityCall(c, "button", "press", id);
   if (confirm) {
-    return html`<pg-confirm-button label=${label} confirm-label=${confirm} ?disabled=${disabled}
+    return html`<pg-confirm-button label=${label} confirm-label=${confirm} .warning=${warning} ?disabled=${disabled}
       @confirmed=${press}></pg-confirm-button>`;
   }
   return html`<button class="action primary" ?disabled=${disabled} @click=${press}>${label}</button>`;

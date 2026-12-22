@@ -69,7 +69,7 @@ function flushCard(c: Ctx): Tpl {
     <div class="actions">
       ${running
         ? pressButton(c, "stop_flush", t.flush_stop)
-        : pressButton(c, "start_flush", t.flush_start, fill(t.flush_start_q, { ml: c.fmt("flush_volume_ml", 0) }))}
+        : pressButton(c, "start_flush", t.flush_start, fill(t.flush_start_q, { ml: c.fmt("flush_volume_ml", 0) }), false, t.flush_check)}
     </div>
     ${rec.target_ec != null ? html`
       <h3>${t.flush_recipe}</h3>
