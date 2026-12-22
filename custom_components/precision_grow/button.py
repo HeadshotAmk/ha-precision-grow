@@ -55,6 +55,7 @@ async def async_setup_entry(
             PostponeFlowerSwitchButton(coordinator),
             TransplantedButton(coordinator),
             StartFlushButton(coordinator),
+            ConfirmFlushButton(coordinator),
             StopFlushButton(coordinator),
         ]
     )
@@ -386,7 +387,7 @@ class TransplantedButton(PrecisionGrowEntity, ButtonEntity):
 
 
 class StartFlushButton(PrecisionGrowEntity, ButtonEntity):
-    """Start the flush programme (flush shots until 25 % runoff per pot)."""
+    """Start the flush programme (pauses until the pump stands in the flush solution)."""
 
     _attr_translation_key = "start_flush"
     _attr_icon = "mdi:water-sync"
@@ -402,8 +403,25 @@ class StartFlushButton(PrecisionGrowEntity, ButtonEntity):
             raise HomeAssistantError(str(err)) from err
 
 
+class ConfirmFlushButton(PrecisionGrowEntity, ButtonEntity):
+    """The pump was moved (into the flush solution, or back into the tank)."""
+
+    _attr_translation_key = "confirm_flush"
+    _attr_icon = "mdi:check-circle-outline"
+
+    def __init__(self, coordinator: PrecisionGrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_confirm_flush"
+
+    async def async_press(self) -> None:
+        try:
+            await self.coordinator.async_confirm_flush()
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+
+
 class StopFlushButton(PrecisionGrowEntity, ButtonEntity):
-    """Stop a running flush."""
+    """Stop a running flush, or cancel it before it starts."""
 
     _attr_translation_key = "stop_flush"
     _attr_icon = "mdi:stop-circle-outline"

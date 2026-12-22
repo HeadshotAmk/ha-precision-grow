@@ -305,7 +305,7 @@
       "mix_target_ec": { "name": "Mischung Ziel-EC" },
       "nutrient_stage": { "name": "Düngerstufe", "state": { "veg": "Wachstum", "bloom": "Blüte", "final_flush": "Endspülung", "seedling": "Sämling (nur CalMag)" } },
       "ec_per_ml_learned": { "name": "EC je mL/L (gelernt)" },
-      "flush_status": { "name": "Spülung Status", "state": { "idle": "Inaktiv", "running": "Läuft", "complete": "Fertig", "stopped": "Gestoppt", "saucer_full": "Untersetzer voll", "lights_off": "Beendet: Licht aus", "locked": "Beendet: Bewässerung gesperrt", "max_shots": "Beendet: Shot-Limit" } },
+      "flush_status": { "name": "Spülung Status", "state": { "idle": "Inaktiv", "running": "Läuft", "complete": "Fertig", "stopped": "Gestoppt", "saucer_full": "Untersetzer voll", "lights_off": "Beendet: Licht aus", "locked": "Beendet: Bewässerung gesperrt", "max_shots": "Beendet: Shot-Limit", "wait_pump": "Wartet: Pumpe in die Spül-Nährlösung", "wait_tank": "Wartet: Pumpe zurück in den Tank", "cancelled": "Abgebrochen" } },
       "substrate_ec_estimate": { "name": "Substrat-EC Schätzung" },
       "ec_ratio": { "name": "Verhältnis Abfluss-/Zulauf-EC" },
       "ec_ratio_status": {
@@ -376,7 +376,7 @@
       "drain_last": { "name": "Abfluss letzter Shot" },
       "drain_today_pct": { "name": "Abfluss heute (% der Shots)" },
       "steering_mode": { "name": "Steuerungsart", "state": { "vegetative": "Vegetativ", "generative": "Generativ", "mixed": "EC vegetativ, Dryback generativ" } },
-      "steering_status": { "name": "Steuerungsstatus", "state": { "plant_work": "Pflanzenarbeit: pausiert", "backup": "Notbetrieb (keine Waage)", "pot_off": "Topf nicht auf der Waage", "shot_missing": "Shot kommt nicht an", "drain_blocked": "Ablauf prüfen", "peak_missed": "Topf nicht voll", "ok": "OK", "wilting": "Welkegefahr", "substrate_wet": "Substrat noch nass", "first_dryback": "Erster Dryback nach Umtopfen", "saturated": "Topf gesättigt", "needs_calibration": "Kalibrierung nötig", "inactive_phase": "In dieser Phase inaktiv", "no_weight": "Kein Gewichtssensor" } },
+      "steering_status": { "name": "Steuerungsstatus", "state": { "flush_pump": "Spülen: Pumpe umstellen", "plant_work": "Pflanzenarbeit: pausiert", "backup": "Notbetrieb (keine Waage)", "pot_off": "Topf nicht auf der Waage", "shot_missing": "Shot kommt nicht an", "drain_blocked": "Ablauf prüfen", "peak_missed": "Topf nicht voll", "ok": "OK", "wilting": "Welkegefahr", "substrate_wet": "Substrat noch nass", "first_dryback": "Erster Dryback nach Umtopfen", "saturated": "Topf gesättigt", "needs_calibration": "Kalibrierung nötig", "inactive_phase": "In dieser Phase inaktiv", "no_weight": "Kein Gewichtssensor" } },
       "dryback_target_min": { "name": "Dryback-Ziel min" },
       "dryback_target_max": { "name": "Dryback-Ziel max" },
       "p3_dryback": { "name": "Nacht-Dryback (P3)" },
@@ -479,6 +479,7 @@
     },
     "button": {
       "start_flush": { "name": "Spülung starten" },
+      "confirm_flush": { "name": "Pumpe umgestellt" },
       "stop_flush": { "name": "Spülung stoppen" },
       "transplanted": { "name": "Umgetopft" },
       "advance_phase": { "name": "Nächste Phase" },

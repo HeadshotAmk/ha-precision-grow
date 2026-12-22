@@ -305,7 +305,7 @@
       "mix_target_ec": { "name": "Mix target EC" },
       "nutrient_stage": { "name": "Nutrient stage", "state": { "veg": "Veg", "bloom": "Bloom", "final_flush": "Final flush", "seedling": "Seedling (CalMag only)" } },
       "ec_per_ml_learned": { "name": "EC per mL/L (learned)" },
-      "flush_status": { "name": "Flush status", "state": { "idle": "Idle", "running": "Running", "complete": "Complete", "stopped": "Stopped", "saucer_full": "Saucer full", "lights_off": "Ended: lights off", "locked": "Ended: irrigation locked", "max_shots": "Ended: shot limit" } },
+      "flush_status": { "name": "Flush status", "state": { "idle": "Idle", "running": "Running", "complete": "Complete", "stopped": "Stopped", "saucer_full": "Saucer full", "lights_off": "Ended: lights off", "locked": "Ended: irrigation locked", "max_shots": "Ended: shot limit", "wait_pump": "Waiting: pump into the flush solution", "wait_tank": "Waiting: pump back into the tank", "cancelled": "Cancelled" } },
       "substrate_ec_estimate": { "name": "Substrate EC estimate" },
       "ec_ratio": { "name": "Runoff/feed EC ratio" },
       "ec_ratio_status": {
@@ -376,7 +376,7 @@
       "drain_last": { "name": "Drain last shot" },
       "drain_today_pct": { "name": "Drain today" },
       "steering_mode": { "name": "Steering mode", "state": { "vegetative": "Vegetative", "generative": "Generative", "mixed": "Vegetative EC, generative dryback" } },
-      "steering_status": { "name": "Steering status", "state": { "plant_work": "Plant work: paused", "backup": "Backup mode (no scale)", "pot_off": "Pot not on the scale", "shot_missing": "Shot does not arrive", "drain_blocked": "Check the drain", "peak_missed": "Pot not refilled", "ok": "OK", "wilting": "Wilting risk", "substrate_wet": "Substrate still wet", "first_dryback": "First dryback after transplant", "saturated": "Pot saturated", "needs_calibration": "Calibration needed", "inactive_phase": "Not active in this phase", "no_weight": "No weight sensor" } },
+      "steering_status": { "name": "Steering status", "state": { "flush_pump": "Flush: move the pump", "plant_work": "Plant work: paused", "backup": "Backup mode (no scale)", "pot_off": "Pot not on the scale", "shot_missing": "Shot does not arrive", "drain_blocked": "Check the drain", "peak_missed": "Pot not refilled", "ok": "OK", "wilting": "Wilting risk", "substrate_wet": "Substrate still wet", "first_dryback": "First dryback after transplant", "saturated": "Pot saturated", "needs_calibration": "Calibration needed", "inactive_phase": "Not active in this phase", "no_weight": "No weight sensor" } },
       "dryback_target_min": { "name": "Dryback target min" },
       "dryback_target_max": { "name": "Dryback target max" },
       "p3_dryback": { "name": "Night dryback (P3)" },
@@ -479,6 +479,7 @@
     },
     "button": {
       "start_flush": { "name": "Start flush" },
+      "confirm_flush": { "name": "Confirm pump position" },
       "stop_flush": { "name": "Stop flush" },
       "transplanted": { "name": "Transplanted" },
       "advance_phase": { "name": "Advance phase" },

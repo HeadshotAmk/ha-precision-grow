@@ -33,6 +33,7 @@ SERVICE_MUTE_ALERTS = "mute_alerts"
 SERVICE_CALCULATE_MIX = "calculate_mix"
 SERVICE_START_FLUSH = "start_flush"
 SERVICE_STOP_FLUSH = "stop_flush"
+SERVICE_CONFIRM_FLUSH = "confirm_flush"
 SERVICE_CALIBRATE_POT = "calibrate_pot"
 SERVICE_SET_SUBSTRATE = "set_substrate"
 SERVICE_RESET_SAFETY = "reset_safety_limits"
@@ -283,6 +284,13 @@ async def async_setup_services(hass: HomeAssistant) -> None:
             except ValueError as err:
                 raise ServiceValidationError(str(err)) from err
 
+    async def _confirm_flush(call: ServiceCall) -> None:
+        for c in _coordinators(hass, call.data.get(ATTR_ENTRY_ID)):
+            try:
+                await c.async_confirm_flush()
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
     async def _stop_flush(call: ServiceCall) -> None:
         for c in _coordinators(hass, call.data.get(ATTR_ENTRY_ID)):
             await c.async_stop_flush()
@@ -317,6 +325,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         supports_response=SupportsResponse.ONLY,
     )
     hass.services.async_register(DOMAIN, SERVICE_START_FLUSH, _start_flush, _EXPORT_SCHEMA)
+    hass.services.async_register(DOMAIN, SERVICE_CONFIRM_FLUSH, _confirm_flush, _EXPORT_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_STOP_FLUSH, _stop_flush, _EXPORT_SCHEMA)
     hass.services.async_register(DOMAIN, SERVICE_LOG_RUNOFF, _log_runoff, _RUNOFF_SCHEMA)
     hass.services.async_register(

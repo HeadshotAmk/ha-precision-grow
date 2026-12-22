@@ -41,6 +41,12 @@ function refillMix(c: Ctx): string | undefined {
   });
 }
 
+/** The flush waits for the pump: into the flush solution, or back into the tank. */
+export function flushWaiting(c: Ctx): string | null {
+  const s = c.state("flush_status")?.state;
+  return s === "wait_pump" || s === "wait_tank" ? s : null;
+}
+
 /** Plant work runs: the header shows it in red and carries the "done" button. */
 export function workActive(c: Ctx): boolean {
   return !!c.grow.work || c.state("steering_status")?.state === "plant_work";
@@ -58,7 +64,7 @@ export function todos(c: Ctx): Todo[] {
   }
   const reasons = (c.state("irrigation_locked")?.attributes.reasons ?? []) as string[];
   // pauses are no lock: a pot taken out has its own entry, plant work the red header
-  const locks = reasons.filter((r) => r !== "pot_off" && r !== "plant_work");
+  const locks = reasons.filter((r) => r !== "pot_off" && r !== "plant_work" && r !== "flush_pump");
   if (on(c, "irrigation_locked") && (locks.length || !reasons.length)) {
     out.push({ severity: "critical", title: u.locked, covers: ["irrigation_locked"],
       why: locks.map((r) => t.lock_reasons[r] ?? r).join(", "),
@@ -75,7 +81,7 @@ export function todos(c: Ctx): Todo[] {
     out.push({ severity: "warning", title: u.todo_calibrate, why: u.todo_calibrate_why,
       covers: ["steering_needs_calibration"], action: goButton(c, "settings", u.go_settings) });
   }
-  if (on(c, "flush_recommended")) {
+  if (on(c, "flush_recommended") && !flushWaiting(c) && c.state("flush_status")?.state !== "running") {
     const reason = c.state("flush_recommended")?.attributes.reason;
     out.push({ severity: "warning", title: u.todo_flush, why: t.flush_reasons[reason] ?? reason,
       action: goButton(c, "nutrients", u.go_flush) });
@@ -123,7 +129,7 @@ export function todos(c: Ctx): Todo[] {
       action: html`<button class="action" @click=${() => c.goTab("log")}>${u.details}</button>` });
   }
 
-  const covered = new Set([...out.flatMap((o) => o.covers ?? []), "plant_work"]);
+  const covered = new Set([...out.flatMap((o) => o.covers ?? []), "plant_work", "flush_wait_pump", "flush_wait_tank"]);
   const alerts = (c.state("alert_level")?.attributes.items ?? []) as Alert[];
   for (const a of alerts) {
     if (a.key && covered.has(a.key)) continue;

@@ -469,9 +469,23 @@ calculate_mix:
 start_flush:
   name: Start flush
   description: >-
-    Run flush shots (max shot size, about every 10 min, lights-on only) until
-    every pot got the set flush volume (number "Flush volume per pot"). All
-    pump safety gates stay active. Empty saucers or bucket first.
+    Pause the irrigation until "Confirm pump position" tells that the pump
+    stands in the flush solution. Then run flush shots (max shot size, about every
+    10 min, lights-on only) until every pot got the set flush volume, and pause
+    again until the pump is confirmed back in the tank. Tank and saturation
+    locks are ignored, all other pump safety gates stay active.
+  fields:
+    entry_id:
+      name: Grow
+      required: false
+      selector:
+        text:
+
+confirm_flush:
+  name: Confirm pump position
+  description: >-
+    The pump stands in the flush solution (starts the flush shots) or is back in the
+    tank (normal irrigation goes on).
   fields:
     entry_id:
       name: Grow
@@ -481,7 +495,9 @@ start_flush:
 
 stop_flush:
   name: Stop flush
-  description: Stop a running flush.
+  description: >-
+    Stop a running flush (then confirm the pump back in the tank), or cancel it
+    before the first shot.
   fields:
     entry_id:
       name: Grow

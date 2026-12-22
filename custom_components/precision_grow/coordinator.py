@@ -22,6 +22,7 @@ from typing import Any
 
 from homeassistant.components.persistent_notification import (
     async_create as pn_async_create,
+    async_dismiss as pn_async_dismiss,
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, State, callback
@@ -205,7 +206,15 @@ SAFETY_LIMITS = (
 BACKUP_FACTOR = 0.7        # own: backup mode gives 70 % of yesterday's water
 BUCKET_WARN_PCT = 75.0     # own: warn when the estimated runoff bucket is 75 % full
 POT_OFF_WARN_MIN = 60.0  # own: a pot off its scale for an hour was probably forgotten
-FLUSH_EXEMPT_LOCKS = ("pot_saturated", "substrate_saturated")
+# A flush saturates the pot on purpose, and the pump stands in the flush solution
+# instead of the tank: neither the pot nor the tank locks apply.
+FLUSH_EXEMPT_LOCKS = (
+    "pot_saturated", "substrate_saturated",
+    "reservoir_critical", "reservoir_empty", "reservoir_sensor_unavailable",
+)
+FLUSH_WAITING = ("wait_pump", "wait_tank")  # paused until the user moved the pump
+FLUSH_REMIND_MIN = 30        # own: push again while the pump has to be moved
+FLUSH_RESERVE_L = 1.0        # own: stays in the container so the pump does not run dry
 # Climate automation: device slot -> climate.py device name
 CLIMATE_DEVICE_SLOTS = (
     (climate.HEATER, CONF_DEVICE_HEATER),
@@ -925,8 +934,11 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # A pot was taken off its scale: nobody waters an empty spot
         if data.get("pause") == "plant_work":
             reasons.append("plant_work")
-        elif data.get("pause"):
+        elif data.get("pause") == "pot_off":
             reasons.append("pot_off")
+        # The pump is on its way between the tank and the flush solution
+        if self.flush_waiting():
+            reasons.append("flush_pump")
         if data.get("bucket_full"):
             reasons.append("bucket_full")
         # Anti-drown via substrate VWC (interpreted as absolute VWC %)
@@ -1729,7 +1741,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             reason_list = list(data.get("irrigation_lock_reasons") or [])
             reasons = ", ".join(reason_list)
             severity = "info" if reason_list == ["kill_switch"] else "warning"
-            if not set(reason_list) <= {"pot_off", "plant_work"}:  # own alerts
+            if not set(reason_list) <= {"pot_off", "plant_work", "flush_pump"}:  # own alerts
                 add(
                     severity,
                     "irrigation",
@@ -1780,6 +1792,11 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             add("warning" if minutes >= POT_OFF_WARN_MIN else "info", "steering",
                 f"Irrigation paused: {', '.join(off)} not on the scale", "pot_off",
                 {"pot": ", ".join(off)})
+        waiting = self.flush_waiting()
+        if waiting:  # stays "info": the reminders push on their own
+            add("info", "irrigation", "Irrigation paused: " + (
+                "put the pump into the flush solution" if waiting == "wait_pump"
+                else "put the pump back into the tank"), f"flush_{waiting}")
         lost = [
             n for i, (n, raw) in enumerate(zip(self.pot_names(), self._raw_weights()))
             if raw is None
@@ -2872,9 +2889,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["flush_recipe"]["recommended_ml"] = self._flush_recommended_ml(data)
 
     def _flush_volume_l(self) -> float:
-        """Litres the set flush volume needs for all plants."""
+        """Litres to mix: the set flush volume for all plants plus the reserve."""
         plants = max(1, int(self._opt(CONF_PLANT_COUNT, DEFAULT_PLANT_COUNT) or 1))
-        return math.ceil(plants * self.flush_volume_ml() / 100.0) / 10.0
+        return math.ceil(plants * self.flush_volume_ml() / 100.0) / 10.0 + FLUSH_RESERVE_L
 
     def _flush_recommended_ml(self, data: dict[str, Any]) -> int:
         """Volume per pot that refills it and reaches the runoff target, in steps of 50 mL."""
@@ -2887,10 +2904,16 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self.state.setdefault("flush", {"active": False, "status": "idle"})
 
     def flush_active(self) -> bool:
+        """The flush shots run (not while the pump is being moved)."""
         return bool(self._flush_state().get("active"))
 
-    async def async_start_flush(self) -> None:
-        """Start the flush programme (lights-on only, needs pump and load cell)."""
+    def flush_waiting(self) -> str | None:
+        """``wait_pump`` / ``wait_tank`` while the pump has to be moved by hand."""
+        status = self._flush_state().get("status")
+        return status if status in FLUSH_WAITING else None
+
+    def _flush_check(self) -> None:
+        """Raise ValueError when a flush cannot run now."""
         if not self.entry.data.get(CONF_DEVICE_PUMP):
             raise ValueError("No pump mapped")
         if not self.entry.data.get(CONF_SENSOR_WEIGHT):
@@ -2901,9 +2924,117 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             raise ValueError("Flush only during lights-on")
         if self.flush_volume_ml() <= 0:
             raise ValueError("Set the flush volume per pot first")
-        if (self.data or {}).get("irrigation_locked"):
-            raise ValueError("Irrigation is locked: " + ", ".join(
-                (self.data or {}).get("irrigation_lock_reasons") or []))
+        locks = [
+            r for r in (self.data or {}).get("irrigation_lock_reasons") or []
+            if r not in FLUSH_EXEMPT_LOCKS and r != "flush_pump"
+        ]
+        if locks:
+            raise ValueError("Irrigation is locked: " + ", ".join(locks))
+
+    async def async_start_flush(self) -> None:
+        """Step 1: pause the irrigation until the pump stands in the flush solution."""
+        if self.flush_active() or self.flush_waiting():
+            raise ValueError("A flush is already in progress")
+        self._flush_check()
+        self.state["flush"] = {"active": False, "started_at": None, "shots": 0}
+        self._flush_wait("wait_pump")
+        await self._async_pump_off()
+        await self.async_save_state()
+        await self.async_request_refresh()
+
+    def _flush_wait(self, status: str) -> None:
+        """Pause until the user confirms the new place of the pump."""
+        now = dt_util.utcnow().isoformat()
+        self._flush_state().update(
+            active=False, status=status, waiting_since=now, reminded_at=now
+        )
+        self._pending_shot = None
+        self._sync_flush_lock()
+
+    def _sync_flush_lock(self) -> None:
+        """Apply the new step at once: the pump guard reads the last update."""
+        if not self.data:
+            return
+        reasons = [
+            r for r in self.data.get("irrigation_lock_reasons") or [] if r != "flush_pump"
+        ]
+        if self.flush_waiting():
+            reasons.append("flush_pump")
+        blocking = [
+            r for r in reasons if not (self.flush_active() and r in FLUSH_EXEMPT_LOCKS)
+        ]
+        self.data["irrigation_lock_reasons"] = reasons
+        self.data["irrigation_locked"] = bool(blocking)
+
+    async def async_confirm_flush(self) -> None:
+        """The pump was moved: run the flush, or go back to the normal plan."""
+        waiting = self.flush_waiting()
+        if waiting == "wait_pump":
+            self._flush_check()
+            self._flush_begin()
+        elif waiting == "wait_tank":
+            self._flush_finish(self._flush_state().get("result") or "complete")
+        else:
+            return
+        pn_async_dismiss(self.hass, self._flush_note_id())
+        self._sync_flush_lock()
+        await self.async_save_state()
+        await self.async_request_refresh()
+
+    def _flush_note_id(self) -> str:
+        return f"pg_flush_{self.entry.entry_id}"
+
+    def _flush_finish(self, status: str) -> None:
+        """The pump is back in the tank: normal irrigation from the flushed pot on."""
+        self._flush_state().update(active=False, status=status, waiting_since=None)
+        if self._flush_state().get("shots"):
+            self._flush_refilled()
+        self._after_pause()
+
+    def _flush_refilled(self) -> None:
+        """A pot P1 left too dry is full now: P2 holds the new weight, up to FC."""
+        for i in range(self.pot_count()):
+            ps, fc = self._pot_state(i), self._pot_cal(i)[0]
+            target, peak = ps.get("w_peak_target"), ps.get("w_peak")
+            if target is not None and peak is not None and fc is not None:
+                ps["w_peak_target"] = max(target, min(peak, float(fc)))
+        day = self._day_state()
+        pots = self._pots()
+        if day.peak_missed_ml and pots:
+            day.peak_missed_ml = steering.peak_missed_ml(
+                steering.summarize_pots(pots, self.pot_ml()), day.p1_shots, self.pot_ml()
+            )
+            self._set_day_state(day)
+
+    def _flush_remind(self) -> None:
+        """Push every 30 minutes while the irrigation waits for the pump."""
+        waiting = self.flush_waiting()
+        if not waiting:
+            return
+        fl = self._flush_state()
+        last = steering._ts(fl.get("reminded_at"))
+        now = dt_util.utcnow()
+        if last is not None and now - last < timedelta(minutes=FLUSH_REMIND_MIN):
+            return
+        fl["reminded_at"] = now.isoformat()
+        self._flush_notify(waiting)
+
+    def _flush_notify(self, waiting: str) -> None:
+        if waiting == "wait_tank":
+            title = "put the pump back into the tank"
+            text = "The flush is over. Put the pump back into the tank and confirm it in the panel."
+        else:
+            title = "flush waits for the pump"
+            text = "Put the pump into the flush solution and confirm it in the panel, or cancel the flush."
+        self._notify(
+            f"{text} The plants get no water until then.",
+            title=f"{self.entry.title}: {title}",
+            notification_id=self._flush_note_id(),
+        )
+
+    def _flush_begin(self) -> None:
+        """Step 2: the pump stands in the flush solution, the shots start."""
+        now = dt_util.now()
         recipe = (self.data or {}).get("flush_recipe") or {}
         self.state["flush"] = {
             "active": True,
@@ -2922,15 +3053,24 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "flush", f"Flush started ({target_ml} mL per pot)",
             "flush_begun", {"ml": target_ml},
         )
-        await self.async_save_state()
-        await self.async_request_refresh()
 
     async def async_stop_flush(self, status: str = "stopped") -> None:
-        """End the flush (user stop or an end condition) and log it."""
+        """End the flush (user stop or an end condition), log it and wait for the pump.
+
+        Before the first shot this cancels the flush: the pump is still in the tank.
+        """
         fl = self._flush_state()
+        if self.flush_waiting() == "wait_pump":
+            self._flush_finish("cancelled")
+            pn_async_dismiss(self.hass, self._flush_note_id())
+            self._sync_flush_lock()
+            await self.async_save_state()
+            await self.async_request_refresh()
+            return
         if not fl.get("active"):
             return
-        fl.update(active=False, status=status, ended_at=dt_util.now().isoformat())
+        fl.update(result=status, ended_at=dt_util.now().isoformat())
+        self._flush_wait("wait_tank")
         if self._pending_shot and self._pending_shot.get("kind") == "flush":
             self._pending_shot = None
         if self._auto_shot is not None and self._auto_shot.get("kind") == "flush":
@@ -2947,6 +3087,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "flush_ended",
             {"status": status, "shots": int(fl.get("shots", 0)), "ml": runoff},
         )
+        self._flush_notify("wait_tank")
         await self.async_save_state()
         await self.async_request_refresh()
 
@@ -3440,6 +3581,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         # --- Flush programme (replaces the normal plan while active) ---
         await self._async_flush_step(data)
+        self._flush_remind()
         data["flush"] = dict(self._flush_state())
 
         # --- Phase automation pushes (phase change, 12/12, harvest) ---
@@ -3790,6 +3932,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return "pot_off", waiting
         if self.state.pop("pause_seen", None):
             self._after_pause()
+        if self.flush_waiting():
+            return "flush_pump", []
         return None, []
 
     async def async_calibrate_dry_weight(self) -> None:

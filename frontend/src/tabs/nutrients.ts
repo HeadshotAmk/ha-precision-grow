@@ -5,13 +5,14 @@ import { numberField, pressButton, type Ctx, type Status, type Tpl } from "../ct
 import { fill } from "../i18n";
 import { chartRange } from "./common";
 import { SERIES } from "./charts";
+import { flushWaiting } from "./todo";
 import { itemText, type MixResult } from "./mix-calculator";
 import "./mix-calculator";
 
 export const NUTRIENTS_HISTORY: Record<string, number> = { ec: 24 * 7, ph: 24 * 7 };
 
 const FLUSH_STATUS: Record<string, Status> = {
-  running: "warning", complete: "optimal", saucer_full: "warning", locked: "critical",
+  running: "warning", wait_pump: "warning", wait_tank: "warning", complete: "optimal", saucer_full: "warning", locked: "critical",
   lights_off: "warning", max_shots: "warning",
 };
 
@@ -51,6 +52,7 @@ function flushCard(c: Ctx): Tpl {
   if (!st) return nothing;
   const a = st.attributes;
   const running = !!a.active;
+  const waiting = flushWaiting(c);
   const rec = a.recipe ?? {};
   const recommended = c.state("flush_recommended")?.state === "on";
   const reason = c.state("flush_recommended")?.attributes.reason;
@@ -64,13 +66,11 @@ function flushCard(c: Ctx): Tpl {
         <span class="tval small">${runoff.map((v) => c.number(v ?? 0, 0)).join(" / ")} mL</span>
         <span class="tsub">${fill(t.flush_applied, { ml: c.number(a.applied_ml ?? 0, 0), of: c.number(a.target_ml ?? 0, 0) })} · ${a.shots ?? 0} ${t.flush_shots}</span></div>` : nothing}
     </div>
-    ${running ? nothing : html`<div class="fields">${numberField(c, "flush_volume_ml", t.flush_volume, {
+    ${running || waiting ? nothing : html`<div class="fields">${numberField(c, "flush_volume_ml", t.flush_volume, {
       hint: rec.recommended_ml ? fill(t.flush_volume_hint, { ml: c.number(rec.recommended_ml, 0), p: rec.runoff_target_pct }) : undefined })}</div>`}
-    <div class="actions">
-      ${running
-        ? pressButton(c, "stop_flush", t.flush_stop)
-        : pressButton(c, "start_flush", t.flush_start, fill(t.flush_start_q, { ml: c.fmt("flush_volume_ml", 0) }), false, t.flush_check)}
-    </div>
+    ${waiting ? nothing : html`<div class="actions">
+      ${running ? pressButton(c, "stop_flush", t.flush_stop) : pressButton(c, "start_flush", t.flush_start)}
+    </div>`}
     ${rec.target_ec != null ? html`
       <h3>${t.flush_recipe}</h3>
       <div class="kv">

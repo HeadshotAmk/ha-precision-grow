@@ -4,7 +4,7 @@
 import { LitElement, css, html, nothing, type TemplateResult } from "lit";
 import "./chart";
 import "./plot";
-import { Ctx, pressButton, type Tpl } from "./ctx";
+import { Ctx, entityCall, pressButton, type Tpl } from "./ctx";
 import { fill, strings, type Strings } from "./i18n";
 import { dayPhases } from "./tabs/charts";
 import { CLIMATE_HISTORY, climateTab } from "./tabs/climate";
@@ -15,7 +15,7 @@ import { OVERVIEW_HISTORY, overviewTab } from "./tabs/overview";
 import { REPORTS_HISTORY, reportsTab } from "./tabs/reports";
 import { ROOTZONE_HISTORY, rootzoneTab } from "./tabs/rootzone";
 import { settingsTab } from "./tabs/settings";
-import { workActive } from "./tabs/todo";
+import { flushWaiting, workActive } from "./tabs/todo";
 import type { Grow, History, HomeAssistant } from "./types";
 
 const REFRESH_MS = 5 * 60 * 1000;
@@ -235,6 +235,7 @@ class PrecisionGrowPanel extends LitElement {
     const t = this._t;
     const u = t.ui;
     const g = c.grow;
+    if (flushWaiting(c)) return html`${this._flushBanner(c)}${workActive(c) ? this._workBanner(c) : nothing}`;
     if (workActive(c)) return this._workBanner(c);
     const week = c.num("week_in_phase");
     const day = c.num("day_in_phase");
@@ -284,6 +285,34 @@ class PrecisionGrowPanel extends LitElement {
           <span>${waiting ? (off.length ? fill(u.work_wait_pots, { pots: off.join(", ") }) : u.work_wait) : u.work_end_hint}</span>
         </div>
         ${pressButton(c, "work_done", u.work_finish, undefined, waiting)}
+      </div>
+    </section>`;
+  }
+
+  /** The pump has to be moved: irrigation waits on every tab until it is confirmed. */
+  private _flushBanner(c: Ctx): Tpl {
+    const t = this._t;
+    const back = flushWaiting(c) === "wait_tank";
+    const a = c.state("flush_status")?.attributes ?? {};
+    const mix = a.recipe?.mix;
+    const n = c.grow.runoff_slots?.length ?? 1;
+    const cancel = c.grow.entities.stop_flush;
+    return html`<section class="status work wide" role="status">
+      <div class="srow">
+        <div class="wtext">
+          <span class="pname">${back ? t.flush_back_title : t.flush_move_title}</span>
+          ${back ? html`<span>${t.flush_states[a.result] ?? ""}</span>`
+            : html`${mix ? html`<span>${t.flush_need}: ${fill(t.flush_need_value, { l: c.number(mix.volume_l, 1), n })}</span>` : nothing}
+              <span>${t.flush_check}</span>`}
+          <span>${t.flush_paused}</span>
+        </div>
+        <div class="wbtns">
+          ${pressButton(c, "confirm_flush", back ? t.flush_back_done : t.flush_move_done)}
+          ${!back && cancel ? html`<button class="action" @click=${() => entityCall(c, "button", "press", cancel)}>${t.flush_cancel}</button>` : nothing}
+          ${c.num("runoff_bucket") !== null && c.grow.entities.bucket_emptied
+            ? html`<button class="action" @click=${() => entityCall(c, "button", "press", c.grow.entities.bucket_emptied)}>${t.ui.bucket_emptied}</button>` : nothing}
+        </div>
+        ${!back ? html`<span class="wnote">${t.flush_cancel_hint}</span>` : nothing}
       </div>
     </section>`;
   }
@@ -628,6 +657,10 @@ class PrecisionGrowPanel extends LitElement {
     .status.work .pname { background: none; color: inherit; padding: 0; }
     .status.work button.action.primary, .status.work button.action.primary:hover:not(:disabled) {
       background: #fff; color: #8f1d12; min-height: 52px; padding: 10px 32px; font-size: 17px; }
+    .status.work .wbtns { display: flex; flex-wrap: wrap; gap: 8px; }
+    .status.work .wnote { flex: 1 1 100%; font-size: 13px; }
+    .status.work button.action:not(.primary), .status.work button.action:not(.primary):hover {
+      background: transparent; color: #fff; border-color: #fff; min-height: 52px; }
     .steps { list-style: none; counter-reset: step; margin: 12px 0 0; padding: 0; display: grid; gap: 16px; }
     .steps li { counter-increment: step; display: grid; grid-template-columns: 28px 1fr; gap: 4px 10px; }
     .steps li::before { content: counter(step); width: 24px; height: 24px; border-radius: 50%; box-sizing: border-box;

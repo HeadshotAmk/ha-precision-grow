@@ -243,12 +243,16 @@ the **tap hardness** in °dH (0 = unknown). Everything else is automatic:
   doses for the refill volume (tank volume minus reservoir level, else the full tank).
 - Mixing order: CalMag → Micro → Bloom → stir → measure EC → pH last (5.8–6.2) → EC again.
 - **Flush:** recommended when the runoff EC is 1.5 mS/cm or more above the feed or the runoff
-  pH is outside 5.3–6.8 on two logs. *Start flush* (lights-on only, load cell needed) runs
-  shots of the maximum size about every 10 min until each pot got the set *flush volume
-  per pot*. The panel recommends a volume: refill plus 25 % of the substrate as runoff (750 mL
+  pH is outside 5.3–6.8 on two logs. *Start flush* (lights-on only, load cell needed)
+  pauses the irrigation first. Put the pump into a separate container with the flush solution
+  and confirm it: now shots of the maximum size run about every 10 min until each pot got the
+  set *flush volume per pot*. Then the irrigation pauses again until you confirm that the pump
+  is back in the tank; a push reminds you every 30 min. *Cancel* works before the first shot. The panel recommends a volume: refill plus 25 % of the substrate as runoff (750 mL
   at 3 L). Empty saucers or bucket first.
   Mix the flush solution shown in the panel (feed EC − 0.5, CalMag stays in, pH 6.0–6.5).
-  All pump safety gates stay active; only the anti-drown (saturation) lock is ignored.
+  The amount includes 1 L reserve, no sensor watches that container.
+  All pump safety gates stay active; only the saturation lock and the tank locks (the pump is
+  not in the tank) are ignored.
 
 ## 13. Phases and transplant
 

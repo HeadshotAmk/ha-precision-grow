@@ -405,7 +405,7 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=[
             "ok", "wilting", "substrate_wet", "first_dryback", "saturated",
-            "needs_calibration", "inactive_phase", "no_weight", "peak_missed", "pot_off", "plant_work", "backup",
+            "needs_calibration", "inactive_phase", "no_weight", "peak_missed", "pot_off", "plant_work", "flush_pump", "backup",
             "shot_missing", "drain_blocked",
         ],
         icon="mdi:sprout-outline",
@@ -943,7 +943,7 @@ NUTRIENT_SENSORS: tuple[PGSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=[
             "idle", "running", "complete", "stopped", "saucer_full", "lights_off",
-            "locked", "max_shots",
+            "locked", "max_shots", "wait_pump", "wait_tank", "cancelled",
         ],
         icon="mdi:water-sync",
         value_fn=lambda d: (d.get("flush") or {}).get("status") or "idle",

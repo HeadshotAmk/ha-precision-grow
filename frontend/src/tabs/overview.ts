@@ -82,7 +82,8 @@ export function drybackReading(c: Ctx): Tpl {
     neutral: !judged,
     word: judged ? undefined : u.p_short[phase ?? ""] ?? (night ? u.dryback_night : u.dryback_day),
     status: steer === "wilting" ? "critical" : undefined,
-    missing: steer === "pot_off" || steer === "plant_work" ? { title: steer === "pot_off" ? u.pot_off : u.work_active }
+    missing: steer === "pot_off" || steer === "plant_work" || steer === "flush_pump"
+      ? { title: steer === "pot_off" ? u.pot_off : steer === "flush_pump" ? c.t.flush_paused : u.work_active }
       : c.silent("weight") ? c.absent("weight") : uncalibrated(c) || c.num("dryback_pct") === null
       ? { title: u.missing_calibration, hint: u.missing_calibration_hint, tab: "settings" } : null,
   });
