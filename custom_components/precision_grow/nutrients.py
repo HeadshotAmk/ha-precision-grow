@@ -76,6 +76,7 @@ HARD_WATER_CA_MG_L = 70.0       # TA (dealer info): Micro Hard Water above ~70 m
 # --------------------------------------------------------------------------- #
 FEED_EC_STEP = 0.2              # same as rootzone.FEED_EC_STEP (test keeps them equal)
 CONFIRM_LOGS = 2                # plan: feed EC change only over 2 consecutive runoff logs
+FLUSH_CHECK_DAYS = 3            # own: stop asking for the runoff after a flush
 FLUSH_EC_DROP = 0.5             # CCI: flush solution = feed EC - 0.5
 FLUSH_PH_BAND = (6.0, 6.5)      # own: slightly higher flush pH (coco), within TA 5.5-6.5
 FLUSH_RUNOFF_PCT = 25.0         # CCI: 20-30 % runoff of the substrate volume
@@ -549,6 +550,84 @@ def ec_far_high(session: dict[str, Any], band: Any, offset_flush: float | None) 
         return feed is not None and ratio >= round(1.0 + offset_flush / feed, 2)
     limits = _band_at(band, feed)
     return limits is not None and ratio > limits[1] + FLUSH_RATIO_MARGIN
+
+
+def logs_after_flush(
+    logs: list[dict[str, Any]], check: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """Runoff logs that count for the steering.
+
+    After a flush the old logs describe a root zone that no longer exists, and the
+    runoff of the same day is still flush solution: start at the next lights-on.
+    """
+    start = _ts((check or {}).get("next_from"))
+    if start is None:
+        return logs
+    return [e for e in logs if (ts := _ts(e.get("ts"))) is not None and ts >= start]
+
+
+def flush_check(
+    check: dict[str, Any] | None,
+    logs: list[dict[str, Any]],
+    now: datetime,
+    tank_ec: float | None,
+    target_ec: float | None,
+    limit: float = 1.0,
+) -> dict[str, Any] | None:
+    """Follow-up of a flush: measure twice, then what to do. None = nothing open.
+
+    ``step``: ``measure_direct`` -> ``direct_ok`` / ``direct_high`` (until the next
+    lights-on) -> ``measure_next`` -> ``next_ok`` / ``high_tank`` / ``high_pot``
+    (for a day). Too high = more than ``limit`` (mS/cm) above the
+    solution that was given.
+    """
+    ended, start = _ts((check or {}).get("ended_at")), _ts((check or {}).get("next_from"))
+    if check is None or ended is None or start is None:
+        return None
+    stamped = [(ts, e) for e in logs if (ts := _ts(e.get("ts"))) is not None and ts >= ended]
+    out: dict[str, Any] = {
+        "step": None, "runoff_ec": None, "given_ec": check.get("flush_ec"),
+        "tank_ec": None, "target_ec": None,
+    }
+
+    def runoff(entries: list[dict[str, Any]]) -> float | None:
+        values = [v for v in (_f(e.get("ec")) for e in entries) if v is not None]
+        return round(median(values), 2) if values else None
+
+    if now < start:
+        out["runoff_ec"] = ec = runoff([e for _, e in stamped])
+        given = _f(check.get("flush_ec"))
+        if ec is None:
+            out["step"] = "measure_direct"
+        else:
+            high = given is not None and ec > round(given + limit, 2)
+            out["step"] = "direct_high" if high else "direct_ok"
+        return out
+    later = sorted(((ts, e) for ts, e in stamped if ts >= start), key=lambda x: x[0])
+    if not later:
+        if now >= start + timedelta(days=FLUSH_CHECK_DAYS):
+            return None
+        out["step"] = "measure_next"
+        return out
+    first = later[0][0]
+    if now >= first + timedelta(days=1):
+        return None
+    # all pots of the first measuring round, not a later one
+    entries = [e for ts, e in later if ts < first + timedelta(hours=12)]
+    feeds = [f for f in (_entry_feed(e) for e in entries) if f is not None]
+    feed = round(median(feeds), 2) if feeds else None
+    ec = runoff(entries)
+    out.update(runoff_ec=ec, given_ec=feed, tank_ec=tank_ec, target_ec=target_ec)
+    if ec is None or feed is None or ec <= round(feed + limit, 2):
+        out["step"] = "next_ok"
+    elif (
+        tank_ec is not None and target_ec is not None
+        and tank_ec >= round(target_ec + FEED_EC_STEP, 2)
+    ):
+        out["step"] = "high_tank"
+    else:
+        out["step"] = "high_pot"
+    return out
 
 
 def flush_needed(

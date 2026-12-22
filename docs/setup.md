@@ -253,6 +253,14 @@ the **tap hardness** in °dH (0 = unknown). Everything else is automatic:
   The amount includes 1 L reserve, no sensor watches that container.
   All pump safety gates stay active; only the saturation lock and the tank locks (the pump is
   not in the tank) are ignored.
+- **After the flush** (if at least half of the volume was given) the *To do* list and the
+  flush card ask for the runoff twice. Right after it, best the last runoff: it shows whether
+  the flush worked (more than 1.0 mS/cm above the flush solution = volume not enough). The
+  next day at the normal watering: this value counts for the steering, older logs and those
+  of the flush day are ignored. If it is too high again, measure the tank EC before replacing
+  the tank. Tank above the target: dilute with water and set the pH again; replace it only if
+  pH or mix are off or the solution is old. Tank fine: salt builds up in the pot, more runoff
+  per day helps, if needed a lower feed EC.
 
 ## 13. Phases and transplant
 

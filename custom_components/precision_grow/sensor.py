@@ -950,6 +950,7 @@ NUTRIENT_SENSORS: tuple[PGSensorDescription, ...] = (
         attrs_fn=lambda c: {
             **{k: v for k, v in ((c.data or {}).get("flush") or {}).items() if k != "status"},
             "recipe": (c.data or {}).get("flush_recipe"),
+            "check": (c.data or {}).get("flush_check"),
         },
     ),
 )

@@ -2447,7 +2447,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._climate_sample(data, climate_targets, light, key)
         rz = self.state.setdefault("rootzone", {})
         band = self.ec_band(growth)
-        logs = self.state.get("runoff_log") or []
+        logs = self._steering_logs()
         fills = self.state.get("tank_log") or []
         live = (self._float_state(CONF_SENSOR_EC), self._float_state(CONF_SENSOR_PH))
         pots = [
@@ -2841,7 +2841,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Calculator sensors, feed EC target, flush recommendation (after the root zone)."""
         info = self.nutrient_stage()
         ec_per, samples = self.ec_per_mlpl()
-        logs = self.state.get("runoff_log") or []
+        logs = self._steering_logs()
         fills = self.state.get("tank_log") or []
         band = self.ec_band(growth)
         recipe = self.recipe_target_ec(info)
@@ -2899,6 +2899,48 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         deficit = max(0.0, fc - weight) if fc and weight else 0.0
         need = nutrients.flush_target_ml(self.pot_ml()) + deficit
         return math.ceil(need / 50.0) * 50
+
+    def _steering_logs(self, *extra: dict[str, Any]) -> list[dict[str, Any]]:
+        """Runoff logs since the last flush (all without one), plus ``extra``."""
+        return nutrients.logs_after_flush(
+            [*(self.state.get("runoff_log") or []), *extra], self.state.get("flush_check")
+        )
+
+    def _start_flush_check(self, fl: dict[str, Any]) -> None:
+        """Ask for the runoff after a flush that gave at least half of its volume."""
+        if float(fl.get("applied_ml") or 0) < 0.5 * float(fl.get("target_ml") or 0):
+            return
+        now = dt_util.now()
+        self.state["flush_check"] = {
+            "ended_at": now.isoformat(),
+            "next_from": (self._light_window(now)[0] + timedelta(days=1)).isoformat(),
+            "flush_ec": fl.get("target_ec"),
+            "reminded": False,
+        }
+
+    def _compute_flush_check(self, data: dict[str, Any]) -> None:
+        """Follow-up of the last flush for the panel, with one push on the next day."""
+        check = self.state.get("flush_check")
+        tank = data.get("ec") if data.get("ec") is not None else data.get("feed_ec")
+        goals = [
+            v for v in ((data.get("feed_ec_target") or {}).get("target_ec"),
+                        data.get("recipe_target_ec")) if v is not None
+        ]
+        data["flush_check"] = res = nutrients.flush_check(
+            check, self.state.get("runoff_log") or [], dt_util.now(), tank,
+            min(goals) if goals else None, rootzone.EC_OFFSET[1],
+        )
+        if (
+            res and res["step"] == "measure_next" and not check.get("reminded")
+            and data.get("p_phase") == "P2"
+        ):
+            check["reminded"] = True
+            self._notify(
+                "Yesterday the pots were flushed. Measure the runoff of today and log it: "
+                "this value counts for the steering.",
+                title=f"{self.entry.title}: measure the runoff after the flush",
+                notification_id=f"pg_flush_check_{self.entry.entry_id}",
+            )
 
     def _flush_state(self) -> dict[str, Any]:
         return self.state.setdefault("flush", {"active": False, "status": "idle"})
@@ -3022,7 +3064,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _flush_notify(self, waiting: str) -> None:
         if waiting == "wait_tank":
             title = "put the pump back into the tank"
-            text = "The flush is over. Put the pump back into the tank and confirm it in the panel."
+            text = "The flush is over. Put the pump back into the tank and confirm it in the panel. "
+            text += "Measure the last runoff and log it, too."
         else:
             title = "flush waits for the pump"
             text = "Put the pump into the flush solution and confirm it in the panel, or cancel the flush."
@@ -3070,6 +3113,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not fl.get("active"):
             return
         fl.update(result=status, ended_at=dt_util.now().isoformat())
+        self._start_flush_check(fl)
         self._flush_wait("wait_tank")
         if self._pending_shot and self._pending_shot.get("kind") == "flush":
             self._pending_shot = None
@@ -3583,6 +3627,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_flush_step(data)
         self._flush_remind()
         data["flush"] = dict(self._flush_state())
+        self._compute_flush_check(data)
 
         # --- Phase automation pushes (phase change, 12/12, harvest) ---
         self._update_light_meter(data)
@@ -4032,7 +4077,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ),
             runoff_ph, input_ph,
             # 2 log sessions: a single high log only asks for a lower EC
-            flush=self.flush_needed([*self.state["runoff_log"], entry], growth)["needed"],
+            flush=self.flush_needed(self._steering_logs(entry), growth)["needed"],
         ))
         self.state["runoff_log"].append(entry)
         parts = [f"Runoff {entry['pot_name']}:"]

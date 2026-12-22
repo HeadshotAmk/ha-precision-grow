@@ -5,7 +5,7 @@ import { numberField, pressButton, type Ctx, type Status, type Tpl } from "../ct
 import { fill } from "../i18n";
 import { chartRange } from "./common";
 import { SERIES } from "./charts";
-import { flushWaiting } from "./todo";
+import { flushAfter, flushAfterText, flushWaiting } from "./todo";
 import { itemText, type MixResult } from "./mix-calculator";
 import "./mix-calculator";
 
@@ -57,9 +57,12 @@ function flushCard(c: Ctx): Tpl {
   const recommended = c.state("flush_recommended")?.state === "on";
   const reason = c.state("flush_recommended")?.attributes.reason;
   const runoff = (a.runoff_ml ?? []) as number[];
+  const check = flushAfter(c);
+  const after = check ? flushAfterText(c, check) : null;
   return html`<div class="card">
     <h2>${t.flush_title}</h2>
     ${recommended ? html`<div class="alert critical">${t.flush_recommended}: ${t.flush_reasons[reason] ?? reason}</div>` : nothing}
+    ${after ? html`<p role="status">${after.title ? html`<b>${after.title}.</b> ` : nothing}${after.why}</p>` : nothing}
     <div class="tiles">
       ${c.tile("flush_status", t.flush_status, { value: t.flush_states[st.state] ?? st.state, status: FLUSH_STATUS[st.state] })}
       ${running || runoff.length ? html`<div class="tile static"><span class="tlabel">${t.flush_runoff}</span>
@@ -82,6 +85,10 @@ function flushCard(c: Ctx): Tpl {
           <b>CalMag ${c.number(rec.mix.calmag_ml)} · Micro ${c.number(rec.mix.micro_ml)} · Bloom ${c.number(rec.mix.bloom_ml)} mL</b>` : nothing}
       </div>
       ${(rec.notes ?? []).filter((n: any) => n.key !== "flush_ph").map((n: any) => html`<p class="muted">${itemText(t, n, c.lang)}</p>`)}` : nothing}
+    <details>
+      <summary>${t.flush_after_title}</summary>
+      <ul>${t.flush_after_guide.map((line) => html`<li>${line}</li>`)}</ul>
+    </details>
   </div>`;
 }
 

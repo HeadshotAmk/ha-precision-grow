@@ -47,6 +47,29 @@ export function flushWaiting(c: Ctx): string | null {
   return s === "wait_pump" || s === "wait_tank" ? s : null;
 }
 
+export interface FlushCheck {
+  step: "measure_direct" | "direct_ok" | "direct_high" | "measure_next" | "next_ok" | "high_tank" | "high_pot";
+  runoff_ec: number | null;
+  given_ec: number | null;
+  tank_ec: number | null;
+  target_ec: number | null;
+}
+
+/** Open follow-up of the last flush (measure twice, then what to do). */
+export function flushAfter(c: Ctx): FlushCheck | null {
+  return c.state("flush_status")?.attributes.check ?? null;
+}
+
+/** Title and explanation of a follow-up step; the "ok" steps have no title. */
+export function flushAfterText(c: Ctx, check: FlushCheck): { title?: string; why: string } {
+  const texts: { title?: string; why: string } = c.t.flush_after[check.step];
+  const why = check.step === "high_pot" && check.tank_ec == null ? c.t.flush_after.high_pot.why_no_tank : texts.why;
+  const ec = (v: number | null) => (v == null ? "–" : c.number(v, 2, true));
+  return { title: texts.title, why: fill(why, {
+    runoff: ec(check.runoff_ec), given: ec(check.given_ec), tank: ec(check.tank_ec), target: ec(check.target_ec),
+  }) };
+}
+
 /** Plant work runs: the header shows it in red and carries the "done" button. */
 export function workActive(c: Ctx): boolean {
   return !!c.grow.work || c.state("steering_status")?.state === "plant_work";
@@ -102,8 +125,21 @@ export function todos(c: Ctx): Todo[] {
       action: html`${pressButton(c, "confirm_flower", t.confirm_flower, t.confirm_flower_q)}
         ${pressButton(c, "postpone_flower", t.postpone_flower)}` });
   }
+  const check = flushAfter(c);
+  // the follow-up of a flush says what to measure and when: no generic runoff entry beside it
+  const flushMeasuring = !!check && ["measure_direct", "direct_ok", "direct_high", "measure_next"].includes(check.step);
+  if (check) {
+    const { title, why } = flushAfterText(c, check);
+    if (title) {
+      const measure = check.step === "measure_direct" || check.step === "measure_next";
+      out.push({ severity: measure ? "info" : "warning", title, why,
+        action: measure ? goButton(c, "rootzone", u.go_rootzone)
+          : check.step === "high_pot" ? goButton(c, "irrigation", u.details)
+          : goButton(c, "nutrients", u.go_nutrients) });
+    }
+  }
   const rec = c.state("rootzone_recommendation")?.state;
-  if (rec === "log_runoff" || rec === "log_fresh_runoff") {
+  if ((rec === "log_runoff" || rec === "log_fresh_runoff") && !flushMeasuring) {
     out.push({ severity: "info", title: rec === "log_runoff" ? u.todo_runoff : u.todo_fresh_runoff,
       why: rec === "log_runoff" ? u.todo_runoff_why : u.todo_fresh_runoff_why,
       action: goButton(c, "rootzone", u.go_rootzone) });

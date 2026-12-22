@@ -70,7 +70,7 @@ device name + entity name (examples below use the `grow1` prefix).
 | `mix_target_ec` | mS/cm | target for the next refill; attr `reason` (hold · raise · lower · wait_second_log · recipe · final_flush) |
 | `nutrient_stage` | enum | veg · bloom · final_flush; attrs `dose_pct`, `days_to_final_flush` |
 | `ec_per_ml_learned` | mS/cm per mL/L | learned from tank fills with doses (default 0.40); attr `samples` |
-| `flush_status` | enum | idle · wait_pump · running · wait_tank · cancelled · complete · stopped · lights_off · locked · max_shots; attrs runoff per pot, shots, flush recipe |
+| `flush_status` | enum | idle · wait_pump · running · wait_tank · cancelled · complete · stopped · lights_off · locked · max_shots; attrs runoff per pot, shots, flush recipe, `check` (follow-up after a flush, else empty: step, runoff, given, tank and target EC) |
 
 ### Reservoir
 | Entity | Unit | Notes |

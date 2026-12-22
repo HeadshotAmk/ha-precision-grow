@@ -325,3 +325,55 @@ def test_offset_confirms_direction_with_the_feed_of_the_log():
     assert nu.confirmed_ratio_status(_two_logs(3.4), _offset) == "high"
     assert nu.confirmed_ratio_status(_two_logs(2.2), _offset) == "low"
     assert nu.confirmed_ratio_status(_two_logs(2.9), _offset) is None
+
+
+# ------------------------------------------------------- follow-up of a flush #
+
+_ENDED = datetime(2026, 12, 8, 12, 0)
+_NEXT = datetime(2026, 12, 9, 6, 0)
+_CHECK = {"ended_at": _ENDED.isoformat(), "next_from": _NEXT.isoformat(), "flush_ec": 1.7}
+
+
+def _runoff(ts, ec, feed=2.2):
+    return {"ts": ts.isoformat(), "ec": ec, "ph": 6.0, "input_ec": feed}
+
+
+def _fc(logs, now, tank=2.2, target=2.2):
+    return nu.flush_check(_CHECK, logs, now, tank, target)
+
+
+def test_logs_after_flush():
+    logs = [_runoff(_ENDED - timedelta(days=1), 4.0), _runoff(_ENDED + timedelta(hours=1), 3.0),
+            _runoff(_NEXT, 2.5)]
+    assert nu.logs_after_flush(logs, None) == logs
+    assert nu.logs_after_flush(logs, _CHECK) == logs[2:]
+
+
+def test_flush_check_direct():
+    assert nu.flush_check(None, [], NOW, 2.2, 2.2) is None
+    now = _ENDED + timedelta(hours=1)
+    old = [_runoff(_ENDED - timedelta(hours=1), 5.0)]  # before the flush ended
+    assert _fc(old, now)["step"] == "measure_direct"
+    r = _fc([_runoff(now, 2.7)], now)  # exactly +1.0
+    assert (r["step"], r["runoff_ec"], r["given_ec"]) == ("direct_ok", 2.7, 1.7)
+    assert _fc([_runoff(now, 2.71)], now)["step"] == "direct_high"
+
+
+def test_flush_check_measure_next_ends_after_three_days():
+    assert _fc([], _NEXT)["step"] == "measure_next"
+    last = _NEXT + timedelta(days=nu.FLUSH_CHECK_DAYS)
+    assert _fc([], last - timedelta(seconds=1))["step"] == "measure_next"
+    assert _fc([], last) is None
+
+
+def test_flush_check_next_day_result():
+    now = _NEXT + timedelta(hours=4)
+    r = _fc([_runoff(now, 3.2)], now)  # exactly +1.0 above the feed
+    assert (r["step"], r["runoff_ec"], r["given_ec"]) == ("next_ok", 3.2, 2.2)
+    high = [_runoff(now, 3.21)]
+    r = _fc(high, now, tank=2.4, target=2.2)  # exactly target + 0.2
+    assert (r["step"], r["tank_ec"], r["target_ec"]) == ("high_tank", 2.4, 2.2)
+    assert _fc(high, now, tank=2.39)["step"] == "high_pot"
+    assert _fc(high, now, tank=None)["step"] == "high_pot"
+    assert _fc(high, now + timedelta(days=1) - timedelta(seconds=1))["step"] == "high_pot"
+    assert _fc(high, now + timedelta(days=1)) is None

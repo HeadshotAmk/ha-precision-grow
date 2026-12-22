@@ -1644,3 +1644,64 @@ async def test_low_tank_lock_waits_for_the_refill(hass, freezer, tmp_path):
         await c.async_refresh()
         seen.append("reservoir_critical" in c.data["irrigation_lock_reasons"])
     assert seen == [True, True, True, True, True, False, False]
+
+
+async def _flush_given(hass, c, applied_ml):
+    """Run a flush up to ``applied_ml`` of its target and end it."""
+    await hass.services.async_call(DOMAIN, "start_flush", {}, blocking=True)
+    await hass.services.async_call(DOMAIN, "confirm_flush", {}, blocking=True)
+    c.state["flush"]["applied_ml"] = applied_ml
+    await hass.services.async_call(DOMAIN, "stop_flush", {}, blocking=True)
+    await hass.services.async_call(DOMAIN, "confirm_flush", {}, blocking=True)
+    await c.async_refresh()
+    await hass.async_block_till_done()
+
+
+async def test_flush_follow_up_starts_with_fresh_logs(hass, freezer, tmp_path):
+    entry, c = await _flush_ready(hass, freezer, tmp_path)
+    await hass.services.async_call(
+        DOMAIN, "log_tank_fill", {"volume_l": 20, "ec": 2.2, "ph": 5.9}, blocking=True
+    )
+    high = {"ec": 5.0, "ph": 6.0}
+    await hass.services.async_call(DOMAIN, "log_runoff", high, blocking=True)
+    freezer.move_to(datetime(2026, 12, 9, 9, 0, tzinfo=dt_util.UTC))
+    await hass.services.async_call(DOMAIN, "log_runoff", high, blocking=True)
+    await c.async_refresh()
+    await hass.async_block_till_done()
+    recommended = _uid_entity(hass, entry, "binary_sensor", "flush_recommended")
+    assert hass.states.get(recommended).state == "on"
+    await _tick(hass, freezer, 60)
+    await _flush_given(hass, c, 500)  # exactly half of 1000 mL
+    assert hass.states.get(recommended).state == "off"
+    assert c.data["flush_check"]["step"] == "measure_direct"
+    status = _uid_entity(hass, entry, "sensor", "flush_status")
+    assert hass.states.get(status).attributes["check"]["step"] == "measure_direct"
+    freezer.tick(timedelta(minutes=5))
+    await hass.services.async_call(DOMAIN, "log_runoff", {"ec": 4.5, "ph": 6.0}, blocking=True)
+    await c.async_refresh()
+    await hass.async_block_till_done()
+    assert c.data["flush_check"]["step"] == "direct_high"
+    assert c._steering_logs() == []
+    assert hass.states.get(recommended).state == "off"
+
+
+async def test_short_flush_has_no_follow_up(hass, freezer, tmp_path):
+    _entry, c = await _flush_ready(hass, freezer, tmp_path)
+    await _flush_given(hass, c, 499)
+    assert c.state.get("flush_check") is None and c.data["flush_check"] is None
+
+
+async def test_flush_follow_up_reminds_once_next_day(hass, freezer, tmp_path):
+    _entry, c = await _flush_ready(hass, freezer, tmp_path)
+    await _flush_given(hass, c, 1000)
+    sent = []
+    c._notify = lambda message, title, notification_id, push_cooldown_s=0: sent.append(title)
+    freezer.move_to(
+        datetime.fromisoformat(c.state["flush_check"]["next_from"]) + timedelta(hours=3)
+    )
+    data = {"p_phase": "P1"}
+    c._compute_flush_check(data)
+    assert data["flush_check"]["step"] == "measure_next" and not sent
+    c._compute_flush_check({"p_phase": "P2"})
+    c._compute_flush_check({"p_phase": "P2"})
+    assert len([t for t in sent if "after the flush" in t]) == 1
