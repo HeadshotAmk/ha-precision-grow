@@ -730,3 +730,18 @@ def test_catch_up_after_a_pause_past_the_last_shot():
     assert run(now, t, full, day("P3", catch_up=True, last_shot_at=last)).reason == "catch_up_done"
     late = OFF - timedelta(minutes=20)
     assert run(late, t, s, day("P3", catch_up=True, last_shot_at=last)).shot_ml == 0
+
+
+def test_full_bucket_waters_at_the_middle_of_the_night_target():
+    """Only emergency shots run: never drier than a normal night, at most 45 %."""
+    from dataclasses import replace
+
+    def limit(lo, hi, **kw):
+        t = st.targets_for("stretch", (lo, hi))
+        assert t.wilting_dryback == hi + 10
+        return replace(t, emergency_only=True, **kw).wilting_dryback
+
+    assert limit(40, 50) == 45
+    assert limit(30, 40) == 35
+    assert limit(40, 50, dryback_min=50.0) == 45  # raised target
+    assert limit(50, 50, first_dryback=True) == 50  # wanted after a transplant

@@ -32,7 +32,8 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
   3 % below it, size = measured dryback, 1–6 %; veg only above 20 %), the last shot is planned
   from the measured day/night/P0 dryback rates (3-day mean, max ±15 min per day) so the P3
   target is reached at lights-on. Safety: emergency 2 % shot + alarm at the wilting point
-  (dryback > target max + 10 % or below the emergency shot weight, also at night), P1 delay of up to
+  (dryback > target max + 10 % or below the emergency shot weight, also at night; with a full runoff bucket already in the middle
+  of the night target, at most 45 %), P1 delay of up to
   4 h when the substrate is still wet, no single shot above 6 %. The flow per pot is learned
   from the weight rise of shots. Needs the dry weight of the pot, weighed once before planting. Disable the
   `dryback_irrigation` blueprint when the automatic is on. Stretch starts P1 at lights-on

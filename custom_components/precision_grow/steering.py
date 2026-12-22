@@ -91,6 +91,7 @@ VEG_P2_TRIGGER_PCT = 20.0      # plan decision (R11, Athena S. 36): veg no P2 un
 P2_SHOT_MIN_PCT = 1.0          # plan decision (CCI S. 27 shot = intershot dryback, min 1 %)
 MAX_SHOT_PCT = 6.0             # R9, Athena S. 36: no single shot above 6 % (channeling)
 MIN_SHOT_GAP_MIN = 20          # own: minimum gap between any two automatic shots (= P1 interval)
+BUCKET_FULL_DRYBACK_PCT = 45.0  # own: with a full runoff bucket the emergency shot comes here at the latest
 EMERGENCY_SHOT_PCT = 2.0       # R23, plan decision: emergency shot 2 %
 WET_DELAY_MAX_MIN = 240        # R24, plan decision: delay P1 at most until lights-on + 4 h
 
@@ -241,6 +242,7 @@ class Targets:
     p2_shot_factor: float = 1.0  # root zone bias: P2 shot = dryback x factor
     bias: int = 0                # root zone bias (+ vegetative, - generative)
     dryback_raised: bool = False # R19: dryback target at the upper bound (runoff pH < feed pH)
+    emergency_only: bool = False # runoff bucket full: no P1/P2 shots, so water earlier
 
     @property
     def peak_above_fc(self) -> bool:
@@ -254,7 +256,16 @@ class Targets:
 
     @property
     def wilting_dryback(self) -> float:
-        """R23: dryback above this is treated as wilting risk."""
+        """R23: dryback above this gets an emergency shot.
+
+        Normally a safety net 10 % beyond the target. When only emergency shots run,
+        the middle of the night target, at most 45 % (the wanted first dryback after a
+        transplant stays): the pot never gets drier than a normal night.
+        """
+        if self.emergency_only:
+            return self.dryback_target if self.first_dryback else min(
+                self.dryback_target, BUCKET_FULL_DRYBACK_PCT
+            )
         return self.dryback_max + DRYBACK_TOLERANCE_PCT
 
     @property

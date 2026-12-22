@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import csv
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta
 import functools
 import glob
@@ -2728,7 +2728,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not busy:
             # Weights are settled: run one control step
             decision = steering.decide(
-                now, lights_on_at, lights_off_at, tg, summary, day, pot_ml,
+                now, lights_on_at, lights_off_at,
+                replace(tg, emergency_only=True) if data.get("bucket_full") else tg,
+                summary, day, pot_ml,
                 steering.mean_rate(rates.get("day")),
                 float(self.state.get("ema_transpiration") or 0.0),
             )
@@ -2760,7 +2762,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["steering_reason"] = d.reason if d else None
         if d is not None and d.shot_ml > 0:
             data["shot_volume"] = round(d.shot_ml, 0)
-        if d is not None and d.wilting:
+        # With a full bucket the shot comes early on purpose: no wilting alarm for that
+        if d is not None and d.wilting and (
+            not data.get("bucket_full") or steering.is_wilting(tg, summary)
+        ):
             status = "wilting"
         elif d is not None and d.wet:
             status = "substrate_wet"
