@@ -407,7 +407,6 @@ class Pot:
     w_dry: float
     w_fc: float
     w_sat: float | None = None
-    w_wilt: float | None = None
     w_peak: float | None = None
     w_peak_target: float | None = None
     w_peak_day: float | None = None  # peak before an emergency shot (night dryback reference)
@@ -441,7 +440,6 @@ class PotSummary:
     above_fc: bool                # median pot at or above FC
     at_saturation: bool           # median pot at or above full saturation
     wettest_at_saturation: bool   # any pot at or above full saturation
-    below_wilt: bool              # any pot below its wilting weight
     pots: int
     day_dryback: float            # median relative dryback vs the peak of the regular shots (%)
     fc_dryback: float             # max relative dryback vs field capacity (driest pot, %)
@@ -476,7 +474,6 @@ def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
         above_fc=median(p.weight - p.w_fc for p in pots) >= 0,
         at_saturation=median(1.0 if s else 0.0 for s in at_sat) >= 0.5,
         wettest_at_saturation=any(at_sat),
-        below_wilt=any(p.w_wilt is not None and p.w_wilt > 0 and p.weight < p.w_wilt for p in pots),
         pots=len(pots),
         day_dryback=round(
             median(relative_dryback(p.day_peak(), p.weight, p.w_dry) or 0.0 for p in pots), 2
@@ -492,15 +489,12 @@ def summarize_pots(pots: list[Pot], substrate_ml: float) -> PotSummary | None:
 # Safety
 # =========================================================================== #
 def is_wilting(targets: Targets, summary: PotSummary) -> bool:
-    """R23: driest pot beyond target_max + 10 % or below its wilting weight.
+    """R23: driest pot beyond the emergency limit (``wilting_dryback``).
 
     Judged against the last peak and against field capacity: the peak sinks
     when a pot is not refilled, field capacity is a fixed reference.
     """
-    return (
-        max(summary.safety_dryback, summary.fc_dryback) > targets.wilting_dryback
-        or summary.below_wilt
-    )
+    return max(summary.safety_dryback, summary.fc_dryback) > targets.wilting_dryback
 
 
 def is_substrate_wet(targets: Targets, dryback: float) -> bool:

@@ -119,7 +119,6 @@ NUM_MAX_SHOT_SECONDS: Final = "max_shot_seconds"        # hard runtime cap per s
 NUM_MAX_SHOTS_PER_DAY: Final = "max_shots_per_day"      # 0 = unlimited
 NUM_MAX_DAILY_RUNTIME: Final = "max_daily_runtime_min"  # pump runtime per day (min), 0 = unlimited
 NUM_MAX_SATURATION: Final = "max_saturation_pct"        # anti-drown: weight vs full saturation W_sat (%), 0 = off
-NUM_WILT_WEIGHT: Final = "wilt_weight_g"                # R23: user-calibrated minimum pot weight (g), 0 = off
 # Floors: without a user value the watchdog/daily caps are derived from the
 # pot size and the (learned) flow, never below these (see steering.derived_*).
 DEFAULT_MAX_SHOT_SECONDS: Final = 60
@@ -764,11 +763,6 @@ def tank_empty_lock_reason(state: str | None) -> str | None:
 def default_pot_name(index: int) -> str:
     """Default name of pot ``index`` (1-based)."""
     return f"Pot {index}"
-
-
-def wilt_weight_key(index: int) -> str:
-    """Number key of the wilting weight of pot ``index`` (pot 1 keeps the old key)."""
-    return NUM_WILT_WEIGHT if index <= 1 else f"{NUM_WILT_WEIGHT}_pot{index}"
 
 
 def normalize_pots(data: dict) -> list[dict]:

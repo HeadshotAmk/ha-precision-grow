@@ -35,6 +35,7 @@ SERVICE_START_FLUSH = "start_flush"
 SERVICE_STOP_FLUSH = "stop_flush"
 SERVICE_CONFIRM_FLUSH = "confirm_flush"
 SERVICE_CALIBRATE_POT = "calibrate_pot"
+SERVICE_REPOT = "repot"
 SERVICE_SET_SUBSTRATE = "set_substrate"
 SERVICE_RESET_SAFETY = "reset_safety_limits"
 
@@ -149,6 +150,14 @@ _POT = vol.All(vol.Coerce(int), vol.Range(min=1, max=MAX_POTS))
 _SUBSTRATE_G = vol.All(vol.Coerce(float), vol.Range(min=0, max=20000))
 
 # Both change one pot of one grow: the grow has to be named
+_REPOT_SCHEMA = vol.Schema(
+    {
+        vol.Required(ATTR_ENTRY_ID): cv.string,
+        vol.Required("action"): vol.In(["start", "size", "finish", "cancel"]),
+        vol.Optional("container_size_ml"): vol.All(vol.Coerce(float), vol.Range(min=100, max=50000)),
+    }
+)
+
 _CALIBRATE_POT_SCHEMA = vol.Schema(
     {
         vol.Required(ATTR_ENTRY_ID): cv.string,
@@ -297,6 +306,13 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         for c in _coordinators(hass, call.data.get(ATTR_ENTRY_ID)):
             await c.async_stop_flush()
 
+    async def _repot(call: ServiceCall) -> None:
+        for c in _coordinators(hass, call.data[ATTR_ENTRY_ID]):
+            try:
+                await c.async_repot(call.data["action"], call.data.get("container_size_ml"))
+            except ValueError as err:
+                raise ServiceValidationError(str(err)) from err
+
     async def _calibrate_pot(call: ServiceCall) -> None:
         for c in _coordinators(hass, call.data[ATTR_ENTRY_ID]):
             try:
@@ -317,6 +333,7 @@ async def async_setup_services(hass: HomeAssistant) -> None:
         for c in _coordinators(hass, call.data.get(ATTR_ENTRY_ID)):
             await c.async_reset_safety()
 
+    hass.services.async_register(DOMAIN, SERVICE_REPOT, _repot, _REPOT_SCHEMA)
     hass.services.async_register(
         DOMAIN, SERVICE_CALIBRATE_POT, _calibrate_pot, _CALIBRATE_POT_SCHEMA
     )
@@ -411,6 +428,7 @@ _ALL_SERVICES = (
     SERVICE_START_FLUSH,
     SERVICE_STOP_FLUSH,
     SERVICE_CALIBRATE_POT,
+    SERVICE_REPOT,
     SERVICE_SET_SUBSTRATE,
     SERVICE_RESET_SAFETY,
 )

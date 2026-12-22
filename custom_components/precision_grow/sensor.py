@@ -405,7 +405,7 @@ SENSORS: tuple[PGSensorDescription, ...] = (
         device_class=SensorDeviceClass.ENUM,
         options=[
             "ok", "wilting", "substrate_wet", "first_dryback", "saturated",
-            "needs_calibration", "inactive_phase", "no_weight", "peak_missed", "pot_off", "plant_work", "flush_pump", "backup",
+            "needs_calibration", "inactive_phase", "no_weight", "peak_missed", "pot_off", "plant_work", "repot", "flush_pump", "backup",
             "shot_missing", "drain_blocked",
         ],
         icon="mdi:sprout-outline",
@@ -1077,5 +1077,5 @@ class PrecisionGrowPotSensor(PrecisionGrowEntity, SensorEntity):
         return {
             k: pot.get(k)
             for k in ("name", "field_capacity", "dry_weight", "saturation_weight",
-                      "wilt_weight", "calibrated", "runoff_today_ml")
+                      "calibrated", "runoff_today_ml")
         }

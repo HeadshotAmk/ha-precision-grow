@@ -517,6 +517,42 @@ stop_flush:
       selector:
         text:
 
+repot:
+  name: Repot
+  description: >-
+    Guided repotting. "start" pauses the irrigation, "size" stores the new pot
+    size, then calibrate_pot (empty), set_substrate (only the new substrate, the
+    old root ball is added) and calibrate_pot (full) per pot with a scale,
+    "finish" goes on (veg waits for the first 50 % dryback). "cancel" works
+    until the first new pot is weighed.
+  fields:
+    entry_id:
+      name: Grow
+      required: true
+      selector:
+        text:
+    action:
+      name: Action
+      required: true
+      selector:
+        select:
+          options:
+            - start
+            - size
+            - finish
+            - cancel
+    container_size_ml:
+      name: Pot size
+      description: New substrate volume per pot (mL), for "size".
+      required: false
+      selector:
+        number:
+          min: 100
+          max: 50000
+          step: 100
+          unit_of_measurement: mL
+          mode: box
+
 calibrate_pot:
   name: Calibrate pot
   description: >-

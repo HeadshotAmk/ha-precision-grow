@@ -376,7 +376,7 @@
       "drain_last": { "name": "Drain last shot" },
       "drain_today_pct": { "name": "Drain today" },
       "steering_mode": { "name": "Steering mode", "state": { "vegetative": "Vegetative", "generative": "Generative", "mixed": "Vegetative EC, generative dryback" } },
-      "steering_status": { "name": "Steering status", "state": { "flush_pump": "Flush: move the pump", "plant_work": "Plant work: paused", "backup": "Backup mode (no scale)", "pot_off": "Pot not on the scale", "shot_missing": "Shot does not arrive", "drain_blocked": "Check the drain", "peak_missed": "Pot not refilled", "ok": "OK", "wilting": "Wilting risk", "substrate_wet": "Substrate still wet", "first_dryback": "First dryback after transplant", "saturated": "Pot saturated", "needs_calibration": "Calibration needed", "inactive_phase": "Not active in this phase", "no_weight": "No weight sensor" } },
+      "steering_status": { "name": "Steering status", "state": { "repot": "Repotting: paused", "flush_pump": "Flush: move the pump", "plant_work": "Plant work: paused", "backup": "Backup mode (no scale)", "pot_off": "Pot not on the scale", "shot_missing": "Shot does not arrive", "drain_blocked": "Check the drain", "peak_missed": "Pot not refilled", "ok": "OK", "wilting": "Wilting risk", "substrate_wet": "Substrate still wet", "first_dryback": "First dryback after transplant", "saturated": "Pot saturated", "needs_calibration": "Calibration needed", "inactive_phase": "Not active in this phase", "no_weight": "No weight sensor" } },
       "dryback_target_min": { "name": "Dryback target min" },
       "dryback_target_max": { "name": "Dryback target max" },
       "p3_dryback": { "name": "Night dryback (P3)" },
@@ -450,7 +450,6 @@
       "flush_volume_ml": { "name": "Flush volume per pot" },
       "substrate_dry_g": { "name": "Substrate per pot, as bought" },
       "runoff_bucket_l": { "name": "Runoff bucket size" },
-      "wilt_weight_pot": { "name": "{pot} emergency shot below (g)" },
       "runoff_pot_input": { "name": "Runoff pot (input)" },
       "photoperiod": { "name": "Photoperiod (veg)" },
       "flower_photoperiod": { "name": "Photoperiod (flower)" },
@@ -474,8 +473,7 @@
       "max_shots_per_day": { "name": "Max shots per day" },
       "max_daily_runtime": { "name": "Max daily pump runtime (min)" },
       "max_saturation": { "name": "Max pot saturation (%)" },
-      "dripper_flow": { "name": "Flow per pot (mL/min)" },
-      "wilt_weight": { "name": "Emergency shot below (g)" }
+      "dripper_flow": { "name": "Flow per pot (mL/min)" }
     },
     "button": {
       "start_flush": { "name": "Start flush" },
