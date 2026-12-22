@@ -62,26 +62,26 @@ function flushCard(c: Ctx): Tpl {
       ${c.tile("flush_status", t.flush_status, { value: t.flush_states[st.state] ?? st.state, status: FLUSH_STATUS[st.state] })}
       ${running || runoff.length ? html`<div class="tile static"><span class="tlabel">${t.flush_runoff}</span>
         <span class="tval small">${runoff.map((v) => c.number(v ?? 0, 0)).join(" / ")} mL</span>
-        <span class="tsub">${t.target} ${c.number(a.target_ml ?? 0, 0)} mL · ${a.shots ?? 0} ${t.flush_shots}</span></div>` : nothing}
+        <span class="tsub">${fill(t.flush_applied, { ml: c.number(a.applied_ml ?? 0, 0), of: c.number(a.target_ml ?? 0, 0) })} · ${a.shots ?? 0} ${t.flush_shots}</span></div>` : nothing}
     </div>
+    ${running ? nothing : html`<div class="fields">${numberField(c, "flush_volume_ml", t.flush_volume, {
+      hint: rec.recommended_ml ? fill(t.flush_volume_hint, { ml: c.number(rec.recommended_ml, 0), p: rec.runoff_target_pct }) : undefined })}</div>`}
     <div class="actions">
       ${running
         ? pressButton(c, "stop_flush", t.flush_stop)
-        : pressButton(c, "start_flush", t.flush_start, t.flush_start_q)}
+        : pressButton(c, "start_flush", t.flush_start, fill(t.flush_start_q, { ml: c.fmt("flush_volume_ml", 0) }))}
     </div>
     ${rec.target_ec != null ? html`
       <h3>${t.flush_recipe}</h3>
       <div class="kv">
         <span>${t.target_ec}</span><b>${c.number(rec.target_ec, 2, true)} mS/cm (${t.feed} ${rec.feed_ec != null ? c.number(rec.feed_ec, 2, true) : "–"} − ${c.number(0.5, 1)})</b>
         <span>pH</span><b>${rec.ph_band ? `${c.number(rec.ph_band[0], 1, true)}–${c.number(rec.ph_band[1], 1, true)}` : "–"}</b>
-        <span>${t.flush_runoff_target}</span><b>${rec.runoff_target_pct} % = ${c.number(rec.runoff_target_ml ?? 0, 0)} mL</b>
         ${rec.mix ? html`<span>${t.flush_need}</span>
           <b>${fill(t.flush_need_value, { l: c.number(rec.mix.volume_l, 1), n: c.grow.runoff_slots?.length ?? 1 })}</b>
           <span>${t.flush_mix}</span>
           <b>CalMag ${c.number(rec.mix.calmag_ml)} · Micro ${c.number(rec.mix.micro_ml)} · Bloom ${c.number(rec.mix.bloom_ml)} mL</b>` : nothing}
       </div>
       ${(rec.notes ?? []).filter((n: any) => n.key !== "flush_ph").map((n: any) => html`<p class="muted">${itemText(t, n, c.lang)}</p>`)}` : nothing}
-    <div class="fields">${numberField(c, "saucer_volume_ml", t.saucer_volume, { hint: t.saucer_volume_hint })}</div>
   </div>`;
 }
 

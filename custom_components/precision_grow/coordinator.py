@@ -95,12 +95,11 @@ from .const import (
     CONF_VEG_DAYS,
     CALCULATOR_PRESETS,
     DEFAULT_FINAL_FLUSH_DAYS,
-    DEFAULT_SAUCER_VOLUME,
     DEFAULT_TAP_HARDNESS,
     DEFAULT_TAP_WATER_EC,
     NUM_FINAL_FLUSH_DAYS,
     NUM_BUCKET_L,
-    NUM_SAUCER_VOLUME,
+    NUM_FLUSH_VOLUME,
     NUM_SUBSTRATE_DRY_G,
     NUM_TAP_HARDNESS,
     NUM_TAP_WATER_EC,
@@ -193,7 +192,7 @@ GROW_LOG_EVENTS_MAX = 20  # own: at most 20 log events per diary day
 FRESH_TRANSITION_MIN = 30  # own: rate samples only right after lights-on/-off (not after restarts)
 MIN_REFILL_L = 1.0        # own: below 1 L missing the mix is shown for the full tank
 # Lock reasons a running flush ignores: flushing saturates the pot on purpose;
-# the saucer limit and the runoff target end the flush instead.
+# the set flush volume ends the flush instead.
 HANDLED_G_H = 60.0       # own: loss above 3 x the usual + 60 g/h = the pot was touched
 WILTING_CLEAR_S = 7200.0  # own: keep the wilting alert for 2 h after the last emergency
 WORK_AUTO_END_MIN = 120.0  # own: plant work forgotten: go on 2 h after the scales last moved
@@ -845,11 +844,22 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _set_day_state(self, day: steering.DayState) -> None:
         self.state["steer_day"] = day.to_dict()
 
+    def _plant_day(self, at: datetime) -> str:
+        """Date of the lights-on that started the plant day of ``at``."""
+        return self._light_window(at)[0].date().isoformat()
+
     def _reset_irrigation_day(self) -> None:
-        """Reset the daily irrigation counters on date change."""
-        today = dt_util.now().date().isoformat()
-        if self.state.get("irrigation_day") != today:
-            closed = self.state.get("irrigation_day")
+        """Reset the daily irrigation counters at lights-on.
+
+        The day of the plants, not of the calendar: with the lights on
+        overnight, midnight falls into the middle of the watering.
+        """
+        now = dt_util.now()
+        today = self._plant_day(now)
+        closed = self.state.get("irrigation_day")
+        if closed and today < closed <= now.date().isoformat():
+            return  # updated or lights-on moved during the day: no second reset
+        if closed != today:
             if closed:
                 self._push_runoff_history(closed)
             for i in range(1, self.pot_count()):
@@ -871,7 +881,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         ]
 
     def _push_runoff_history(self, day: str) -> None:
-        """Store the runoff % of a closed calendar day (median pot, per pot)."""
+        """Store the runoff % of a closed plant day (median pot, per pot)."""
         pcts = self._pot_runoff_today_pcts()
         vals = [p for p in pcts if p is not None]
         hist = self.state.setdefault("runoff_history", [])
@@ -2433,7 +2443,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         base = self.steering_targets(growth, with_rootzone=False)
         trend = None
         if pots and base is not None:
-            newest = max(str(p.ts or "") for p in pots)[:10]
+            stamps = [ts for ts in (steering._ts(p.ts) for p in pots) if ts is not None]
+            newest = self._plant_day(dt_util.as_local(max(stamps))) if stamps else ""
             since = [h.get("pct") for h in hist if str(h.get("date", "")) > newest]
             trend = rootzone.runoff_trend(since, base.runoff_min_pct, base.runoff_max_pct)
         summary = rootzone.summarize_rootzone(pots, band, trend)
@@ -2738,8 +2749,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def final_flush_days(self) -> int:
         return int(self._safety_num(NUM_FINAL_FLUSH_DAYS, DEFAULT_FINAL_FLUSH_DAYS))
 
-    def saucer_ml(self) -> float:
-        return self._safety_num(NUM_SAUCER_VOLUME, DEFAULT_SAUCER_VOLUME)
+    def flush_volume_ml(self) -> float:
+        """Flush solution one pot gets per flush: user value, else from the pot size."""
+        return self._safety_num(NUM_FLUSH_VOLUME, nutrients.default_flush_ml(self.pot_ml()))
 
     def nutrient_stage(self) -> nutrients.StageInfo:
         """Calculator stage from the (stored) phase and the flower day."""
@@ -2854,17 +2866,22 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         feed = data.get("feed_ec") if data.get("feed_ec") is not None else fe.get("target_ec")
         data["flush_recipe"] = nutrients.flush_recipe(
             feed, self.tap_ec(), self.tap_hardness(),
-            info.stage or nutrients.STAGE_BLOOM, self._flush_volume_l(data), ec_per,
+            info.stage or nutrients.STAGE_BLOOM, self._flush_volume_l(), ec_per,
             self.pot_ml(),
         )
+        data["flush_recipe"]["recommended_ml"] = self._flush_recommended_ml(data)
 
-    def _flush_volume_l(self, data: dict[str, Any]) -> float:
-        """Litres a flush needs: runoff target plus refill to field capacity, all plants."""
+    def _flush_volume_l(self) -> float:
+        """Litres the set flush volume needs for all plants."""
         plants = max(1, int(self._opt(CONF_PLANT_COUNT, DEFAULT_PLANT_COUNT) or 1))
+        return math.ceil(plants * self.flush_volume_ml() / 100.0) / 10.0
+
+    def _flush_recommended_ml(self, data: dict[str, Any]) -> int:
+        """Volume per pot that refills it and reaches the runoff target, in steps of 50 mL."""
         fc, weight = self._pot_cal(0)[0], data.get("weight")
         deficit = max(0.0, fc - weight) if fc and weight else 0.0
-        need = plants * (nutrients.flush_target_ml(self.pot_ml()) + deficit)
-        return float(max(1, math.ceil(need / 1000.0)))
+        need = nutrients.flush_target_ml(self.pot_ml()) + deficit
+        return math.ceil(need / 50.0) * 50
 
     def _flush_state(self) -> dict[str, Any]:
         return self.state.setdefault("flush", {"active": False, "status": "idle"})
@@ -2882,6 +2899,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         on_at, off_at = self._light_window(now)
         if not on_at <= now < off_at:
             raise ValueError("Flush only during lights-on")
+        if self.flush_volume_ml() <= 0:
+            raise ValueError("Set the flush volume per pot first")
         if (self.data or {}).get("irrigation_locked"):
             raise ValueError("Irrigation is locked: " + ", ".join(
                 (self.data or {}).get("irrigation_lock_reasons") or []))
@@ -2895,14 +2914,13 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "applied_ml": 0.0,
             "last_shot_at": None,
             "runoff_ml": [0.0] * self.pot_count(),
-            "target_ml": nutrients.flush_target_ml(self.pot_ml()),
-            "saucer_ml": self.saucer_ml(),
+            "target_ml": self.flush_volume_ml(),
             "target_ec": recipe.get("target_ec"),
         }
         target_ml = round(self.state["flush"]["target_ml"])
         self._grow_log_event(
-            "flush", f"Flush started (target {target_ml} mL runoff per pot)",
-            "flush_started", {"ml": target_ml},
+            "flush", f"Flush started ({target_ml} mL per pot)",
+            "flush_begun", {"ml": target_ml},
         )
         await self.async_save_state()
         await self.async_request_refresh()
@@ -2950,14 +2968,20 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         step = nutrients.flush_step(
             now, on_at <= now < off_at, bool(data.get("irrigation_locked")), busy,
-            list(fl.get("runoff_ml") or []), float(fl.get("target_ml") or 0),
-            float(fl.get("saucer_ml") or 0), fl.get("last_shot_at"), int(fl.get("shots", 0)),
+            float(fl.get("applied_ml") or 0), float(fl.get("target_ml") or 0),
+            fl.get("last_shot_at"), int(fl.get("shots", 0)),
+            # the pump cannot run shorter than one second
+            min_ml=max(5.0, self.flow_ml_min() / 60.0),
         )
         if step.action == "done":
             await self.async_stop_flush(step.reason)
         elif step.action == "shot":
             self._pending_shot = {
-                "ml": steering.pct_to_ml(steering.MAX_SHOT_PCT, self.pot_ml()), "kind": "flush",
+                "ml": min(
+                    steering.pct_to_ml(steering.MAX_SHOT_PCT, self.pot_ml()),
+                    float(fl.get("target_ml") or 0) - float(fl.get("applied_ml") or 0),
+                ),
+                "kind": "flush",
             }
 
     def _light_status(self, photoperiod: float) -> dict[str, Any]:
@@ -3391,7 +3415,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         lock_reasons = self._irrigation_lock_reasons(data)
         blocking = lock_reasons
         if self.flush_active():
-            # A flush saturates the pot on purpose (saucer limit ends it instead)
+            # A flush saturates the pot on purpose (the set volume ends it instead)
             blocking = [r for r in lock_reasons if r not in FLUSH_EXEMPT_LOCKS]
         data["irrigation_enabled"] = bool(self.state.get("irrigation_enabled", True))
         data["irrigation_locked"] = bool(blocking)
@@ -3575,7 +3599,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if self.full_detection() and self._pot_state(i).get("full_log"):
                 # Plant in the pot: "full now" corrects the plant weight, not the pot
                 self._pot_state(i)["recheck"] = True
-                self._learn_full(i, dt_util.now().date().isoformat(), w)
+                self._learn_full(i, self._plant_day(dt_util.now()), w)
                 w = (self._pot_weights() or [w])[i] or w
             else:
                 self._set_pot_cal(i, "fc", w)

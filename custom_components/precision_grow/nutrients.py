@@ -85,7 +85,6 @@ PH_LOCKOUT_LOW = 5.3            # own: runoff pH below = lockout risk
 PH_LOCKOUT_HIGH = 6.8           # own: runoff pH above = lockout risk
 FLUSH_SHOT_INTERVAL_MIN = 10    # task: one flush shot about every 10 min
 FLUSH_MAX_SHOTS = 30            # own: hard stop for a runaway flush
-DEFAULT_SAUCER_ML = 1000.0      # own default saucer capacity per pot
 
 
 def _f(value: Any) -> float | None:
@@ -582,6 +581,11 @@ def flush_target_ml(substrate_ml: float) -> float:
     return round(float(substrate_ml) * FLUSH_RUNOFF_PCT / 100.0, 1)
 
 
+def default_flush_ml(substrate_ml: float) -> float:
+    """Default flush volume per pot: a third of the substrate (runoff target plus refill)."""
+    return max(50.0, round(float(substrate_ml) / 3.0 / 50.0) * 50.0)
+
+
 @dataclass(frozen=True)
 class FlushStep:
     """Decision of one flush control step."""
@@ -595,28 +599,25 @@ def flush_step(
     light: bool,
     locked: bool,
     busy: bool,
-    runoff_ml: list[float | None],
+    applied_ml: float,
     target_ml: float,
-    saucer_ml: float,
     last_shot_at: str | datetime | None,
     shots: int,
     interval_min: float = FLUSH_SHOT_INTERVAL_MIN,
     max_shots: int = FLUSH_MAX_SHOTS,
+    min_ml: float = 5.0,
 ) -> FlushStep:
     """One flush step: end conditions first, then the shot interval.
 
     * lights off -> done ``lights_off``; irrigation lock -> done ``locked``
-    * every pot reached the runoff target -> done ``complete``
-    * any pot reached the saucer limit -> done ``saucer_full``
+    * the set volume is applied and the last shot has settled -> done ``complete``
     * too many shots -> done ``max_shots``
     * pump busy or drain still settling -> wait
     * otherwise a shot every ``interval_min`` minutes
     """
-    vals = [float(v or 0.0) for v in runoff_ml] or [0.0]
-    if saucer_ml > 0 and max(vals) >= saucer_ml:
-        return FlushStep("done", "saucer_full")
-    if min(vals) >= target_ml:
-        return FlushStep("done", "complete")
+    if target_ml - applied_ml < min_ml:
+        # applied_ml counts from the pump start: let the shot and its runoff finish
+        return FlushStep("wait", "running") if busy else FlushStep("done", "complete")
     if not light:
         return FlushStep("done", "lights_off")
     if locked:

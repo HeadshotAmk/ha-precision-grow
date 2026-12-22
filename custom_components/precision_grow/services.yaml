@@ -470,8 +470,8 @@ start_flush:
   name: Start flush
   description: >-
     Run flush shots (max shot size, about every 10 min, lights-on only) until
-    the runoff per pot reaches 25 % of the substrate volume or the saucer
-    limit. All pump safety gates stay active. Empty the saucers first.
+    every pot got the set flush volume (number "Flush volume per pot"). All
+    pump safety gates stay active. Empty saucers or bucket first.
   fields:
     entry_id:
       name: Grow

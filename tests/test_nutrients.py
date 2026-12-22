@@ -282,8 +282,8 @@ def test_flush_needed():
 # ------------------------------------------------------------------ flush step #
 
 def _step(**kw):
-    args = dict(now=NOW, light=True, locked=False, busy=False, runoff_ml=[0.0, 0.0],
-                target_ml=750.0, saucer_ml=1000.0, last_shot_at=None, shots=0)
+    args = dict(now=NOW, light=True, locked=False, busy=False, applied_ml=0.0,
+                target_ml=1000.0, last_shot_at=None, shots=0)
     args.update(kw)
     return nu.flush_step(**args)
 
@@ -294,13 +294,14 @@ def test_flush_step():
     assert _step(last_shot_at=last).action == "wait"
     assert _step(last_shot_at=(NOW - timedelta(minutes=10)).isoformat()).action == "shot"
     assert _step(busy=True).action == "wait"
-    assert _step(runoff_ml=[760, 750]) == nu.FlushStep("done", "complete")
-    assert _step(runoff_ml=[760, 300]).action == "shot"
-    assert _step(runoff_ml=[1000, 300]) == nu.FlushStep("done", "saucer_full")
+    assert _step(applied_ml=1000) == nu.FlushStep("done", "complete")
+    assert _step(applied_ml=1000, busy=True).action == "wait"  # last shot still running
+    assert _step(applied_ml=900).action == "shot"
+    assert _step(applied_ml=997).reason == "complete"  # less than the pump can give
     assert _step(light=False) == nu.FlushStep("done", "lights_off")
     assert _step(locked=True) == nu.FlushStep("done", "locked")
     assert _step(shots=nu.FLUSH_MAX_SHOTS) == nu.FlushStep("done", "max_shots")
-    assert _step(runoff_ml=[None]).action == "shot"
+    assert nu.default_flush_ml(3000) == 1000 and nu.default_flush_ml(100) == 50
     assert nu.flush_target_ml(3000) == 750
 
 

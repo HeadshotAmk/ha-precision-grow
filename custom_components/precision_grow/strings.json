@@ -447,7 +447,7 @@
       "tap_water_ec": { "name": "Tap water EC" },
       "tap_hardness_dh": { "name": "Tap water hardness" },
       "final_flush_days": { "name": "Final flush days" },
-      "saucer_volume_ml": { "name": "Saucer holds (flush)" },
+      "flush_volume_ml": { "name": "Flush volume per pot" },
       "substrate_dry_g": { "name": "Substrate per pot, as bought" },
       "runoff_bucket_l": { "name": "Runoff bucket size" },
       "wilt_weight_pot": { "name": "{pot} emergency shot below (g)" },

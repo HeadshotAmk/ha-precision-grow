@@ -154,13 +154,12 @@ DEFAULT_FAN_RUN_ON: Final = 5.0
 NUM_TAP_WATER_EC: Final = "tap_water_ec"            # tap water EC (mS/cm)
 NUM_TAP_HARDNESS: Final = "tap_hardness_dh"         # tap hardness (°dH), 0 = unknown
 NUM_FINAL_FLUSH_DAYS: Final = "final_flush_days"    # last N flower days without Micro/Bloom, 0 = off
-NUM_SAUCER_VOLUME: Final = "saucer_volume_ml"       # runoff saucer capacity per pot (flush limit)
+NUM_FLUSH_VOLUME: Final = "flush_volume_ml"         # flush solution per pot and flush
 NUM_SUBSTRATE_DRY_G: Final = "substrate_dry_g"     # substrate per pot as bought, before soaking (g)
 NUM_BUCKET_L: Final = "runoff_bucket_l"            # runoff bucket below the tray (L), 0 = none
 DEFAULT_TAP_WATER_EC: Final = 0.5
 DEFAULT_TAP_HARDNESS: Final = 0.0
 DEFAULT_FINAL_FLUSH_DAYS: Final = 7
-DEFAULT_SAUCER_VOLUME: Final = 1000.0
 # Presets whose feed EC comes from the dose calculator instead of ec_by_week
 CALCULATOR_PRESETS: Final = ("ironhead_gh_coco",)
 # Presets of the Athena line: only they use its runoff/feed EC ratio. None yet,

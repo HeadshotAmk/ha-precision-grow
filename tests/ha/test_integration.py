@@ -375,7 +375,7 @@ async def test_nutrient_entities_and_calculate_mix(hass: HomeAssistant, tmp_path
         ("sensor", "ec_per_ml_learned"), ("sensor", "flush_status"),
         ("binary_sensor", "flush_recommended"),
         ("number", "tap_water_ec"), ("number", "tap_hardness_dh"),
-        ("number", "final_flush_days"), ("number", "saucer_volume_ml"),
+        ("number", "final_flush_days"), ("number", "flush_volume_ml"),
         ("button", "start_flush"), ("button", "stop_flush"),
     ):
         eid = _uid_entity(hass, entry, platform, key)
@@ -428,7 +428,7 @@ async def test_flush_start_stop(hass, freezer, tmp_path):
         "button", "press", {"entity_id": _uid_entity(hass, entry, "button", "start_flush")},
         blocking=True,
     )
-    assert c.flush_active() and c.state["flush"]["target_ml"] == 750
+    assert c.flush_active() and c.state["flush"]["target_ml"] == 1000
     status = _uid_entity(hass, entry, "sensor", "flush_status")
     # next update queues a flush shot even with automatic irrigation off
     assert not c.state["auto_irrigation"]
@@ -462,6 +462,54 @@ async def test_flush_start_stop(hass, freezer, tmp_path):
     # flush logged in the grow log
     today = dt_util.now().date().isoformat()
     assert any(e["type"] == "flush" for e in c.state["diary"][today]["events"])
+
+
+async def test_flush_gives_the_set_volume(hass, freezer, tmp_path):
+    """The flush ends after the set volume, the last shot is only the rest."""
+    freezer.move_to(datetime(2026, 12, 8, 9, 0, tzinfo=dt_util.UTC))  # 10:00 Berlin
+    entry = await _irrigation_entry(hass, tmp_path, with_tank=True)
+    reg = er.async_get(hass)
+    reg.async_get_or_create("number", DOMAIN, f"{entry.entry_id}_saucer_volume_ml")
+    c = await _start(hass, entry)
+    assert _uid_entity(hass, entry, "number", "saucer_volume_ml") is None  # replaced
+    hass.states.async_set(WEIGHT, "2000")
+    await hass.services.async_call("number", "set_value", {
+        "entity_id": _uid_entity(hass, entry, "number", "flush_volume_ml"), "value": 250}, blocking=True)
+    await hass.services.async_call(DOMAIN, "start_flush", {}, blocking=True)
+    for _ in range(600):
+        await _tick(hass, freezer, 5)
+        if not c.flush_active():
+            break
+    fl = c.state["flush"]
+    assert fl["status"] == "complete"
+    assert fl["applied_ml"] == pytest.approx(250, abs=5)
+    assert fl["shots"] >= 2
+    assert hass.states.get(PUMP).state == "off"
+
+
+async def test_night_light_keeps_the_day_together(hass, freezer, tmp_path):
+    """Lights on 20:00-08:00: midnight must not reset the counters, lights-on does."""
+    freezer.move_to(datetime(2026, 12, 8, 21, 0, tzinfo=dt_util.UTC))  # 22:00 Berlin
+    entry = await _irrigation_entry(hass, tmp_path, with_tank=True)
+    c = await _start(hass, entry)
+    c.lights_on = lambda: "20:00"
+    c._reset_irrigation_day()
+    assert c.state["irrigation_day"] == "2026-12-08"
+    c.state.update(irrigation_shots=7, drain_day_ml=150.0, drain_shot_day_ml=900.0)
+    freezer.move_to(datetime(2026, 12, 9, 1, 0, tzinfo=dt_util.UTC))  # 02:00, same plant day
+    c._reset_irrigation_day()
+    assert c.state["irrigation_shots"] == 7
+    freezer.move_to(datetime(2026, 12, 9, 19, 5, tzinfo=dt_util.UTC))  # 20:05, lights on again
+    c._reset_irrigation_day()
+    assert c.state["irrigation_shots"] == 0
+    assert c.state["irrigation_day"] == "2026-12-09"
+    assert c.state["runoff_history"][-1]["date"] == "2026-12-08"
+    assert c.state["runoff_history"][-1]["pct"] == pytest.approx(5.0)
+    # lights-on moved to later the same evening: the limits do not start over
+    c.state["irrigation_shots"] = 3
+    c.lights_on = lambda: "23:00"
+    c._reset_irrigation_day()
+    assert c.state["irrigation_shots"] == 3
 
 
 async def test_flush_refused_lights_off(hass, freezer, tmp_path):
@@ -1015,7 +1063,11 @@ async def test_flush_recipe_volume_covers_all_plants(hass, freezer, tmp_path):
     c = await _start(hass, entry)
     hass.states.async_set(WEIGHT, "1500")  # 500 g below field capacity
     await c.async_refresh()
-    # 4 plants x (750 mL runoff + 500 mL refill) = 5 L
+    recipe = c.data["flush_recipe"]
+    assert recipe["recommended_ml"] == 1250  # 750 mL runoff + 500 mL refill
+    assert recipe["mix"]["volume_l"] == 4.0  # 4 plants x 1000 mL set by default
+    c.state["numbers"]["flush_volume_ml"] = 1250
+    await c.async_refresh()
     assert c.data["flush_recipe"]["mix"]["volume_l"] == 5.0
 
 

@@ -70,7 +70,7 @@ device name + entity name (examples below use the `grow1` prefix).
 | `mix_target_ec` | mS/cm | target for the next refill; attr `reason` (hold · raise · lower · wait_second_log · recipe · final_flush) |
 | `nutrient_stage` | enum | veg · bloom · final_flush; attrs `dose_pct`, `days_to_final_flush` |
 | `ec_per_ml_learned` | mS/cm per mL/L | learned from tank fills with doses (default 0.40); attr `samples` |
-| `flush_status` | enum | idle · running · complete · stopped · saucer_full · lights_off · locked · max_shots; attrs runoff per pot, shots, flush recipe |
+| `flush_status` | enum | idle · running · complete · stopped · lights_off · locked · max_shots; attrs runoff per pot, shots, flush recipe |
 
 ### Reservoir
 | Entity | Unit | Notes |
@@ -128,7 +128,7 @@ Settings: `photoperiod`, `flower_photoperiod`, `leaf_offset`, `power_price`,
 `container_size`, `tank_volume`, `flower_postpone_days`,
 `ppfd_at_full`, `ppfd_ref_distance`, `light_distance`, `ppfd_manual`.
 Nutrients: `tap_water_ec`, `tap_hardness_dh` (0 = unknown), `final_flush_days` (0 = off),
-`saucer_volume_ml` (runoff limit per pot during a flush).
+`flush_volume_ml` (flush solution per pot and flush, default a third of the substrate).
 Safety: `max_shot_seconds` and `max_daily_runtime_min` (empty = derived from pot size and
 flow), `max_shots_per_day`, `max_saturation_pct` (vs full saturation), `dripper_flow_ml_min`
 (default until the flow is learned), `wilt_weight_g` (*Emergency shot below*, minimum pot weight, 0 = off; pots 2–4:
