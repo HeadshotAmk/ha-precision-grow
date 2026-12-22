@@ -495,11 +495,6 @@ def test_resolve_pot_index(value, index):
     assert const.resolve_pot_index(value, ["Left", "Right", "Back"]) == index
 
 
-@pytest.mark.parametrize(("index", "key"), [(1, "wilt_weight_g"), (2, "wilt_weight_g_pot2")])
-def test_wilt_weight_key(index, key):
-    assert const.wilt_weight_key(index) == key
-
-
 # --------------------------------------------------------------------------- #
 # Feeds other than Athena: runoff EC = feed EC + 0.2 to 1.0
 # --------------------------------------------------------------------------- #

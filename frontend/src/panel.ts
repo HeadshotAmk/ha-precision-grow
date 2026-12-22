@@ -14,11 +14,14 @@ import { NUTRIENTS_HISTORY, nutrientsTab } from "./tabs/nutrients";
 import { OVERVIEW_HISTORY, overviewTab } from "./tabs/overview";
 import { REPORTS_HISTORY, reportsTab } from "./tabs/reports";
 import { ROOTZONE_HISTORY, rootzoneTab } from "./tabs/rootzone";
+import { repotBanner } from "./tabs/repot";
 import { settingsTab } from "./tabs/settings";
 import { flushWaiting, workActive, onlyBucketFull } from "./tabs/todo";
 import type { Grow, History, HomeAssistant } from "./types";
 
 const REFRESH_MS = 5 * 60 * 1000;
+// While repotting the settings show the live scale reading and the finished steps
+const REPOT_REFRESH_MS = 10 * 1000;
 const HOUR_MS = 3600 * 1000;
 // The recorder keeps states for 10 days by default; longer charts start with statistics.
 const STATES_HOURS = 9 * 24;
@@ -65,6 +68,7 @@ class PrecisionGrowPanel extends LitElement {
   private _error: string | null = null;
   private _history: History = {};
   private _timer?: number;
+  private _repotTimer?: number;
   private _shownTab?: HTMLElement;
 
   constructor() {
@@ -81,11 +85,15 @@ class PrecisionGrowPanel extends LitElement {
   connectedCallback(): void {
     super.connectedCallback();
     this._timer = window.setInterval(() => this._refresh(), REFRESH_MS);
+    this._repotTimer = window.setInterval(() => {
+      if (this._tab === "settings" && this._grow?.repot) this._refresh();
+    }, REPOT_REFRESH_MS);
   }
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
     if (this._timer) window.clearInterval(this._timer);
+    if (this._repotTimer) window.clearInterval(this._repotTimer);
   }
 
   protected firstUpdated(): void {
@@ -235,7 +243,8 @@ class PrecisionGrowPanel extends LitElement {
     const t = this._t;
     const u = t.ui;
     const g = c.grow;
-    if (flushWaiting(c)) return html`${this._flushBanner(c)}${workActive(c) ? this._workBanner(c) : nothing}`;
+    if (flushWaiting(c)) return html`${this._flushBanner(c)}${repotBanner(c)}${workActive(c) ? this._workBanner(c) : nothing}`;
+    if (g.repot) return repotBanner(c);
     if (workActive(c)) return this._workBanner(c);
     const week = c.num("week_in_phase");
     const day = c.num("day_in_phase");

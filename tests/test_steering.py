@@ -225,14 +225,12 @@ def test_anti_drown_at_saturation_not_fc():
 # --------------------------------------------------------------------------- #
 # Safety: wilting (R23) and substrate wet (R24)
 # --------------------------------------------------------------------------- #
-@pytest.mark.parametrize("dryback,wilt,expected", [
-    (59.0, None, False),
-    (61.0, None, True),       # stretch max 50 + 10
-    (30.0, 2300.0, True),     # weight below W_wilt
-    (30.0, 0.0, False),       # 0 = off
+@pytest.mark.parametrize("dryback,expected", [
+    (59.0, False),
+    (61.0, True),             # stretch max 50 + 10
 ])
-def test_wilting(dryback, wilt, expected):
-    s = summary(pot(weight_at(dryback), w_wilt=wilt))
+def test_wilting(dryback, expected):
+    s = summary(pot(weight_at(dryback)))
     assert st.is_wilting(targets("stretch"), s) is expected
 
 

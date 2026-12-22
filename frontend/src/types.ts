@@ -39,12 +39,25 @@ export interface Grow {
   saturation_weight?: number | null;
   /** Running plant work, null when there is none. */
   work?: { since: string | null; done: boolean | null } | null;
+  /** Guided repotting, null when there is none. ``missing``: names of pots with a scale, not full yet. */
+  repot?: { since: string; size: boolean; pots: RepotPot[]; missing: string[] } | null;
+  /** Dryback (%) at which the emergency shot comes. */
+  emergency_dryback?: number | null;
   /** Safety limits set by hand; the others are derived. */
   safety_overrides?: string[];
   pots?: PotInfo[];
   runoff_slots?: { index: number; name: string }[];
   history?: GrowHistory;
   dryback_rates?: Record<string, number | null>;
+}
+
+export interface RepotPot {
+  /** Old substrate (g) that moves along. */
+  coco: number;
+  perlite: number;
+  empty: boolean;
+  substrate: boolean;
+  full: boolean;
 }
 
 export interface PotInfo {
@@ -55,7 +68,6 @@ export interface PotInfo {
   runoff_today_pct: number | null;
   field_capacity: number | null;
   dry_weight: number | null;
-  wilt_weight: number | null;
   saturation_weight: number | null;
   calibrated: boolean;
   fc_measured?: boolean;

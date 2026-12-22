@@ -1790,3 +1790,146 @@ async def test_tank_measured_and_topped_up(hass, freezer, tmp_path):
     assert c.state["reservoir_lock"] is False
     assert day["events"][-1]["key"] == "tank_fill"
     assert day["events"][-1]["params"]["added_l"] == 5
+
+
+# --------------------------------------------------------------------------- #
+# Guided repotting
+# --------------------------------------------------------------------------- #
+async def _service(hass, name, entry, **data):
+    await hass.services.async_call(
+        DOMAIN, name, {"entry_id": entry.entry_id, **data}, blocking=True)
+
+
+async def _repot_ready(hass, freezer, tmp_path):
+    """Two pots, 300 g and 200 g of plant, 100 g coco + 50 g perlite in the old substrate."""
+    entry, c = await _two_pots(hass, tmp_path, freezer, hour=7)
+    for i, plant in enumerate((300.0, 200.0)):
+        c._pot_state(i).update(plant_g=plant, plant_base=0.0, coco_g=100.0, perlite_g=50.0)
+    await _service(hass, "repot", entry, action="start")
+    return entry, c
+
+
+async def _new_substrate_and_empty(hass, freezer, entry, weight_entity, pot):
+    hass.states.async_set(weight_entity, "400")  # new pot, saucer and feet
+    await _ticks(hass, freezer, 2)
+    await _service(hass, "calibrate_pot", entry, pot=pot, step="empty")
+    await _service(hass, "set_substrate", entry, pot=pot, coco_g=600, perlite_g=200)
+
+
+async def _full(hass, freezer, entry, weight_entity, pot, weight):
+    hass.states.async_set(weight_entity, str(weight))
+    await _ticks(hass, freezer, 2)
+    await _service(hass, "calibrate_pot", entry, pot=pot, step="full")
+
+
+async def test_repot_full_flow(hass, freezer, tmp_path):
+    entry, c = await _repot_ready(hass, freezer, tmp_path)
+    assert c.data["steering_status"] == "repot" and c.data["irrigation_lock_reasons"] == ["repot"]
+    with pytest.raises(ServiceValidationError):
+        await _service(hass, "repot", entry, action="start")
+    with pytest.raises(ServiceValidationError):  # size is missing
+        await _service(hass, "repot", entry, action="finish")
+    await _service(hass, "repot", entry, action="size", container_size_ml=11000)
+    assert c.pot_ml() == 11000 and c.state["repot"]["size"]
+    with pytest.raises(ServiceValidationError):  # empty pot and substrate first
+        await _service(hass, "calibrate_pot", entry, pot=1, step="full")
+    for pot, scale in ((1, WEIGHT), (2, WEIGHT2)):
+        assert c.repot_missing() == ["Left", "Right"][pot - 1:]
+        with pytest.raises(ServiceValidationError):
+            await _service(hass, "repot", entry, action="finish")
+        await _new_substrate_and_empty(hass, freezer, entry, scale, pot)
+        await _full(hass, freezer, entry, scale, pot, 4000)
+    # old substrate (150 g) moves along, the plant is known from the old pot
+    assert c._pot_state(0)["coco_g"] == 700 and c._pot_state(0)["perlite_g"] == 250
+    assert c._base_dry(0) == pytest.approx(400 + 950)
+    assert c.state["field_capacity"] == pytest.approx(3700)
+    assert c._pot_state(1)["w_fc"] == pytest.approx(3800)
+    await _service(hass, "repot", entry, action="finish")
+    await _ticks(hass, freezer, 2)
+    assert not c.state.get("repot") and c.data["steering_status"] != "repot"
+    assert c.state["veg_first_dryback_pending"] is True
+    events = c.state["diary"][dt_util.now().date().isoformat()]["events"]
+    assert next(e for e in events if e.get("key") == "repotted")["params"] == {"l": 11.0}
+
+
+async def test_repot_cancel_only_before_the_first_weighing(hass, freezer, tmp_path):
+    entry, c = await _repot_ready(hass, freezer, tmp_path)
+    old = c.pot_ml()
+    await _service(hass, "repot", entry, action="size", container_size_ml=11000)
+    await _service(hass, "repot", entry, action="cancel")
+    await _ticks(hass, freezer, 2)
+    assert not c.state.get("repot") and c.pot_ml() == old
+    assert "repot" not in c.data["irrigation_lock_reasons"]
+    await _service(hass, "repot", entry, action="start")
+    hass.states.async_set(WEIGHT, "400")
+    await _service(hass, "calibrate_pot", entry, pot=1, step="empty")
+    with pytest.raises(ServiceValidationError):
+        await _service(hass, "repot", entry, action="cancel")
+    assert c.state["repot"]
+
+
+async def test_repot_survives_a_restart(hass, freezer, tmp_path):
+    entry, c = await _repot_ready(hass, freezer, tmp_path)
+    await _service(hass, "repot", entry, action="size", container_size_ml=11000)
+    await _new_substrate_and_empty(hass, freezer, entry, WEIGHT, 1)
+    before = c.state["repot"]
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    c = entry.runtime_data
+    await c.async_refresh()
+    assert c.state["repot"]["pots"] == before["pots"] and c.state["repot"]["size"]
+    assert c.pot_ml() == 11000 and c.data["steering_status"] == "repot"
+    assert hass.states.get(PUMP).state == "off"
+    await _full(hass, freezer, entry, WEIGHT, 1, 4000)
+    assert c.state["field_capacity"] == pytest.approx(3700)
+
+
+async def test_repot_reminds_every_two_hours(hass, freezer, tmp_path):
+    entry, c = await _repot_ready(hass, freezer, tmp_path)
+    with patch.object(c, "_notify", wraps=c._notify) as notify:
+        def reminders():
+            return sum(k.kwargs.get("notification_id") == f"pg_repot_{entry.entry_id}"
+                       for k in notify.call_args_list)
+
+        for _ in range(23):  # 1 h 55 min
+            await _tick(hass, freezer, 300)
+            await c.async_refresh()
+        assert reminders() == 0
+        for _ in range(2):
+            await _tick(hass, freezer, 300)
+            await c.async_refresh()
+        assert reminders() == 1
+        for _ in range(24):
+            await _tick(hass, freezer, 300)
+            await c.async_refresh()
+        assert reminders() == 2
+
+
+async def test_repot_with_an_unavailable_scale(hass, freezer, tmp_path):
+    entry, c = await _repot_ready(hass, freezer, tmp_path)
+    await _service(hass, "repot", entry, action="size", container_size_ml=11000)
+    hass.states.async_set(WEIGHT2, "unavailable")
+    await c.async_refresh()
+    assert c.repot_missing() == ["Left"]
+    with pytest.raises(ServiceValidationError):
+        await _service(hass, "calibrate_pot", entry, pot=2, step="empty")
+    await _new_substrate_and_empty(hass, freezer, entry, WEIGHT, 1)
+    await _full(hass, freezer, entry, WEIGHT, 1, 4000)
+    await _service(hass, "repot", entry, action="finish")  # the silent scale does not block
+    assert not c.state.get("repot")
+    # but the old values are gone, otherwise the heavier new pot would look wet
+    hass.states.async_set(WEIGHT2, "4200")
+    await c.async_refresh()
+    assert c._pot_cal(1) == (None, None)
+    assert c._pot_cal(0)[0] is not None
+
+
+async def test_repot_pot_is_full_twice(hass, freezer, tmp_path):
+    entry, c = await _repot_ready(hass, freezer, tmp_path)
+    await _new_substrate_and_empty(hass, freezer, entry, WEIGHT, 1)
+    await _full(hass, freezer, entry, WEIGHT, 1, 4000)
+    await _service(hass, "calibrate_pot", entry, pot=1, step="full")
+    assert c.state["field_capacity"] == pytest.approx(3700)  # plant taken off once
+    assert c.plant_weight(0) == pytest.approx(300)
+    await _full(hass, freezer, entry, WEIGHT, 1, 4100)  # watered again
+    assert c.state["field_capacity"] == pytest.approx(3800)

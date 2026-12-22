@@ -32,7 +32,7 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
   3 % below it, size = measured dryback, 1–6 %; veg only above 20 %), the last shot is planned
   from the measured day/night/P0 dryback rates (3-day mean, max ±15 min per day) so the P3
   target is reached at lights-on. Safety: emergency 2 % shot + alarm at the wilting point
-  (dryback > target max + 10 % or below the emergency shot weight, also at night; with a full runoff bucket already in the middle
+  (dryback > target max + 10 %, also at night; with a full runoff bucket already in the middle
   of the night target, at most 45 %), P1 delay of up to
   4 h when the substrate is still wet, no single shot above 6 %. The flow per pot is learned
   from the weight rise of shots. Needs the dry weight of the pot, weighed once before planting. Disable the
@@ -139,7 +139,11 @@ scales; plants without a scale get the same water but are not watched.
 That is all. From then on *Full pot detection* (switch, default on) waters P1 until a shot no
 longer makes the pot heavier. That weight is the field capacity of the day; what it gained
 since the first one is the plant. Field capacity, dry weight and the emergency shot line follow the
-growing plant, also a net or clips pulling on it. After repotting, start again at step 1.
+growing plant, also a net or clips pulling on it.
+
+**Repotting:** press **Repotting** in the settings. The panel leads through the new pot size and,
+per scale, empty pot, new coco and perlite, then plant, water and **Pot is full**. Irrigation
+pauses until **Repotting done**. See [docs/setup.md](docs/setup.md#repotting-into-new-pots).
 
 **Plant work** (defoliating, lollipopping, training, taking plants out of the tent):
 

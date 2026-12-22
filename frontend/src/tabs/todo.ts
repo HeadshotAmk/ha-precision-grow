@@ -93,7 +93,7 @@ export function todos(c: Ctx): Todo[] {
   }
   const reasons = (c.state("irrigation_locked")?.attributes.reasons ?? []) as string[];
   // pauses are no lock: a pot taken out has its own entry, plant work the red header
-  const locks = reasons.filter((r) => r !== "pot_off" && r !== "plant_work" && r !== "flush_pump");
+  const locks = reasons.filter((r) => r !== "pot_off" && r !== "plant_work" && r !== "repot" && r !== "flush_pump");
   if (on(c, "irrigation_locked") && (locks.length || !reasons.length) && !onlyBucketFull(c)) {
     out.push({ severity: "critical", title: u.locked, covers: ["irrigation_locked"],
       why: locks.map((r) => t.lock_reasons[r] ?? r).join(", "),
@@ -171,7 +171,8 @@ export function todos(c: Ctx): Todo[] {
       action: html`<button class="action" @click=${() => c.goTab("log")}>${u.details}</button>` });
   }
 
-  const covered = new Set([...out.flatMap((o) => o.covers ?? []), "plant_work", "flush_wait_pump", "flush_wait_tank"]);
+  const covered = new Set([...out.flatMap((o) => o.covers ?? []), "plant_work", "repot", "flush_wait_pump", "flush_wait_tank",
+    ...(c.grow.repot ? ["steering_needs_calibration"] : [])]);
   const alerts = (c.state("alert_level")?.attributes.items ?? []) as Alert[];
   for (const a of alerts) {
     if (a.key && covered.has(a.key)) continue;

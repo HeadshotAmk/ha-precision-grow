@@ -107,10 +107,7 @@ export function weightChart(c: Ctx, pot = 0, height = 240, perPot = false): Tpl 
       label: `${u.dryback_target} ${c.number(band[0], 0)}–${c.number(band[1], 0)} %`,
       points: [[start, w(band[1]), w(band[0])], [now, w(band[1]), w(band[0])]],
     });
-    const wilt = info?.wilt_weight ?? w(band[1] + 10);
-    rules.push({ y: wilt, label: info?.wilt_weight ? u.wilt : u.wilt_derived, tone: "critical" });
-  } else if (info?.wilt_weight) {
-    rules.push({ y: info.wilt_weight, label: u.wilt, tone: "critical" });
+    rules.push({ y: w(c.grow.emergency_dryback ?? band[1] + 10), label: u.wilt, tone: "critical" });
   }
 
   const spans: PlotSpan[] = [];

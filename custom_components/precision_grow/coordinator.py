@@ -3937,6 +3937,12 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 raise ValueError("Enter the new pot size first")
             if missing := self.repot_missing():
                 raise ValueError("Not weighed as full yet: " + ", ".join(missing))
+            for i, p in enumerate(repot["pots"]):
+                if not (p["empty"] and p["substrate"]):
+                    # The scale was silent: with the values of the old pot the heavier
+                    # new one would look wet and get no water
+                    self._new_pot(i)
+                    self._set_pot_cal(i, "dry", None)
             self._end_repot()
             self._first_dryback()
             self._grow_log_event(

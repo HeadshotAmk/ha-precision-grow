@@ -5,6 +5,7 @@ import { keyed } from "lit/directives/keyed.js";
 import "../confirm-button";
 import { formValues, numberField, pressButton, selectApply, timeField, toNumber, type Ctx, type Tpl } from "../ctx";
 import { fill } from "../i18n";
+import { repotCard, repotStart } from "./repot";
 
 /** Phases before flowering: afterwards the 12/12 switch has nothing left to do. */
 const VEG_PHASES = ["seedling", "clone", "veg"];
@@ -156,7 +157,8 @@ function calibrationCard(c: Ctx): Tpl {
         ${pressButton(c, "cal_res_empty", t.save_empty, `${t.res_empty}: ${sourceValue(c, "sensor_reservoir")}?`)}
         ${pressButton(c, "cal_res_full", t.save_full, `${t.res_full}: ${sourceValue(c, "sensor_reservoir")}?`)}
       </div>` : nothing}
-    ${hasWeight ? html`<h3>${t.cal_pot}</h3>${potCalibration(c)}
+    ${repotStart(c)}
+    ${hasWeight ? html`${c.grow.repot ? nothing : html`<h3>${t.cal_pot}</h3>${potCalibration(c)}`}
       <h3>${t.ui.bucket}</h3>${bucketRow(c)}` : nothing}
     <h3>${t.lvpd}</h3>
     <div class="fields">${numberField(c, "leaf_offset", t.leaf_offset, { hint: t.leaf_hint })}</div>
@@ -195,7 +197,7 @@ function growCard(c: Ctx): Tpl {
   return html`<div class="card">
     <h2>${t.settings_grow}</h2>
     <div class="fields">
-      ${numberField(c, "container_size_ml", t.container_size)}
+      ${c.grow.repot ? nothing : numberField(c, "container_size_ml", t.container_size)}
       ${numberField(c, "tank_volume_l", t.tank_volume)}
       ${numberField(c, "power_price", t.power_price)}
     </div>
@@ -229,7 +231,7 @@ function toolsCard(c: Ctx): Tpl {
 }
 
 export function settingsTab(c: Ctx): Tpl {
-  return html`<div class="cols wide">
+  return html`${repotCard(c)}<div class="cols wide">
     <div class="col">${lightCard(c)}${calibrationCard(c)}${growCard(c)}</div>
     <div class="col">${phaseCard(c)}${safetyCard(c)}${toolsCard(c)}</div>
   </div>`;

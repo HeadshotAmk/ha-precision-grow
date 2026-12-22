@@ -42,8 +42,7 @@ steering uses the median pot, the safety (emergency shot) the driest pot
 and the anti-drown lock the wettest pot. Keep the order of existing pots: calibration
 and logs belong to the pot position. Grows created before 0.6.0 are migrated
 automatically (config entry version 2: the weight sensor becomes pot 1, entity IDs stay).
-With more than one pot each pot gets its own weight, dryback and runoff-today sensor and
-a number for the emergency shot weight.
+With more than one pot each pot gets its own weight, dryback and runoff-today sensor.
 
 Plants without a scale are named under *Configure → Name plants without a scale*; the names
 appear in the runoff log, the grow log and the tables.
@@ -184,8 +183,8 @@ under Developer Tools → States.
 - **No scale:** without any reading for an hour, *Automatic irrigation* repeats yesterday's shots
   at 70 % while the lights are on, with an alert.
 - **Automatic irrigation:** turn on the switch *Automatic irrigation* and disable the
-  `dryback_irrigation` blueprint. The flow per pot is learned from the first shots;
-  optionally set *Emergency shot below (g)* as a hard lower limit.
+  `dryback_irrigation` blueprint. The flow per pot is learned from the first shots. The
+  emergency shot comes by itself when a pot dries back further than the phase allows.
 - **Low tank:** below 10 % the pump is locked, and only a refill to 15 % (or a logged tank fill)
   opens it again. A silent level sensor does not open the lock.
 - **Reservoir:** press *Calibrate Reservoir Empty* (pump just covered) and
@@ -275,5 +274,28 @@ the **tap hardness** in °dH (0 = unknown). Everything else is automatic:
 
 The flower phase follows the flower day automatically (stretch W1–4, bulk from W5,
 finish the last 14 days). Picking a phase in the select overrides this until the next
-phase boundary. The 12/12 switch (veg → stretch) and the harvest stay manual. After
-transplanting press **Transplanted**: veg waits for the first 50 % dryback before P1.
+phase boundary. The 12/12 switch (veg → stretch) and the harvest stay manual.
+
+### Repotting into new pots
+
+Use the guided repotting in the panel: tab **Settings**, **Repotting** above the pot
+calibration. Irrigation pauses from then on, the header is red on every tab and a push
+reminds you every 2 hours.
+
+1. Enter the new pot size in litres (comma or dot).
+2. For each scale: put the new empty pot with saucer and feet on it and weigh it
+   (**Save empty pot**).
+3. Weigh and enter only the **new** coco and perlite. The substrate of the old pot moves
+   along and is added by itself.
+4. Put the plant in, water until runoff, wait until it stops dripping, press **Pot is full**.
+   The plant weight known from the old pot is taken off, so it does not count as water.
+5. Press **Repotting done**. Veg then waits for the first 50 % dryback before P1.
+
+**Cancel** is offered only before the first weighing (empty pot or substrate); after that the
+repotting has to be finished. **Repotting done** needs the new size and every pot with a
+working scale weighed as full. A pot whose scale sends no value does not block it; if it was
+never weighed, the values of the old pot are dropped (the heavier new pot would look wet).
+Check the scales before you start, and calibrate such a pot as soon as its scale works again. Plants without a scale are just repotted.
+
+The button **Transplanted** remains for a transplant without new weighing (for example
+without scales): veg waits for the first 50 % dryback before P1.
