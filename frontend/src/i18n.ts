@@ -990,6 +990,8 @@ const EN = {
     climate_humidifier_tank_empty: "Humidifier tank empty",
     climate_water_less: "VPD low: watering a little less",
     climate_sensor_error: "Climate automation: temperature/humidity sensor unavailable",
+    pump_stuck_on: "Pump does not switch off: pull the plug", pump_no_start: "Pump does not start: check plug and power",
+    pump_unavailable: "Pump unreachable: no irrigation",
   } as Record<string, string>,
   lock_reasons: {
     kill_switch: "switched off", pot_off: "pot not on the scale", plant_work: "plant work", repot: "repotting", flush_pump: "pump is being moved",
@@ -1021,6 +1023,7 @@ const EN = {
     plant_added: "{pot}: plant about {g} g heavier on the scale (support or clip added)",
     scale_lost: "Scale of {pot} sends no value", scale_back: "Scale of {pot} is back after {min} min",
     backup_started: "Backup mode started: 70 % of yesterday's shots",
+    pump_forced_off: "Pump ran too long and was switched off", pump_no_start: "Pump does not start",
   } as Record<string, string>,
 };
 
@@ -1343,6 +1346,8 @@ const DE: typeof EN = {
     climate_humidifier_tank_empty: "Befeuchter-Tank leer",
     climate_water_less: "VPD niedrig: es wird etwas weniger gegossen",
     climate_sensor_error: "Klimaautomatik: Temperatur-/Feuchtesensor nicht erreichbar",
+    pump_stuck_on: "Pumpe geht nicht aus: Stecker ziehen", pump_no_start: "Pumpe geht nicht an: Steckdose und Strom prüfen",
+    pump_unavailable: "Pumpe nicht erreichbar: es wird nicht gegossen",
   },
   lock_reasons: {
     kill_switch: "ausgeschaltet", pot_off: "Topf nicht auf der Waage", plant_work: "Pflanzenarbeit", repot: "Umtopfen", flush_pump: "Pumpe wird umgestellt",
@@ -1374,6 +1379,7 @@ const DE: typeof EN = {
     plant_added: "{pot}: Pflanze etwa {g} g schwerer auf der Waage (Stütze oder Clip dazu)",
     scale_lost: "Waage {pot} liefert keinen Wert", scale_back: "Waage {pot} nach {min} min wieder da",
     backup_started: "Notbetrieb gestartet: 70 % der Shots von gestern",
+    pump_forced_off: "Pumpe lief zu lange und wurde abgeschaltet", pump_no_start: "Pumpe geht nicht an",
   },
 };
 

@@ -190,6 +190,18 @@ UPDATE_INTERVAL_SECONDS = 30
 STORAGE_VERSION = 1
 RATE_WINDOW_MIN = 10.0  # own: minutes between two transpiration/dryback rate samples
 STATE_SAVE_DEBOUNCE = 300  # seconds; debounced disk write for per-cycle mutations
+PUMP_START_WAIT_S = 60  # an accepted start has to show up as "on" within this time
+PUMP_RETRY_MIN = 5  # pause before the next start after a failed one
+PUMP_START_FAILS = 2  # failed starts in a row before the alert
+ALERT_REPEAT_MIN = 120  # an alert that comes and goes is pushed again after this time
+ALERT_REPEAT_CRITICAL_MIN = 30
+# Warnings about something broken: pushed also while other warnings are active.
+# Measured values off target (VPD, dryback, ...) only push the first time.
+PUSH_WARNINGS = {
+    "climate_too_warm_no_cooling", "climate_too_cold_no_heater", "climate_too_humid_no_device",
+    "climate_too_dry_no_device", "climate_humidifier_tank_empty", "circulation_off",
+    "irrigation_locked", "scale_missing", "backup_mode", "drain_blocked", "pot_off",
+}
 REPORT_WAIT_MIN = 30  # daily report: wait this long for the drain of the last shot
 
 SHOT_LOG_MAX = 300        # own: keep the last 300 shots (~2 weeks) in the state store
@@ -218,6 +230,7 @@ BUCKET_FULL_PCT = 95.0
 # A full bucket never dries out the coco: better a puddle than dead roots.
 # Backup shots count too, without a scale nobody sees a dry pot.
 BUCKET_FULL_KINDS = ("emergency", "backup")
+EMERGENCY_EXEMPT_LOCKS = {"bucket_full", "daily_shot_cap"}
 POT_OFF_WARN_MIN = 60.0  # own: a pot off its scale for an hour was probably forgotten
 # A flush saturates the pot on purpose, and the pump stands in the flush solution
 # instead of the tank: neither the pot nor the tank locks apply.
@@ -275,6 +288,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._guard_ready = False          # pump watchdog armed -> auto may start shots
         self._pending_shot: dict[str, Any] | None = None
         self._auto_shot: dict[str, Any] | None = None
+        self._pump_off_since: datetime | None = None  # switched off, but not yet confirmed
+        self._pump_retry_at: datetime | None = None  # no automatic start before this time
         self._auto_off_cancel = None
         self._shot_start: dict[str, Any] | None = None
         self._last_decision: steering.Decision | None = None
@@ -998,7 +1013,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if pump:
                 st = self.hass.states.get(pump)
                 if st is not None and st.state == "on":
-                    await self._set_device(pump, False)
+                    await self._pump_switch_off(pump)
         await self.async_save_state()
         await self.async_request_refresh()
 
@@ -1067,11 +1082,21 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             for i, w_after in enumerate(weights_after):
                 w_start = starts[i] if i < len(starts) else None
                 if w_after is not None and w_start is not None:
-                    potweight.add_shot(self._pot_state(i), pending["day_key"], {
+                    w_off = (pending.get("weights_off") or [])[i:i + 1]
+                    shot = {
                         "ml": round(float(pending["shot_ml"]), 1),
                         "t0": started.timestamp(), "w0": w_start,
                         "t1": dt_util.now().timestamp(), "w1": w_after,
-                    })
+                        "off": w_off[0] if w_off else None,
+                    }
+                    potweight.add_shot(self._pot_state(i), pending["day_key"], shot)
+                    if (
+                        self._pot_state(i).get("no_water_day")
+                        and shot["off"] is not None and shot["ml"] >= potweight.MIN_SHOT_ML
+                        and potweight.arrived(shot)
+                    ):
+                        self._pot_state(i)["no_water_day"] = None
+                        self._water_is_back()
         # Pots 2-4: own drain, W_peak and W_sat (same shot volume per pot)
         before = pending.get("weights_before") or []
         off = pending.get("weights_off") or []
@@ -1166,14 +1191,24 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if ts is None or not prev_on <= ts < prev_on + timedelta(hours=photoperiod):
                 continue
             if shot.get("kind") in ("p1", "p2", "emergency", "backup") and shot.get("ml"):
-                plan.append((ts - prev_on, float(shot["ml"])))
+                # A shot of the backup mode is already reduced
+                factor = 1.0 if shot["kind"] == "backup" else BACKUP_FACTOR
+                plan.append((ts - prev_on, float(shot["ml"]) * factor))
+        plan.sort()
         done = self.state.get("backup_done") or {}
-        if done.get("day") != on_at.date().isoformat():
-            done = {"day": on_at.date().isoformat(), "n": 0}
-        due = [p for p in sorted(plan) if on_at + p[0] <= now]
+        if done.get("day") != on_at.date().isoformat() or done.get("since") != since.isoformat():
+            # What was due before the outage is watered already
+            done = {
+                "day": on_at.date().isoformat(), "since": since.isoformat(),
+                "n": sum(on_at + p[0] <= since for p in plan),
+            }
+        due = [p for p in plan if on_at + p[0] <= now]
         busy = self._auto_shot is not None or self._drain_pending is not None
+        last = steering._ts(((self.state.get("shot_log") or [{}])[-1]).get("ts"))
+        if last is not None and now - last < timedelta(minutes=steering.MIN_SHOT_GAP_MIN):
+            busy = True
         if len(due) > done["n"] and not busy:
-            self._pending_shot = {"ml": round(due[done["n"]][1] * BACKUP_FACTOR, 1), "kind": "backup"}
+            self._pending_shot = {"ml": round(due[done["n"]][1], 1), "kind": "backup"}
             done["n"] += 1
         self.state["backup_done"] = done
         data["backup_shots"] = {"done": done["n"], "planned": len(plan)}
@@ -1304,14 +1339,25 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return
         turned_on = new.state == "on" and (old is None or old.state != "on")
         turned_off = new.state != "on" and old is not None and old.state == "on"
+        if new.state == "off":
+            self._pump_off_since = None
+        elif turned_off and self._pump_off_since is None:
+            # Connection lost while running: off as soon as it is back
+            self._pump_off_since = dt_util.utcnow()
         if turned_on:
-            if (self.data or {}).get("irrigation_locked") and not self._bucket_exempt(
-                self._auto_shot, self.data
-            ):
+            if self._pump_off_since is not None:
+                await self._pump_switch_off(new.entity_id)
+                return
+            self.state["pump_start_fails"] = 0
+            own_shot = self._auto_shot is not None
+            if own_shot:
+                self._auto_shot["confirmed"] = True
+            # An own shot passed the locks right before the start, with newer data
+            if (self.data or {}).get("irrigation_locked") and not own_shot:
                 self.state["irrigation_forced_off"] = (
                     int(self.state.get("irrigation_forced_off", 0)) + 1
                 )
-                await self._set_device(new.entity_id, False)
+                await self._pump_switch_off(new.entity_id)
                 reasons = ", ".join(
                     (self.data or {}).get("irrigation_lock_reasons") or []
                 )
@@ -1390,7 +1436,70 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _auto_shot_off(self, entity_id: str, _now: Any = None) -> None:
         """End of an automatic shot (planned runtime elapsed)."""
         self._auto_off_cancel = None
-        await self._set_device(entity_id, False)
+        await self._pump_switch_off(entity_id)
+
+    async def _pump_switch_off(self, entity_id: str) -> None:
+        """Switch the pump off; _async_check_pump repeats it until the pump is off."""
+        if self._pump_off_since is None:
+            self._pump_off_since = dt_util.utcnow()
+        try:
+            await self._set_device(entity_id, False)
+        except Exception as err:  # noqa: BLE001 — the next cycle tries again
+            _LOGGER.warning("Pump %s could not be switched off: %s", entity_id, err)
+
+    async def _async_check_pump(self) -> None:
+        """Every cycle: did the pump follow the last command?
+
+        A lost "off" is repeated until the pump reports off. An accepted start
+        that never shows up is dropped, otherwise it would block every later shot.
+        """
+        pump = self.entry.data.get(CONF_DEVICE_PUMP)
+        st = self.hass.states.get(pump) if pump else None
+        if st is None:
+            return
+        now = dt_util.utcnow()
+        if self._pump_off_since is not None:
+            if st.state == "off":
+                self._pump_off_since = None
+            elif st.state == "on":
+                self.state["pump_stuck"] = True
+                await self._pump_switch_off(pump)
+        if self._pump_off_since is None and self.state.get("pump_stuck"):
+            self.state["pump_stuck"] = False
+            self._schedule_state_save()
+        shot = self._auto_shot
+        if (
+            shot is None
+            or st.state == "on"
+            or shot.get("confirmed")
+            or (now - shot["started_at"]).total_seconds() < PUMP_START_WAIT_S
+        ):
+            return
+        self._auto_shot = None
+        if self._auto_off_cancel is not None:
+            self._auto_off_cancel()
+            self._auto_off_cancel = None
+        if shot.get("kind") == "flush":
+            # No water came: the flush must not count this shot
+            fl = self._flush_state()
+            fl["shots"] = max(0, int(fl.get("shots", 0)) - 1)
+            fl["applied_ml"] = round(max(
+                0.0, float(fl.get("applied_ml", 0) or 0)
+                - shot["seconds"] / 60.0 * self.flow_ml_min()), 1)
+        self._pump_retry_at = now + timedelta(minutes=PUMP_RETRY_MIN)
+        fails = int(self.state.get("pump_start_fails", 0) or 0) + 1
+        self.state["pump_start_fails"] = fails
+        if fails == PUMP_START_FAILS:
+            self._grow_log_event("pump", "Pump does not start", key="pump_no_start")
+        self._schedule_state_save()
+        # A start that arrives late must not run on
+        await self._set_device_quiet(pump)
+
+    async def _set_device_quiet(self, entity_id: str) -> None:
+        try:
+            await self._set_device(entity_id, False)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("Switching off %s failed: %s", entity_id, err)
 
     # ------------------------------------------------------------------ #
     # Climate automation (climate.py)
@@ -1613,11 +1722,16 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_pump_off()
 
     @staticmethod
-    def _bucket_exempt(shot: dict[str, Any] | None, data: dict[str, Any]) -> bool:
-        """Emergency shots run although the runoff bucket is full (the only lock)."""
+    def _emergency_exempt(shot: dict[str, Any] | None, data: dict[str, Any]) -> bool:
+        """Emergency shots also run with a full bucket and beyond the shots per day.
+
+        Small emergency shots use up the shots per day quickly. The pump time per
+        day still limits the water; every other lock stops them as well.
+        """
+        reasons = set(data.get("irrigation_lock_reasons") or [])
         return (
             (shot or {}).get("kind") in BUCKET_FULL_KINDS
-            and data.get("irrigation_lock_reasons") == ["bucket_full"]
+            and bool(reasons) and reasons <= EMERGENCY_EXEMPT_LOCKS
         )
 
     async def _async_auto_irrigate(self, data: dict[str, Any]) -> None:
@@ -1632,7 +1746,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # irrigation switch off; every other safety gate below still applies.
         if not flush and not self.state.get("auto_irrigation"):
             return
-        if data.get("irrigation_locked") and not self._bucket_exempt(shot, data):
+        if data.get("irrigation_locked") and not self._emergency_exempt(shot, data):
             return
         pump = self.entry.data.get(CONF_DEVICE_PUMP)
         if (
@@ -1645,13 +1759,15 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         st = self.hass.states.get(pump)
         if st is None or st.state != "off":  # on, unknown or unavailable: no start
             return
+        if self._pump_retry_at is not None and dt_util.utcnow() < self._pump_retry_at:
+            return
         secs = steering.shot_seconds(shot["ml"], self.flow_ml_min())
         max_s = self.max_shot_seconds()
         if max_s > 0:
             secs = min(secs, max(0.0, max_s - 2))  # stay below the watchdog
         if secs < 1:
             return
-        self._auto_shot = {**shot, "seconds": round(secs, 1)}
+        self._auto_shot = {**shot, "seconds": round(secs, 1), "started_at": dt_util.utcnow()}
         try:
             await self._set_device(pump, True)
         except Exception as err:  # noqa: BLE001 — never break the update loop
@@ -1678,7 +1794,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.state["irrigation_forced_off"] = (
             int(self.state.get("irrigation_forced_off", 0)) + 1
         )
-        await self._set_device(entity_id, False)
+        await self._pump_switch_off(entity_id)
+        self._grow_log_event(
+            "pump", "Pump ran too long and was switched off", key="pump_forced_off"
+        )
         self._notify(
             "Pump exceeded the max shot duration and was forced off "
             "(irrigation safety watchdog).",
@@ -1858,6 +1977,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             reason_list = list(data.get("irrigation_lock_reasons") or [])
             reasons = ", ".join(reason_list)
             severity = "info" if reason_list == ["kill_switch"] else "warning"
+            if "reservoir_empty" in reason_list:
+                severity = "critical"  # not even an emergency shot can run
             if not set(reason_list) <= {
                 "pot_off", "plant_work", "repot", "flush_pump", "bucket_full"
             }:  # own alerts
@@ -1868,6 +1989,16 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "irrigation_locked",
                     {"reasons": reason_list},
                 )
+        if self.state.get("pump_stuck"):
+            add("critical", "pump", "Pump does not switch off: pull the plug", "pump_stuck_on")
+        if int(self.state.get("pump_start_fails", 0) or 0) >= PUMP_START_FAILS:
+            add("critical", "pump", "Pump does not start: check plug and power", "pump_no_start")
+        pump = self.entry.data.get(CONF_DEVICE_PUMP)
+        pump_st = self.hass.states.get(pump) if pump else None
+        if held("pump_unavailable", bool(pump) and bool(self.state.get("auto_irrigation")) and (
+            pump_st is None or pump_st.state in ("unavailable", "unknown")
+        )):
+            add("critical", "pump", "Pump unreachable: no irrigation", "pump_unavailable")
         steer = data.get("steering_status")
         # At once, but cleared late: small emergency shots keep the pot at the limit
         if held("wilting", steer == "wilting", 0.0, WILTING_CLEAR_S):
@@ -2028,23 +2159,52 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self.async_request_refresh()
 
     def _maybe_escalate_alerts(self, level: str, alerts: list[dict[str, Any]]) -> None:
-        """Push once per escalation (banner + notify target), honoring mute."""
+        """Push new alerts (banner + notify target), honoring mute.
+
+        Every critical alert and every broken part (PUSH_WARNINGS) is pushed
+        once when it appears, also while others are active. Other warnings
+        only push when they are the first one. The bucket pushes on its own.
+        """
         last = self.state.get("last_alert_level", "ok")
         rank, last_rank = self._ALERT_RANK[level], self._ALERT_RANK.get(last, 0)
-        # The bucket pushes on its own: no second push when nothing else is new
-        own = all(
-            str(a.get("key") or "").startswith("bucket_")
-            for a in alerts if self._ALERT_RANK.get(a["severity"], 0) == rank
+        muted = self._alerts_muted()
+        now = dt_util.utcnow().timestamp()
+        pushed = self.state.setdefault("alerts_pushed", {})  # id -> {ts, active}
+        new: list[dict[str, Any]] = []
+        current: set[str] = set()
+        for alert in alerts:
+            key, severity = str(alert.get("key") or alert["message"]), alert["severity"]
+            if key.startswith("bucket_") or not (
+                severity == "critical" or (severity == "warning" and key in PUSH_WARNINGS)
+            ):
+                continue
+            params = alert.get("params") or {}
+            detail = params.get("pot") or ",".join(params.get("reasons") or [])
+            ident = f"{severity}|{key}|{detail}"
+            current.add(ident)
+            seen = pushed.get(ident)
+            repeat = ALERT_REPEAT_CRITICAL_MIN if severity == "critical" else ALERT_REPEAT_MIN
+            if muted or (seen and (seen["active"] or now - seen["ts"] < repeat * 60)):
+                continue
+            pushed[ident] = {"ts": now, "active": True}
+            new.append(alert)
+        for ident in list(pushed):
+            if ident not in current:
+                pushed[ident]["active"] = False
+                if now - pushed[ident]["ts"] > ALERT_REPEAT_MIN * 60:
+                    del pushed[ident]
+        first = rank > last_rank and level == "warning" and not muted and any(
+            a["severity"] == "warning" and not str(a.get("key") or "").startswith("bucket_")
+            for a in alerts
         )
-        if rank > last_rank and level in ("warning", "critical") and own:
-            pass
-        elif rank > last_rank and level in ("warning", "critical") and not self._alerts_muted():
-            lines = [f"[{a['severity'].upper()}] {a['message']}" for a in alerts]
+        if new or first:
+            ordered = new + [a for a in alerts if a not in new]
+            top = "critical" if any(a["severity"] == "critical" for a in new) else "warning"
             self._notify(
-                "\n".join(lines),
-                title=f"{self.entry.title}: {level} alerts ({len(alerts)})",
+                "\n".join(f"[{a['severity'].upper()}] {a['message']}" for a in ordered),
+                title=f"{self.entry.title}: {top} alerts ({len(alerts)})",
                 notification_id=f"pg_alerts_{self.entry.entry_id}",
-                push_cooldown_s=900,
+                push_cooldown_s=0 if new else 900,
             )
         elif level == "ok" and last_rank >= self._ALERT_RANK["warning"]:
             self._notify(
@@ -3477,6 +3637,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Main update
     # ------------------------------------------------------------------ #
     async def _async_update_data(self) -> dict[str, Any]:
+        await self._async_check_pump()
         try:
             data = await self._compute_data()
         except Exception as err:  # noqa: BLE001
@@ -4329,7 +4490,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         pump = self.entry.data.get(CONF_DEVICE_PUMP)
         st = self.hass.states.get(pump) if pump else None
         if st is not None and st.state == "on" and not self._test_running:
-            await self._set_device(pump, False)
+            await self._pump_switch_off(pump)
 
     def _end_work(self, now: float, auto: bool) -> bool:
         """Close plant work once every pot stands still again; False while waiting."""
@@ -4365,6 +4526,21 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             )
         return True
 
+    def _water_is_back(self) -> None:
+        """Shots arrive again after an outage: fill the pots up like in the morning.
+
+        Without this, P2 would hold the pot at the low level of the outage. The
+        limits of P1 and the pump time per day apply as usual.
+        """
+        day = self._day_state()
+        now = dt_util.now()
+        planned = steering._ts(day.planned_last_shot_at)
+        if day.phase == "P2" and planned is not None and now < planned:
+            day.phase, day.p1_shots = "P1", 0
+            day.p1_given_ml, day.p1_need_ml, day.p1_runoff_ml = 0.0, 0.0, 0.0
+            day.peak_missed_ml = None
+            self._set_day_state(day)
+
     def _after_pause(self) -> None:
         """A pause during the day may have skipped P2: refill once before the night."""
         day = self._day_state()
@@ -4391,7 +4567,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                    and self._off_scale(i, raws[i])]
             auto = not off and now - moved >= WORK_AUTO_END_MIN * 60
             if (work.get("done") or auto) and not off and self._end_work(now, auto and not work.get("done")):
-                return None, []
+                # The weights of this cycle still have the old plant weight: decide
+                # with the next ones
+                return "plant_work", []
             return "plant_work", off
         waiting = []
         for i, raw in enumerate(raws):

@@ -965,7 +965,8 @@ def decide(
         else:
             extra = dry - day.lights_on_dryback if day.lights_on_dryback is not None else 0.0
             wet_until = lights_on_at + timedelta(minutes=WET_DELAY_MAX_MIN)
-            if is_substrate_wet(targets, dry) and now < wet_until:
+            # Emergency shots reset the dryback, not the lack of water: judge both
+            if is_substrate_wet(targets, max(dry, summary.fc_dryback)) and now < wet_until:
                 return Decision(
                     "P0",
                     reason="substrate_wet" if now >= earliest else "p0",

@@ -1442,7 +1442,7 @@ async def test_plant_work_in_stages(hass, freezer, tmp_path):
     assert c.state["irrigation_shots"] == 0
     await hass.services.async_call("button", "press", {
         "entity_id": _uid_entity(hass, entry, "button", "work_done")}, blocking=True)
-    await _ticks(hass, freezer, 2)
+    await _ticks(hass, freezer, 3)
     assert c.data["steering_status"] != "plant_work"
     assert c.plant_weight(0) == pytest.approx(100, abs=20)
     assert c.plant_weight(1) == pytest.approx(200, abs=20)
@@ -2116,3 +2116,118 @@ async def test_daily_report_push_off_and_storage_away(hass, freezer, tmp_path, m
     await c._async_store_reports()
     assert c.reports[0]["saved"] is True
     assert (tmp_path / "rep_grow" / "reports" / "2026-12-08.html").exists()
+
+
+# ------------------------------------------------------- faults of the pump #
+
+RELAY = "relay.pump"
+
+
+async def _faulty_pump(hass, tmp_path, freezer, hour=11):
+    """Pump behind a fake plug: ``plug`` says which commands get lost."""
+    freezer.move_to(datetime(2026, 12, 8, hour, 0, tzinfo=dt_util.UTC))
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    assert await async_setup_component(hass, "homeassistant", {})
+    plug = {"lost": set(), "commands": [], "push": []}
+
+    async def switch(call):
+        plug["commands"].append(call.service)
+        if call.service not in plug["lost"]:
+            hass.states.async_set(RELAY, "on" if call.service == "turn_on" else "off")
+
+    for name in ("turn_on", "turn_off"):
+        hass.services.async_register("relay", name, switch)
+    hass.services.async_register("notify", "phone", lambda call: plug["push"].append(call.data["message"]))
+    hass.states.async_set(RELAY, "off")
+    _states(hass, weight=1500.0)
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, title="Fault Grow", options={"notify_target": "notify.phone"},
+        data=_base_data(media_path=str(tmp_path), device_pump=RELAY))
+    entry.add_to_hass(hass)
+    c = await _start(hass, entry)
+    return c, plug
+
+
+async def test_lost_off_command_is_repeated(hass, freezer, tmp_path):
+    c, plug = await _faulty_pump(hass, tmp_path, freezer)
+    plug["lost"] = {"turn_off"}
+    hass.states.async_set(RELAY, "on")
+    await hass.async_block_till_done()
+    for _ in range(int(c.max_shot_seconds() / 30) + 4):
+        await _tick(hass, freezer, 30)
+    assert plug["commands"].count("turn_off") >= 3
+    assert "pump_stuck_on" in _keys(c)
+    assert any("does not switch off" in m for m in plug["push"])
+    plug["lost"] = set()
+    for _ in range(2):
+        await _tick(hass, freezer, 30)
+    assert hass.states.get(RELAY).state == "off"
+    await _tick(hass, freezer, 30)
+    assert "pump_stuck_on" not in _keys(c)
+
+
+async def test_pump_back_from_a_lost_connection_is_switched_off(hass, freezer, tmp_path):
+    c, plug = await _faulty_pump(hass, tmp_path, freezer)
+    for state in ("on", "unavailable", "on"):
+        hass.states.async_set(RELAY, state)
+        await hass.async_block_till_done()
+    assert hass.states.get(RELAY).state == "off"
+
+
+async def test_start_that_never_happens_does_not_block_later_shots(hass, freezer, tmp_path):
+    c, plug = await _faulty_pump(hass, tmp_path, freezer)
+    plug["lost"] = {"turn_on"}
+    await c.async_set_auto_irrigation(True)
+    hass.states.async_set(WEIGHT, "1200")  # 80 % dryback: emergency
+    for _ in range(40):
+        await _tick(hass, freezer, 30)
+    assert plug["commands"].count("turn_on") >= 2
+    assert "pump_no_start" in _keys(c)
+    plug["lost"] = set()
+    for _ in range(40):
+        await _tick(hass, freezer, 30)
+        if c.state["irrigation_shots"]:
+            break
+    assert c.state["irrigation_shots"] >= 1
+    await _tick(hass, freezer, 30)
+    assert "pump_no_start" not in _keys(c)
+
+
+async def test_every_critical_alert_is_pushed(hass, freezer, tmp_path):
+    c, plug = await _faulty_pump(hass, tmp_path, freezer)
+    one = {"severity": "critical", "key": "light_not_on", "message": "Light", "params": {}}
+    two = {"severity": "critical", "key": "wilting", "message": "Wilting", "params": {}}
+    plug["push"].clear()
+    c.state["alerts_pushed"], c.state["last_alert_level"] = {}, "ok"
+    c._maybe_escalate_alerts("critical", [one])
+    c._maybe_escalate_alerts("critical", [one])
+    c._maybe_escalate_alerts("critical", [one, two])
+    await hass.async_block_till_done()
+    assert len(plug["push"]) == 2 and plug["push"][1].startswith("[CRITICAL] Wilting")
+    # a flapping alert does not push again at once
+    c._maybe_escalate_alerts("critical", [one])
+    c._maybe_escalate_alerts("critical", [one, two])
+    await hass.async_block_till_done()
+    assert len(plug["push"]) == 2
+
+
+async def test_emergency_shot_beyond_the_shots_per_day(hass, freezer, tmp_path):
+    c, plug = await _faulty_pump(hass, tmp_path, freezer)
+    hass.states.async_set(WEIGHT, "1200")
+    c.state["irrigation_shots"] = 99
+    await c.async_set_auto_irrigation(True)
+    for _ in range(12):
+        await _tick(hass, freezer, 30)
+    assert "daily_shot_cap" in c.data["irrigation_lock_reasons"]
+    assert plug["commands"].count("turn_on") == 1 and c.state["irrigation_forced_off"] == 0
+
+
+async def test_pump_time_per_day_also_stops_emergency_shots(hass, freezer, tmp_path):
+    c, plug = await _faulty_pump(hass, tmp_path, freezer)
+    hass.states.async_set(WEIGHT, "1200")
+    c.state["irrigation_runtime_s"] = 99999.0
+    await c.async_set_auto_irrigation(True)
+    for _ in range(12):
+        await _tick(hass, freezer, 30)
+    assert "daily_runtime_cap" in c.data["irrigation_lock_reasons"]
+    assert "turn_on" not in plug["commands"]
