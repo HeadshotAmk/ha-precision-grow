@@ -27,6 +27,7 @@ from .const import (
     CONF_DEVICE_CO2_VALVE,
     CONF_DEVICE_COOLER,
     CONF_DEVICE_DEHUMIDIFIER,
+    CONF_DEVICE_CIRCULATION,
     CONF_DEVICE_EXHAUST,
     CONF_DEVICE_HEATER,
     CONF_DEVICE_HUMIDIFIER,
@@ -184,6 +185,7 @@ _DEVICE_FIELDS: tuple[tuple[str, list[str]], ...] = (
     (CONF_DEVICE_PUMP, ["switch"]),
     (CONF_DEVICE_LIGHT, ["switch", "light"]),
     (CONF_DEVICE_EXHAUST, ["switch", "fan"]),
+    (CONF_DEVICE_CIRCULATION, ["switch", "fan"]),
     (CONF_DEVICE_CO2_VALVE, ["switch"]),
 )
 

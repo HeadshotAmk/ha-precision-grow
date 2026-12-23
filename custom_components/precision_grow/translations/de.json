@@ -123,6 +123,7 @@
           "device_pump": "Bewässerungspumpe",
           "device_light": "Licht",
           "device_exhaust": "Abluft",
+          "device_circulation": "Umluft / Filter (läuft dauerhaft)",
           "device_co2_valve": "CO₂-Ventil",
           "device_humidifier_fan": "Befeuchter-Lüfter (Nachlauf nach dem Befeuchter)",
           "sensor_humidifier_tank_empty": "Befeuchter-Tank leer (Binärsensor, an = leer)"
@@ -185,6 +186,7 @@
           "device_pump": "Bewässerungspumpe",
           "device_light": "Licht",
           "device_exhaust": "Abluft / Aktivkohlefilter",
+          "device_circulation": "Umluft / Filter (läuft dauerhaft)",
           "device_co2_valve": "CO2-Ventil"
         }
       },
@@ -424,6 +426,7 @@
     },
     "switch": {
       "climate_automation": { "name": "Klimaautomatik" },
+      "light_automation": { "name": "Lichtautomatik" },
       "auto_full": { "name": "Topf-voll-Erkennung" },
       "irrigation_enabled": { "name": "Pumpe freigegeben" },
       "auto_irrigation": { "name": "Automatische Bewässerung" }

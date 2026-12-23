@@ -123,6 +123,7 @@
           "device_pump": "Irrigation pump",
           "device_light": "Light",
           "device_exhaust": "Exhaust fan",
+          "device_circulation": "Circulation / carbon filter (always on)",
           "device_co2_valve": "CO2 valve",
           "device_humidifier_fan": "Humidifier fan (run-on after the humidifier)",
           "sensor_humidifier_tank_empty": "Humidifier tank empty (binary sensor, on = empty)"
@@ -185,6 +186,7 @@
           "device_pump": "Irrigation pump",
           "device_light": "Light",
           "device_exhaust": "Exhaust fan / carbon filter",
+          "device_circulation": "Circulation / carbon filter (always on)",
           "device_co2_valve": "CO2 valve"
         }
       },
@@ -424,6 +426,7 @@
     },
     "switch": {
       "climate_automation": { "name": "Climate automation" },
+      "light_automation": { "name": "Light automation" },
       "auto_full": { "name": "Full pot detection" },
       "irrigation_enabled": { "name": "Irrigation enabled" },
       "auto_irrigation": { "name": "Automatic irrigation" }

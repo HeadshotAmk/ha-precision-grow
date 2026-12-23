@@ -21,6 +21,7 @@ async def async_setup_entry(
         AutoIrrigationSwitch(entry.runtime_data),
         AutoFullSwitch(entry.runtime_data),
         ClimateAutomationSwitch(entry.runtime_data),
+        LightAutomationSwitch(entry.runtime_data),
     ])
 
 
@@ -115,3 +116,27 @@ class ClimateAutomationSwitch(PrecisionGrowEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs) -> None:
         await self.coordinator.async_set_climate_automation(False)
+
+
+class LightAutomationSwitch(PrecisionGrowEntity, SwitchEntity):
+    """Light automation: the integration keeps the mapped light on schedule (default OFF).
+
+    Do not run it together with the light switch of the phase scheduler blueprint.
+    """
+
+    _attr_translation_key = "light_automation"
+    _attr_icon = "mdi:lightbulb-auto"
+
+    def __init__(self, coordinator: PrecisionGrowCoordinator) -> None:
+        super().__init__(coordinator)
+        self._attr_unique_id = f"{coordinator.entry.entry_id}_light_automation"
+
+    @property
+    def is_on(self) -> bool:
+        return bool(self.coordinator.state.get("light_automation", False))
+
+    async def async_turn_on(self, **kwargs) -> None:
+        await self.coordinator.async_set_light_automation(True)
+
+    async def async_turn_off(self, **kwargs) -> None:
+        await self.coordinator.async_set_light_automation(False)

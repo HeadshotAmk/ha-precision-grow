@@ -78,7 +78,8 @@ function climateAutomationCard(c: Ctx): Tpl {
   const onOff = (s: string | null) => s === "on" ? u.state_on : s === "off" ? u.state_off : u.climate_unavailable;
   return html`<section class="card wide">
     <h2>${u.climate_auto}</h2>
-    <div class="switches">${toggle(c, "climate_automation", u.climate_switch, u.climate_blueprint)}</div>
+    <div class="switches">${toggle(c, "climate_automation", u.climate_switch, u.climate_blueprint)}
+      ${toggle(c, "light_automation", u.light_switch, u.light_switch_hint)}</div>
     <div class="readings three">
       ${c.reading({ key: "climate_status", label: u.climate_status,
         text: on ? statusText : fill(u.climate_off_advice, { s: statusText ?? "–" }), status: sev,

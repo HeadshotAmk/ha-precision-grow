@@ -70,6 +70,7 @@ CONF_DEVICE_DEHUMIDIFIER: Final = "device_dehumidifier"
 CONF_DEVICE_PUMP: Final = "device_pump"
 CONF_DEVICE_LIGHT: Final = "device_light"
 CONF_DEVICE_EXHAUST: Final = "device_exhaust"
+CONF_DEVICE_CIRCULATION: Final = "device_circulation"  # runs all the time (circulation, carbon filter)
 CONF_DEVICE_CO2_VALVE: Final = "device_co2_valve"
 CONF_DEVICE_HUMIDIFIER_FAN: Final = "device_humidifier_fan"  # fan with run-on after the humidifier
 # Humidifier tank float switch (binary, on = empty): blocks the humidifier
@@ -115,13 +116,15 @@ DEFAULT_FLOWER_PHOTOPERIOD: Final = 12.0
 NUM_FLOWER_POSTPONE: Final = "flower_postpone_days"
 
 # Irrigation safety layer (fail-safe guards for the mapped pump)
-NUM_MAX_SHOT_SECONDS: Final = "max_shot_seconds"        # hard runtime cap per shot (s), 0 = off
+NUM_MAX_SHOT_SECONDS: Final = "max_shot_seconds"        # hard runtime cap per shot (s), 0 = only PUMP_HARD_MAX_S
 NUM_MAX_SHOTS_PER_DAY: Final = "max_shots_per_day"      # 0 = unlimited
 NUM_MAX_DAILY_RUNTIME: Final = "max_daily_runtime_min"  # pump runtime per day (min), 0 = unlimited
 NUM_MAX_SATURATION: Final = "max_saturation_pct"        # anti-drown: weight vs full saturation W_sat (%), 0 = off
 # Floors: without a user value the watchdog/daily caps are derived from the
 # pot size and the (learned) flow, never below these (see steering.derived_*).
 DEFAULT_MAX_SHOT_SECONDS: Final = 60
+# own: smart plugs are commonly set to switch the pump off after 300 s; stay below
+PUMP_HARD_MAX_S: Final = 290
 DEFAULT_MAX_SHOTS_PER_DAY: Final = 24
 DEFAULT_MAX_DAILY_RUNTIME: Final = 30
 # Athena S. 34 / R27: anti-drown at full saturation instead of FC (plan decision),

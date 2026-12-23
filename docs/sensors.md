@@ -134,7 +134,7 @@ Settings: `photoperiod`, `flower_photoperiod`, `leaf_offset`, `power_price`,
 Nutrients: `tap_water_ec`, `tap_hardness_dh` (0 = unknown), `final_flush_days` (0 = off),
 `flush_volume_ml` (flush solution per pot and flush, default a third of the substrate; the recipe adds 1 L reserve).
 Safety: `max_shot_seconds` and `max_daily_runtime_min` (empty = derived from pot size and
-flow), `max_shots_per_day`, `max_saturation_pct` (vs full saturation), `dripper_flow_ml_min`
+flow) (a shot never runs longer than 290 s, also with 0: smart plugs often cut off at 300 s), `max_shots_per_day`, `max_saturation_pct` (vs full saturation), `dripper_flow_ml_min`
 (default until the flow is learned).
 Climate automation: `night_temp_drop` (°C, −1 = phase default: 0 until stretch, 6 in bulk and
 ripen), `exhaust_on_min` / `exhaust_period_min` (minimum air exchange, default 5 of 30 min,
@@ -146,7 +146,12 @@ ripen), `exhaust_on_min` / `exhaust_period_min` (minimum air exchange, default 5
 kept across restarts: the integration drives the pump), `climate_automation` (*Climate
 automation*, default off, kept across restarts: the integration drives heater, cooler,
 humidifier, dehumidifier, exhaust and humidifier fan; do not run the `vpd_climate_control`
-blueprint at the same time).
+blueprint at the same time), `light_automation` (*Light automation*, default off, kept across
+restarts: the integration keeps the mapped light on the light period, also after a power cut or
+restart; dark while drying; do not use the light switch of the `phase_scheduler` blueprint at the
+same time). A device mapped as *Circulation / carbon filter* needs no switch: it runs all the time.
+Alarms after 10 minutes: `light_not_on` (light off or unreachable in the light period, also with
+the automation off) and `circulation_off`.
 Inputs (forms): `runoff_ec_input`, `runoff_ph_input`, `runoff_volume_input`,
 `runoff_ppm_input`, `runoff_pot_input` (pot 1–4), `harvest_wet_input`, `harvest_dry_input`, `harvest_extra_input`.
 
