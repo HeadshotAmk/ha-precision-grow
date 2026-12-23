@@ -77,6 +77,7 @@ PROBLEMS = (
 
 # Hysteresis/margins (own decisions)
 HEAT_ON_GAP = 0.3       # °C: with a boosted target the heater starts this far below it
+WARM_CLEAR_GAP = 0.3      # °C below the band edge: no longer too warm (without a cooling device)
 BOOST_TOP_GAP = 0.2     # °C: the boosted heater target stays this far below the band top
 TOP_OF_BAND = 0.5       # °C: "temperature at the top of the band" for water_less
 RH_EDGE = 1.0           # % RH: VPD nudges stop this far inside the RH band
@@ -391,7 +392,11 @@ def decide(
     heat_on = min(t_lo + boost, tg.heater_target - HEAT_ON_GAP) if boost else t_lo
     demand["heat"] = _latch(demand.get("heat", False), temp < heat_on,
                             temp >= tg.heater_target) and temp < t_hi
-    demand["cool"] = _latch(demand.get("cool", False), temp > t_hi, temp <= t_mid)
+    # Nothing to cool with: the centre may never be reached, back in the band is enough.
+    # Otherwise the humidifier stays locked although the temperature is fine again.
+    can_cool = _present(devices, COOLER) or _present(devices, EXHAUST)
+    cool_off = t_mid if can_cool else max(t_mid, t_hi - WARM_CLEAR_GAP)
+    demand["cool"] = _latch(demand.get("cool", False), temp > t_hi, temp <= cool_off)
     demand["dry"] = _latch(demand.get("dry", False), rh > rh_hi, rh <= rh_mid)
     demand["wet"] = _latch(demand.get("wet", False), rh < rh_lo, rh >= rh_mid)
     in_band = t_lo <= temp <= t_hi and rh_lo <= rh <= rh_hi and not (

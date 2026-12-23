@@ -137,6 +137,21 @@ def test_too_warm_without_cooling_alerts_by_day():
     assert "too_warm_no_cooling" in d.alerts
 
 
+def test_back_in_the_band_frees_the_humidifier_without_cooling():
+    # bulk day band 23.8-26.6: after a hot spell the tent settles at 26.2
+    devices = {"humidifier": dev(), "heater": dev()}
+    hot = run(27.5, 50, devices=devices)
+    assert on(hot, "humidifier") is False
+    d = run(26.2, 50, devices=devices, memory=hot.memory)
+    assert on(d, "humidifier") is True and "too_warm_no_cooling" not in d.alerts
+
+
+def test_cooling_still_runs_down_to_the_centre():
+    devices = {"cooler": dev()}
+    d = run(26.2, 65, devices=devices, memory=run(27.5, 65, devices=devices).memory)
+    assert on(d, "cooler") is True
+
+
 def test_too_warm_uses_exhaust_when_present():
     d = run(28, 65, devices={"heater": dev(), "exhaust": dev()})
     assert on(d, "exhaust") is True and d.commands["exhaust"].reason == "too_warm"
