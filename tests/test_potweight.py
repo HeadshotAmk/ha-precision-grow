@@ -202,3 +202,18 @@ def test_pots_apart(a, b, gain, cause):
 
 def test_single_pot_is_never_apart():
     assert pw.pots_apart(_pots((45, 60, 62), (0, 0, 0))[:1]) is None
+
+
+def test_dry_pot_without_water_is_never_full():
+    # The hose comes off at noon: the morning shots arrived, the last one did not
+    ps = {"gain_ref": 0.95}
+    net = fill(ps, "d", FC - 900, FC, shots=3)[2]
+    pw.add_shot(ps, "d", {"ml": 90.0, "t0": 4000, "w0": net, "off": net + 2, "t1": 4240, "w1": net - 5})
+    assert pw.check_full(ps, "d", net - 30, 5200, FC, SUB, 100.0) == "missing"
+
+
+def test_half_empty_pot_is_not_full_when_the_plant_drinks_fast():
+    ps = {"gain_ref": 0.95}
+    net = fill(ps, "d", FC - 900, FC, shots=3)[2]
+    pw.add_shot(ps, "d", {"ml": 90.0, "t0": 4000, "w0": net, "off": net + 80, "t1": 4240, "w1": net + 40})
+    assert pw.check_full(ps, "d", net - 30, 5200, FC, SUB, 100.0) is None

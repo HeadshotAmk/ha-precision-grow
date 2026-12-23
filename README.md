@@ -53,6 +53,11 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
   shot; the weight change becomes plant weight, not water. A lifted pot pauses as well. Forgotten
   or a scale that never stands still: it goes on by itself. No decision on a moving scale
 - **Backup mode:** no scale for an hour: yesterday's shots at 70 % while the lights are on
+- **Pump failures:** a lost "off" is repeated every 30 s until the pump is off, a start that never
+  happens is dropped and tried again after 5 minutes; both raise an alert, as does an unreachable
+  plug. Set an auto-off in the plug itself as well: it also works without Home Assistant. After an
+  outage P1 fills the pots up again. Emergency shots also run beyond the shots per day and have
+  a reserve of 15 min beyond the pump time per day, with an alert
 - **Daily report:** at lights-off the night before and the light period become one report: shots,
   runoff, night dryback, root zone, climate with the share of time in range, DLI, power, alerts and
   events. Shown in the panel, sent as a push with three lines (with a link into the panel for the
@@ -110,6 +115,10 @@ Manual install: copy `custom_components/precision_grow` into your `config/custom
 4. **Map your sensors and devices** (all optional): temperature, humidity, weight (HX711),
    reservoir distance (JSN-SR04T ultrasonic), irrigation tank float switch, CO₂, PPFD, EC, pH, light
    brightness, plus heater, cooler, humidifier, pump, light, exhaust, …
+   > **Exhaust or circulation?** Map a fan as *Exhaust* only when the automation may switch it off:
+   > it then runs for heat, humidity and a few minutes per cycle. A carbon filter that runs all the
+   > time or controls its own speed belongs into *Circulation / carbon filter*, otherwise it gets
+   > switched off.
    Change the sensor mapping later via **Reconfigure** on the integration entry.
 5. **Storage:** set the media base path (e.g. your Synology mount `/media/synology`).
 6. The **blueprints** are installed automatically on startup (see below); add the **dashboard**.

@@ -22,6 +22,9 @@ from typing import Any
 
 FULL_RATIO = 0.4          # own: the pot gains less than 40 % of what it should -> full
 MIN_RISE_G = 25.0         # own: expected gain of a judged shot, clear of the noise
+FULL_MAX_BELOW_PCT = 10.0  # a full pot is at most this far below the field capacity (% substrate)
+ARRIVED_MIN_G = 15.0      # the scale rises at least this much while a shot runs in
+ARRIVED_RATIO = 0.2       # ... and by this share of the shot
 WORKS_RATIO = 0.5         # own: the first shots of the day must stay to at least 50 %
 MIN_SHOT_ML = 40.0        # own: smaller shots drown in the noise of the load cell
 REF_SHOTS = 3             # own: first shots of the day that show the normal gain
@@ -152,6 +155,18 @@ def add_shot(ps: dict[str, Any], day: str, shot: dict[str, float]) -> None:
     del log["items"][:-40]
 
 
+def arrived(shot: dict[str, float]) -> bool:
+    """Did the scale get heavier while or right after the pump ran?
+
+    A full pot lets the water run through, but some of it is still on the scale
+    when the pump stops. Without a reading at that moment: assume yes.
+    """
+    if shot.get("off") is None:
+        return True
+    rise = max(shot["off"], shot["w1"]) - shot["w0"]
+    return rise >= max(ARRIVED_MIN_G, ARRIVED_RATIO * shot["ml"])
+
+
 def _loss_g_min(items: list[dict[str, float]], fallback_g_h: float) -> float:
     """Water drunk per minute, from the pauses between today's first shots."""
     vals = []
@@ -208,8 +223,17 @@ def check_full(
     if expected < MIN_RISE_G or net - last["w0"] >= FULL_RATIO * expected:
         return None
     near = fc is not None and net >= fc - substrate_ml * NEAR_FULL_PCT / 100.0
+    if not near and not ps.get("recheck") and not arrived(last):
+        # Dry and no water on the scale: the hose is off or the tank is empty. Never
+        # a full pot, else the missing water would count as a lighter plant. After
+        # work on the plant it may really be lighter, within the limit below.
+        return "missing"
     if not works and not near:
         return "missing" if len(first) >= 2 else None
+    if fc is not None and net < fc - substrate_ml * FULL_MAX_BELOW_PCT / 100.0:
+        # No plant gets that much lighter: it drinks faster than the shots fill, or
+        # the calibration is wrong. P1 goes on and reports a missed peak.
+        return None
     last["full"] = True
     last["w_full"] = net + loss * (now - last["t1"]) / 60.0
     if works and len(first) == REF_SHOTS and log.get("learned") is None:

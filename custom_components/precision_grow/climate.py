@@ -13,7 +13,7 @@ Rules (plan decisions, 2026-12):
   alert (``too_warm_no_cooling``). Too cold -> heater. Never heat above the
   band, never humidify while it is too warm (mould risk).
 * Too humid -> dehumidifier, else exhaust. Too dry -> humidifier (not while
-  too warm, not with an empty tank, not right after the dehumidifier).
+  too warm if something can cool, not with an empty tank, not right after the dehumidifier).
 * VPD (air VPD, Athena) is the outer check during the day: with temperature
   and RH in band but VPD out of band, RH is nudged inside its band.
 * Low VPD (CCI): if RH cannot be lowered (no dehumidifier/exhaust, or they
@@ -77,6 +77,7 @@ PROBLEMS = (
 
 # Hysteresis/margins (own decisions)
 HEAT_ON_GAP = 0.3       # °C: with a boosted target the heater starts this far below it
+WARM_CLEAR_GAP = 0.3      # °C below the band edge: no longer too warm (without a cooling device)
 BOOST_TOP_GAP = 0.2     # °C: the boosted heater target stays this far below the band top
 TOP_OF_BAND = 0.5       # °C: "temperature at the top of the band" for water_less
 RH_EDGE = 1.0           # % RH: VPD nudges stop this far inside the RH band
@@ -391,7 +392,11 @@ def decide(
     heat_on = min(t_lo + boost, tg.heater_target - HEAT_ON_GAP) if boost else t_lo
     demand["heat"] = _latch(demand.get("heat", False), temp < heat_on,
                             temp >= tg.heater_target) and temp < t_hi
-    demand["cool"] = _latch(demand.get("cool", False), temp > t_hi, temp <= t_mid)
+    # Nothing to cool with: the centre may never be reached, back in the band is enough.
+    # Otherwise the humidifier stays locked although the temperature is fine again.
+    can_cool = _present(devices, COOLER) or _present(devices, EXHAUST)
+    cool_off = t_mid if can_cool else max(t_mid, t_hi - WARM_CLEAR_GAP)
+    demand["cool"] = _latch(demand.get("cool", False), temp > t_hi, temp <= cool_off)
     demand["dry"] = _latch(demand.get("dry", False), rh > rh_hi, rh <= rh_mid)
     demand["wet"] = _latch(demand.get("wet", False), rh < rh_lo, rh >= rh_mid)
     in_band = t_lo <= temp <= t_hi and rh_lo <= rh <= rh_hi and not (
@@ -435,7 +440,10 @@ def decide(
     want_wet = demand["wet"] or demand["vpd_down"]
     wet_reason = "too_dry" if demand["wet"] else "vpd_high" if demand["vpd_down"] else "in_band"
     hum_safety = False
-    if want_wet and too_warm:
+    # With a cooling device the temperature comes first. Without one, more humidity is
+    # the only way to hold the VPD in the heat (up to the RH limit of the phase).
+    wait_for_cooling = too_warm and can_cool
+    if want_wet and wait_for_cooling:
         want_wet, wet_reason, hum_safety = False, "too_warm", True
     if want_wet and tank_empty:
         want_wet, wet_reason, hum_safety = False, "tank_empty", True
@@ -493,7 +501,7 @@ def decide(
         rh_status = (ST_DEHUMIDIFYING if has[DEHUMIDIFIER]
                      else ST_VENTING if has[EXHAUST]
                      else ST_TOO_HUMID if demand["dry"] else None)
-    elif (demand["wet"] or demand["vpd_down"]) and not too_warm:
+    elif (demand["wet"] or demand["vpd_down"]) and not wait_for_cooling:
         if not has[HUMIDIFIER]:
             rh_status = ST_TOO_DRY if demand["wet"] else None
         elif tank_empty:
