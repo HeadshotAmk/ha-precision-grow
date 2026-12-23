@@ -111,7 +111,7 @@ log_tank_fill:
         text:
     volume_l:
       name: Volume
-      description: Tank volume after the refill (L). Default: level sensor, else the tank size.
+      description: "Tank volume after the refill (L). Default: level sensor, else the tank size."
       required: false
       example: 10
       selector:
