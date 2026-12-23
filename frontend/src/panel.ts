@@ -17,7 +17,7 @@ import { ROOTZONE_HISTORY, rootzoneTab } from "./tabs/rootzone";
 import { repotBanner } from "./tabs/repot";
 import { settingsTab } from "./tabs/settings";
 import { flushWaiting, workActive, onlyBucketFull } from "./tabs/todo";
-import type { Grow, History, HomeAssistant } from "./types";
+import type { DailyReport, Grow, History, HomeAssistant } from "./types";
 
 const REFRESH_MS = 5 * 60 * 1000;
 // While repotting the settings show the live scale reading and the finished steps
@@ -58,6 +58,8 @@ class PrecisionGrowPanel extends LitElement {
     _tab: { state: true },
     _error: { state: true },
     _history: { state: true },
+    _reports: { state: true },
+    _reportDate: { state: true },
   };
 
   hass!: HomeAssistant;
@@ -67,6 +69,10 @@ class PrecisionGrowPanel extends LitElement {
   private _tab: TabId = storedTab();
   private _error: string | null = null;
   private _history: History = {};
+  /** Daily reports per entry_id, newest first. */
+  private _reports: Record<string, DailyReport[]> = {};
+  /** Day shown in the report card; null = the newest. */
+  private _reportDate: string | null = null;
   private _timer?: number;
   private _repotTimer?: number;
   private _shownTab?: HTMLElement;
@@ -82,8 +88,34 @@ class PrecisionGrowPanel extends LitElement {
     });
   }
 
+  /**
+   * Deep link of the push message: ?tab=reports&grow=<entry_id>. Waits for the
+   * grows; neither tab nor grow is stored, a reload keeps the user's own choice.
+   */
+  private _applyLink(): boolean {
+    if (!this._grows || !location.pathname.startsWith("/precision-grow")) return false;
+    const query = new URLSearchParams(location.search);
+    const tab = query.get("tab") as TabId | null;
+    const grow = query.get("grow");
+    if (tab === null && grow === null) return false;
+    if (tab && TABS.includes(tab)) {
+      if (tab !== this._tab) this._history = {};
+      this._tab = tab;
+    }
+    if (grow && this._grows.some((g) => g.entry_id === grow)) this._selected = grow;
+    this._reportDate = null;
+    history.replaceState(history.state, "", location.pathname);
+    return true;
+  }
+
+  private _onLocation = (): void => {
+    if (this._applyLink()) this._refresh();
+  };
+
   connectedCallback(): void {
     super.connectedCallback();
+    window.addEventListener("location-changed", this._onLocation);
+    this._onLocation();
     this._timer = window.setInterval(() => this._refresh(), REFRESH_MS);
     this._repotTimer = window.setInterval(() => {
       if (this._tab === "settings" && this._grow?.repot) this._refresh();
@@ -92,6 +124,7 @@ class PrecisionGrowPanel extends LitElement {
 
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    window.removeEventListener("location-changed", this._onLocation);
     if (this._timer) window.clearInterval(this._timer);
     if (this._repotTimer) window.clearInterval(this._repotTimer);
   }
@@ -130,7 +163,23 @@ class PrecisionGrowPanel extends LitElement {
       this._error = `${this._t.error}: ${err?.message ?? err}`;
       return;
     }
-    await this._loadHistory();
+    this._applyLink();
+    await Promise.all([this._loadHistory(), this._loadReports()]);
+  }
+
+  private async _loadReports(): Promise<void> {
+    const id = this._grow?.entry_id;
+    if (!id || this._tab !== "reports") return;
+    let reports: DailyReport[];
+    try {
+      const res = await this.hass.callWS<{ reports: DailyReport[] }>({ type: "precision_grow/reports", entry_id: id });
+      reports = res.reports;
+    } catch {
+      // older integration without the command, or a failed call: keep what is there
+      reports = this._reports[id] ?? [];
+    }
+    // stored per grow: a late answer never shows up under another one
+    this._reports = { ...this._reports, [id]: reports };
   }
 
   private async _loadHistory(): Promise<void> {
@@ -206,6 +255,7 @@ class PrecisionGrowPanel extends LitElement {
   private _select(ev: Event): void {
     this._selected = (ev.target as HTMLSelectElement).value;
     localStorage.setItem(STORAGE_GROW, this._selected);
+    this._reportDate = null;
     this._refresh();
   }
 
@@ -365,7 +415,11 @@ class PrecisionGrowPanel extends LitElement {
       case "climate": return climateTab(c);
       case "nutrients": return nutrientsTab(c);
       case "log": return growLogTab(c);
-      case "reports": return reportsTab(c);
+      case "reports": return reportsTab(c, {
+        reports: this._reports[c.grow.entry_id],
+        date: this._reportDate,
+        select: (date) => (this._reportDate = date),
+      });
       case "settings": return settingsTab(c);
       default: return overviewTab(c);
     }
@@ -573,6 +627,18 @@ class PrecisionGrowPanel extends LitElement {
     .reading.missing { border-style: dashed; background: transparent; }
     .card .reading.missing { border-color: var(--divider-color); }
     .rmiss { font-size: 14px; line-height: 1.35; color: var(--primary-text-color); }
+
+    /* daily report */
+    .daynav { display: flex; align-items: center; gap: 8px; font-size: 14px; font-variant-numeric: tabular-nums; }
+    .daynav button.action { min-width: 44px; min-height: 44px; padding: 0; font-size: 20px; line-height: 1; }
+    .rsections { display: grid; gap: 0 32px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
+      align-items: start; }
+    .rsections > section { min-width: 0; }
+    .rsections > .wide { grid-column: 1 / -1; }
+    .rsections .list .grow { min-width: 0; overflow-wrap: anywhere; }
+    .rsections .list li > span:not(.grow) { font-variant-numeric: tabular-nums; }
+    .rsections .sev { flex: none; align-self: center; margin: 0; }
+    .scroll { overflow-x: auto; }
 
     /* controls */
     .switches { display: grid; gap: 0; margin: -4px 0 12px; }

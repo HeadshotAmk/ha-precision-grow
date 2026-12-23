@@ -45,6 +45,7 @@ async def async_setup_panel(hass: HomeAssistant) -> None:
             [StaticPathConfig(STATIC_URL, str(_FRONTEND_DIR), False)]
         )
         websocket_api.async_register_command(hass, ws_grows)
+        websocket_api.async_register_command(hass, ws_reports)
 
     if hass.data.get(_DATA_PANEL):
         return
@@ -149,3 +150,22 @@ def ws_grows(
         and getattr(entry, "runtime_data", None) is not None
     ]
     connection.send_result(msg["id"], {"grows": grows})
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/reports", vol.Required("entry_id"): str}
+)
+@callback
+def ws_reports(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Return the daily reports of one grow, newest first."""
+    entry = hass.config_entries.async_get_entry(msg["entry_id"])
+    if (
+        entry is None
+        or entry.domain != DOMAIN
+        or entry.state is not ConfigEntryState.LOADED
+    ):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_FOUND, "Grow not found")
+        return
+    connection.send_result(msg["id"], {"reports": entry.runtime_data.reports[::-1]})

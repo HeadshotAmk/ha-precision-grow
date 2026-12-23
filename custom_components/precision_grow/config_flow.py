@@ -41,6 +41,7 @@ from .const import (
     CONF_LIGHTS_ON,
     CONF_MEDIA_PATH,
     CONF_NOTIFY_TARGET,
+    CONF_REPORT_PUSH,
     CONF_NUTRIENT_PRESET,
     CONF_PHOTOPERIOD,
     CONF_PHOTO_TARGET,
@@ -269,7 +270,8 @@ class PrecisionGrowConfigFlow(ConfigFlow, domain=DOMAIN):
                 "data": dict(e.data),
                 "options": dict(e.options),
             }
-            bases.add(e.data.get(CONF_MEDIA_PATH, DEFAULT_MEDIA_PATH))
+            bases.add(e.options.get(
+                CONF_MEDIA_PATH, e.data.get(CONF_MEDIA_PATH, DEFAULT_MEDIA_PATH)))
         archived = await self.hass.async_add_executor_job(_scan_archives, list(bases))
         self._clone_sources = {**active, **archived}
         if not self._clone_sources:
@@ -845,6 +847,16 @@ class PrecisionGrowOptionsFlow(OptionsFlow):
                 vol.Optional(
                     CONF_NOTIFY_TARGET,
                     default=opts.get(CONF_NOTIFY_TARGET, ""),
+                ): selector.TextSelector(),
+                vol.Required(
+                    CONF_REPORT_PUSH,
+                    default=opts.get(CONF_REPORT_PUSH, True),
+                ): selector.BooleanSelector(),
+                vol.Required(
+                    CONF_MEDIA_PATH,
+                    default=opts.get(
+                        CONF_MEDIA_PATH, data.get(CONF_MEDIA_PATH, DEFAULT_MEDIA_PATH)
+                    ),
                 ): selector.TextSelector(),
             }
         )

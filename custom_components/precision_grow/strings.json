@@ -225,7 +225,9 @@
           "photoperiod_hours": "Photoperiod (h)",
           "leaf_offset": "Leaf temperature offset (°C)",
           "power_price": "Power price (€/kWh)",
-          "notify_target": "Push alerts to (notify entity or action, empty = banner only)"
+          "notify_target": "Push alerts to (notify entity or action, empty = banner only)",
+          "report_push": "Daily report as push",
+          "media_path": "Folder for photos, archive and daily reports (e.g. /media/grow)"
         }
       },
       "targets": {
