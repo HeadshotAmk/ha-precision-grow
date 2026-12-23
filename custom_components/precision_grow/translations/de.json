@@ -225,7 +225,9 @@
           "photoperiod_hours": "Photoperiode (h)",
           "leaf_offset": "Blatt kühler als Luft um (°C)",
           "power_price": "Strompreis (€/kWh)",
-          "notify_target": "Push-Meldungen an (notify-Entität oder Aktion, leer = nur in Home Assistant)"
+          "notify_target": "Push-Meldungen an (notify-Entität oder Aktion, leer = nur in Home Assistant)",
+          "report_push": "Tagesbericht als Push",
+          "media_path": "Ordner für Fotos, Archiv und Tagesberichte (z. B. /media/grow)"
         }
       },
       "targets": {

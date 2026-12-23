@@ -16,6 +16,7 @@ import json
 import logging
 import math
 import os
+from pathlib import Path
 import shutil
 from statistics import median
 from typing import Any
@@ -26,6 +27,7 @@ from homeassistant.components.persistent_notification import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
     async_call_later,
     async_track_state_change_event,
@@ -71,6 +73,7 @@ from .const import (
     CONF_LIGHTS_ON,
     CONF_MEDIA_PATH,
     CONF_NOTIFY_TARGET,
+    CONF_REPORT_PUSH,
     CONF_NUTRIENT_PRESET,
     CONF_PHOTOPERIOD,
     CONF_PLANT_TYPE,
@@ -176,6 +179,7 @@ from . import (
     panel_data,
     phase_flow,
     potweight,
+    reports,
     rootzone,
     steering,
 )
@@ -186,6 +190,7 @@ UPDATE_INTERVAL_SECONDS = 30
 STORAGE_VERSION = 1
 RATE_WINDOW_MIN = 10.0  # own: minutes between two transpiration/dryback rate samples
 STATE_SAVE_DEBOUNCE = 300  # seconds; debounced disk write for per-cycle mutations
+REPORT_WAIT_MIN = 30  # daily report: wait this long for the drain of the last shot
 
 SHOT_LOG_MAX = 300        # own: keep the last 300 shots (~2 weeks) in the state store
 P3_HISTORY_MAX = 120      # own: keep 120 nights of P3 dryback for later graphs
@@ -252,6 +257,11 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.entry = entry
         self._store = Store(hass, STORAGE_VERSION, f"{DOMAIN}_{entry.entry_id}")
+        self._reports_store = Store(
+            hass, STORAGE_VERSION, f"{DOMAIN}_{entry.entry_id}_reports"
+        )
+        self.reports: list[dict[str, Any]] = []  # daily reports, oldest first (reports.py)
+        self._report_texts: dict[str, Any] | None = None
         self._test_running = False
         self._drain_cancel = None
         self._drain_pending: dict[str, float] | None = None
@@ -353,6 +363,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "short_day_notified": False, # 12/12 detected push sent (reset when it clears)
             "harvest_notified": None,    # flower_days of the last harvest push
             "dli_meter": None,           # {key, mol, hours, ts} light of the current day (dli.py)
+            "report": None,              # running collector of the daily report (reports.py)
             "light_meter": None,         # phase_flow.light_meter_step state
             "light_meter_ts": None,      # ISO timestamp of the last light meter sample
             "light_hours_measured": None,  # light-on hours of the last fully sampled day
@@ -362,6 +373,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Persistence
     # ------------------------------------------------------------------ #
     async def async_load_state(self) -> None:
+        saved = await self._reports_store.async_load()
+        self.reports = list((saved or {}).get("reports") or [])
         stored = await self._store.async_load()
         if stored:
             self.state.update(stored)
@@ -1713,9 +1726,40 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._async_send_push(target, title, message)
         )
 
-    async def _async_send_push(self, target: str, title: str, message: str) -> None:
+    def _companion_service(self, target: str) -> str | None:
+        """notify.mobile_app_<device> behind ``target``, None if it is no companion app.
+
+        Only this action takes a link; the notify entity of the app does not.
+        """
+        service = target.partition(".")[2]
+        if target.startswith("notify.") and not service.startswith("mobile_app_"):
+            entity = er.async_get(self.hass).async_get(target)
+            if entity is None or entity.platform != "mobile_app" or not entity.config_entry_id:
+                return None
+            app = self.hass.config_entries.async_get_entry(entity.config_entry_id)
+            if app is None:
+                return None
+            service = f"mobile_app_{slugify(app.data.get('device_name') or app.title)}"
+        if service.startswith("mobile_app_") and self.hass.services.has_service("notify", service):
+            return service
+        return None
+
+    async def _async_send_push(
+        self, target: str, title: str, message: str, url: str | None = None
+    ) -> None:
         """Best-effort push delivery; failures only log a warning."""
         try:
+            app = self._companion_service(target) if url else None
+            if app:
+                await self.hass.services.async_call(
+                    "notify",
+                    app,
+                    # url: iOS, clickAction: Android
+                    {"title": title, "message": message,
+                     "data": {"url": url, "clickAction": url}},
+                    blocking=False,
+                )
+                return
             if target.startswith("notify.") and self.hass.states.get(target) is not None:
                 # Modern notify entity (Telegram bot chat, mobile app, ...)
                 await self.hass.services.async_call(
@@ -3744,6 +3788,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["alerts_muted_until"] = self.state.get("alerts_muted_until")
         self._maybe_escalate_alerts(alert_level, alerts)
 
+        # --- Daily report (closes at lights-off) ---
+        self._report_step(data, photoperiod)
+
         # --- Running extra costs + cost per gram (after harvest) ---
         extra_total = self.extra_costs_total()
         data["extra_costs_total"] = extra_total
@@ -3774,6 +3821,129 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # ------------------------------------------------------------------ #
     # Diary
     # ------------------------------------------------------------------ #
+    # ------------------------------------------------------------------ #
+    # Daily report (reports.py)
+    # ------------------------------------------------------------------ #
+    def _report_step(self, data: dict[str, Any], photoperiod: float) -> None:
+        """Sample this cycle; at lights-off close the report of the plant day."""
+        now = dt_util.now()
+        on_at, off_at = self._light_window(now, photoperiod)
+        key, end = reports.report_window(now, on_at, off_at)
+        kwh = data.get("energy_total_kwh") if self.entry.data.get(CONF_POWER_ENTITIES) else None
+        col = self.state.get("report")
+        if not col:
+            col = self.state["report"] = reports.new_collector(key, now, end, kwh, first=True)
+        self._report_last(col, data, on_at.date().isoformat())
+        if reports.is_due(col, key, now):
+            due_at = datetime.fromisoformat(col["end"])
+            late = now - due_at
+            pump = self._entity_state(CONF_DEVICE_PUMP)
+            settling = self._drain_pending is not None or (pump is not None and pump.state == "on")
+            if settling and late < timedelta(minutes=REPORT_WAIT_MIN):
+                return  # the last shot still counts
+            # After an outage the report ends at lights-off, not at the restart
+            closed_at = now if late < timedelta(minutes=REPORT_WAIT_MIN) else due_at
+            closed_at = max(closed_at, datetime.fromisoformat(col["start"]))
+            self._close_report(col, closed_at, kwh)
+            col = self.state["report"] = reports.new_collector(
+                key, closed_at, end, kwh, first=False
+            )
+        elif key == col["key"]:
+            col["end"] = end.isoformat()  # light times may change during the day
+        targets = self.phase_targets(self.growth().climate_phase)
+        reports.sample(
+            col, now, on_at <= now < off_at,
+            {m: data.get(m) for m in reports.CLIMATE_METRICS},
+            {"temp": targets.get("temp_day"), "humidity": targets.get("rh"),
+             "vpd": targets.get("vpd")},
+            data.get("alerts") or [],
+        )
+
+    def _entity_state(self, key: str) -> State | None:
+        entity_id = self.entry.data.get(key)
+        return self.hass.states.get(entity_id) if entity_id else None
+
+    def _report_last(self, col: dict[str, Any], data: dict[str, Any], plant_day: str) -> None:
+        """Keep the newest day values: the counters restart at the next lights-on."""
+        last = col["last"]
+        last.update({k: data.get(k) for k in ("phase", "day_total", "flower_day")})
+        if plant_day != col["key"]:
+            return  # night before: the counters still belong to the day before
+        targets = self.effective_targets()
+        dli_band = [data.get("dli_target_min"), data.get("dli_target_max")]
+        last.update({
+            "runoff_pct": data.get("runoff_today_pct"),
+            "runoff_target": list(targets.get("runoff_pct") or []) or None,
+            "dryback_target": list(targets.get("dryback_p3") or []) or None,
+            "pore_ec": data.get("pore_ec"),
+            "tank_l": data.get("reservoir_liters"),
+            "dli": data.get("dli"),
+            "dli_target": dli_band if None not in dli_band else None,
+            "pots": [
+                {"name": p["name"], "runoff_pct": p["runoff_today_pct"],
+                 "dryback_pct": p["dryback_pct"]}
+                for p in data.get("pots") or []
+            ],
+        })
+
+    def _close_report(self, col: dict[str, Any], closed_at: datetime, kwh: float | None) -> None:
+        report = reports.build_report(
+            col, closed_at, self.state,
+            plants=max(1, int(self._opt(CONF_PLANT_COUNT, DEFAULT_PLANT_COUNT) or 1)),
+            has_pump=bool(self.entry.data.get(CONF_DEVICE_PUMP)),
+            kwh=kwh,
+            price=float(self._opt(CONF_POWER_PRICE, DEFAULT_POWER_PRICE)),
+        )
+        reports.add_report(self.reports, report)
+        target = (self.entry.options.get(CONF_NOTIFY_TARGET) or "").strip()
+        if target and self.entry.options.get(CONF_REPORT_PUSH, True):
+            title, message = reports.push_message(report, self.entry.title, self._lang())
+            url = f"/precision-grow?tab=reports&grow={self.entry.entry_id}"
+            self.hass.async_create_task(self._async_send_push(target, title, message, url))
+        self.hass.async_create_task(self._async_store_reports())
+
+    async def _async_store_reports(self) -> None:
+        """Save the reports, then write the HTML files that are still missing."""
+        await self._reports_store.async_save({"reports": self.reports})
+        await self.async_save_state()  # new collector: a crash must not repeat the report
+        done = await self.hass.async_add_executor_job(
+            self._write_reports, [dict(r) for r in self.reports], self._lang()
+        )
+        if not done:
+            return
+        for report in self.reports:
+            if report["date"] in done:
+                report["saved"] = True
+        await self._reports_store.async_save({"reports": self.reports})
+
+    def _write_reports(self, pending: list[dict[str, Any]], lang: str) -> list[str]:
+        """HTML files in <media path>/<grow>/reports (runs in the executor)."""
+        if self._report_texts is None:
+            try:
+                self._report_texts = json.loads(
+                    (Path(__file__).parent / "frontend" / "texts.json").read_text("utf-8")
+                )
+            except (OSError, ValueError) as err:
+                _LOGGER.warning("Report translations not readable: %s", err)
+                self._report_texts = {}
+        texts = self._report_texts
+        folder = os.path.join(self._media_base(), "reports")
+
+        def write(name: str, page: str) -> None:
+            os.makedirs(folder, exist_ok=True)
+            with open(os.path.join(folder, name), "w", encoding="utf-8") as fh:
+                fh.write(page)
+
+        done = reports.write_pending(
+            pending, write,
+            lambda report: reports.render_html(report, self.entry.title, lang, texts),
+        )
+        if any(not r.get("saved") and r["date"] not in done for r in pending):
+            _LOGGER.warning(
+                "Daily report not written to %s; it follows with the next report", folder
+            )
+        return done
+
     def _update_diary_snapshot(self, data: dict[str, Any]) -> None:
         """Create/update today's diary entry (value snapshot)."""
         today = dt_util.now().date().isoformat()
@@ -4486,7 +4656,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def _safe_media_root(self) -> str:
         """Sanitize the configured media base path (anti-traversal)."""
-        configured = self.entry.data.get(CONF_MEDIA_PATH, DEFAULT_MEDIA_PATH)
+        configured = self._opt(CONF_MEDIA_PATH, DEFAULT_MEDIA_PATH)
         if _path_within(configured, self._allowed_roots()):
             return configured
         _LOGGER.warning(
@@ -4618,7 +4788,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             coord = getattr(e, "runtime_data", None)
             if coord is not None:
                 sources[f"Active: {e.title}"] = coord.summary_dict()
-        media_path = self.entry.data.get(CONF_MEDIA_PATH, DEFAULT_MEDIA_PATH)
+        media_path = self._opt(CONF_MEDIA_PATH, DEFAULT_MEDIA_PATH)
         archived = await self.hass.async_add_executor_job(
             _scan_archive_summaries, media_path
         )

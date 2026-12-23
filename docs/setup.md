@@ -33,6 +33,7 @@ You first choose:
 6. **Power monitoring** — pick the power sensors to track energy/cost. Can be changed later
    under *Configure → Power meters (costs)*; the cost per day counts from the first mapping.
 7. **Storage** — photo target and the **media base path** (e.g. `/media/synology`).
+   It can be changed later in the general settings; existing files are not moved.
 
 ### Several pots (up to 4)
 

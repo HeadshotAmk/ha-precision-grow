@@ -53,6 +53,12 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
   shot; the weight change becomes plant weight, not water. A lifted pot pauses as well. Forgotten
   or a scale that never stands still: it goes on by itself. No decision on a moving scale
 - **Backup mode:** no scale for an hour: yesterday's shots at 70 % while the lights are on
+- **Daily report:** at lights-off the night before and the light period become one report: shots,
+  runoff, night dryback, root zone, climate with the share of time in range, DLI, power, alerts and
+  events. Shown in the panel, sent as a push with three lines (with a link into the panel for the
+  Companion app; can be switched off in the general settings) and written as
+  `<media path>/<grow>/reports/YYYY-MM-DD.html`. If the storage is away, the file follows with the
+  next report. Values that were not measured are named as such, never estimated
 - **Runoff bucket:** estimated level with a warning at 75 %, or a real sensor that stops the pump
 - **Dry weight without drying:** empty pot on the scale + substrate as bought (coco brick, perlite)
 - **Alerts from the scales:** no water arrives at a pot, runoff does not leave the scale, two pots
@@ -275,7 +281,8 @@ several, and eight tabs:
   its target pace, transpiration.
 - **Nutrients:** feed EC/pH (7 days), nutrient calculator, flush programme.
 - **Grow log:** phase timeline, next training step, diary form and entries.
-- **Costs:** energy today and in total, kWh per device, extra costs, cost per gram and harvest.
+- **Reports:** the daily report, one day at a time, then energy today and in total, kWh per
+  device, extra costs, cost per gram and harvest.
 - **Settings:** lights-on time and photoperiods, PPFD estimate (reference PPFD and
   distances), phase (select, next phase, 12/12 confirm/postpone), calibration (reservoir
   empty/full, per pot: empty pot, substrate, full pot; runoff bucket, leaf offset) with the

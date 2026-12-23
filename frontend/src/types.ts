@@ -122,3 +122,79 @@ export interface HistoryPoint {
 }
 
 export type History = Record<string, HistoryPoint[]>;
+
+/** Diary / log event; ``key`` and ``params`` allow a translated text. */
+export interface LogEvent { ts?: string; type?: string; text: string; key?: string; params?: Record<string, any> }
+
+// Daily report (reports.py, build_report). null = not measured.
+
+export interface ReportStats { min: number; avg: number; max: number }
+
+export interface ReportClimate {
+  day: ReportStats | null;
+  night: ReportStats | null;
+  band: [number, number] | null;
+  in_range_pct: number | null;
+}
+
+export interface ReportIrrigation {
+  shots: number | null;
+  kinds: Record<string, number>;
+  ml_per_plant: number | null;
+  total_l: number | null;
+  runoff_pct: number | null;
+  runoff_target: [number, number] | null;
+}
+
+export interface ReportRunoff {
+  ts: string;
+  pot: number | null;
+  pot_name: string | null;
+  runoff_ec: number | null;
+  runoff_ph: number | null;
+  input_ec: number | null;
+  input_ph: number | null;
+}
+
+export interface ReportRoot {
+  night_dryback: number | null;
+  dryback_target: [number, number] | null;
+  pore_ec: number | null;
+  runoff: ReportRunoff[];
+}
+
+export interface ReportPot { name: string; runoff_pct: number | null; dryback_pct: number | null }
+
+export interface ReportFill { ts: string; volume_l: number | null; ec: number | null; ph: number | null }
+
+export interface ReportAlert {
+  first: string;
+  minutes: number;
+  severity: "warning" | "critical";
+  key: string | null;
+  message: string;
+  params: Record<string, any> | null;
+}
+
+export interface DailyReport {
+  /** Date of the lights-on (YYYY-MM-DD). */
+  date: string;
+  start: string;
+  end: string;
+  gap_min: number;
+  partial: boolean;
+  phase: string | null;
+  day_total: number | null;
+  flower_day: number | null;
+  irrigation: ReportIrrigation;
+  root: ReportRoot;
+  pots: ReportPot[];
+  climate: Record<"temp" | "humidity" | "vpd", ReportClimate | null>;
+  light: { dli: number | null; target: [number, number] | null };
+  tank: { fills: ReportFill[]; left_l: number | null };
+  energy: { kwh: number | null; eur: number | null };
+  alerts: ReportAlert[];
+  events: LogEvent[];
+  /** The HTML file has been written. */
+  saved: boolean;
+}

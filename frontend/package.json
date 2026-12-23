@@ -4,8 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "build": "esbuild src/panel.ts --bundle --format=esm --minify --target=es2021 --legal-comments=none --outfile=../custom_components/precision_grow/frontend/precision-grow-panel.js",
-    "watch": "npm run build -- --watch",
+    "bundle": "esbuild src/panel.ts --bundle --format=esm --minify --target=es2021 --legal-comments=none --outfile=../custom_components/precision_grow/frontend/precision-grow-panel.js",
+    "build": "npm run bundle && node export-texts.mjs",
+    "watch": "npm run bundle -- --watch",
     "check": "tsc --noEmit"
   },
   "dependencies": {

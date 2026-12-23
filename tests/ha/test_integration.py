@@ -651,13 +651,16 @@ async def _phase_setup(hass, entry):
 
 
 class _PhasePushes:
-    """Pushes of the phase automation only (alert escalations filtered out)."""
+    """Pushes of the phase automation only (alert escalations and daily reports filtered out)."""
 
     def __init__(self, raw):
         self._raw = raw
 
     def _items(self):
-        return [c for c in self._raw if " alerts" not in c.data.get("title", "")]
+        return [
+            c for c in self._raw
+            if not any(w in c.data.get("title", "") for w in (" alerts", "Tagesbericht", "Daily report"))
+        ]
 
     def __len__(self):
         return len(self._items())
@@ -2028,3 +2031,88 @@ async def test_pump_never_runs_longer_than_the_hard_limit(hass, freezer, tmp_pat
     for value, expected in ((600, 290), (0, 290), (120, 120)):
         c.state.setdefault("numbers", {})["max_shot_seconds"] = value
         assert c.max_shot_seconds() == expected
+
+
+# ------------------------------------------------------------- daily report #
+
+async def _report_entry(hass, tmp_path, **options):
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    hass.config.language = "de"
+    _states(hass, weight=2000.0)
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, title="Rep Grow", options=options,
+        data=_base_data(media_path=str(tmp_path), sensor_temp="sensor.temp",
+                        sensor_humidity="sensor.rh"))
+    hass.config.allowlist_external_dirs = {str(tmp_path)}
+    await _setup(hass, entry)
+    return entry
+
+
+async def test_daily_report_at_lights_off(hass, freezer, tmp_path, monkeypatch):
+    """Night + day become one report: stored, pushed with a link, written as HTML."""
+    from custom_components.precision_grow.coordinator import PrecisionGrowCoordinator
+
+    monkeypatch.setattr(PrecisionGrowCoordinator, "_safe_media_root", lambda self: str(tmp_path))
+    calls = []
+    hass.services.async_register("notify", "mobile_app_phone", lambda call: calls.append(call.data))
+    app = MockConfigEntry(domain="mobile_app", title="Phone", data={"device_name": "Phone"})
+    app.add_to_hass(hass)
+    er.async_get(hass).async_get_or_create(
+        "notify", "mobile_app", "abc", suggested_object_id="my_phone", config_entry=app)
+
+    freezer.move_to(datetime(2026, 12, 8, 11, 0, tzinfo=dt_util.UTC))  # noon in Berlin
+    entry = await _report_entry(hass, tmp_path, notify_target="notify.my_phone")
+    c = entry.runtime_data
+    _, off_at = c._light_window(dt_util.now())
+    assert c.reports == [] and c.state["report"]["key"] == "2026-12-08"
+    while dt_util.now() < off_at - timedelta(minutes=5):
+        await _tick(hass, freezer, 300)
+    assert c.reports == [] and not calls
+    for _ in range(4):
+        await _tick(hass, freezer, 150)
+    await hass.async_block_till_done(wait_background_tasks=True)
+
+    assert [r["date"] for r in c.reports] == ["2026-12-08"]
+    report = c.reports[0]
+    assert report["partial"]  # the grow was set up at noon
+    assert report["climate"]["temp"]["day"]["avg"] == 24.0
+    assert report["phase"] and report["saved"] is True
+    assert c.state["report"]["key"] == "2026-12-09"
+    page = tmp_path / "rep_grow" / "reports" / "2026-12-08.html"
+    assert "Tagesbericht 08.12.2026" in page.read_text("utf-8")
+    assert len(calls) == 1
+    assert calls[0]["data"]["clickAction"] == f"/precision-grow?tab=reports&grow={entry.entry_id}"
+    assert len(calls[0]["message"].splitlines()) == 3
+
+    # a reload keeps the reports and does not send the same one again
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await _tick(hass, freezer, 60)
+    assert len(entry.runtime_data.reports) == 1 and len(calls) == 1
+
+
+async def test_daily_report_push_off_and_storage_away(hass, freezer, tmp_path, monkeypatch):
+    from custom_components.precision_grow.coordinator import PrecisionGrowCoordinator
+
+    blocked = tmp_path / "file"
+    blocked.write_text("not a folder")
+    root = {"path": str(blocked)}
+    monkeypatch.setattr(PrecisionGrowCoordinator, "_safe_media_root", lambda self: root["path"])
+    calls = []
+    hass.services.async_register("notify", "plain", lambda call: calls.append(call.data))
+    freezer.move_to(datetime(2026, 12, 8, 11, 0, tzinfo=dt_util.UTC))
+    entry = await _report_entry(hass, tmp_path, notify_target="notify.plain", report_push=False)
+    c = entry.runtime_data
+    _, off_at = c._light_window(dt_util.now())
+    # HA was away over lights-off: the report still comes and ends at lights-off
+    freezer.move_to(off_at + timedelta(hours=2))
+    await _tick(hass, freezer, 60)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(c.reports) == 1 and c.reports[0]["saved"] is False
+    assert not [call for call in calls if "Tagesbericht" in call["title"]]
+    assert datetime.fromisoformat(c.reports[0]["end"]) == off_at
+    # storage is back: the missing file follows
+    root["path"] = str(tmp_path)
+    await c._async_store_reports()
+    assert c.reports[0]["saved"] is True
+    assert (tmp_path / "rep_grow" / "reports" / "2026-12-08.html").exists()

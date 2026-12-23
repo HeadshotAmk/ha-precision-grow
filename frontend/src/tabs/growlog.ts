@@ -2,6 +2,7 @@ import { html, nothing } from "lit";
 import { fill } from "../i18n";
 import { formValues, type Ctx, type Tpl } from "../ctx";
 import { onSubmit } from "./common";
+import type { LogEvent } from "../types";
 
 const DAY_MS = 86400 * 1000;
 export const PHASE_COLORS: Record<string, string> = {
@@ -61,10 +62,8 @@ interface DiaryEntry {
   events?: LogEvent[];
 }
 
-interface LogEvent { ts?: string; type?: string; text: string; key?: string; params?: Record<string, any> }
-
 /** Log event in the panel language; entries from older versions keep their English text. */
-function eventText(c: Ctx, e: LogEvent): string {
+export function eventText(c: Ctx, e: LogEvent): string {
   const tpl = e.key ? c.t.events[e.key] : undefined;
   if (!tpl) return e.text;
   const t = c.t;

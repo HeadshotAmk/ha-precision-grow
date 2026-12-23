@@ -83,6 +83,7 @@ CONF_POWER_ENTITIES: Final = "power_entities"
 CONF_PHOTO_TARGET: Final = "photo_target"
 CONF_DIARY_ENABLED: Final = "diary_enabled"
 CONF_NOTIFY_TARGET: Final = "notify_target"  # notify entity or <domain>.<service> for push alerts
+CONF_REPORT_PUSH: Final = "report_push"  # daily report as push (default on)
 CONF_MEDIA_PATH: Final = "media_path"   # base path (e.g. Synology mount /media/synology)
 
 DEFAULT_MEDIA_PATH: Final = "/media"
