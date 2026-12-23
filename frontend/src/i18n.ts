@@ -992,6 +992,7 @@ const EN = {
     climate_sensor_error: "Climate automation: temperature/humidity sensor unavailable",
     pump_stuck_on: "Pump does not switch off: pull the plug", pump_no_start: "Pump does not start: check plug and power",
     pump_unavailable: "Pump unreachable: no irrigation",
+    emergency_reserve: "Pump time per day used up: emergency shots run on the reserve", emergency_reserve_empty: "Emergency reserve used up: no more water until lights-on",
   } as Record<string, string>,
   lock_reasons: {
     kill_switch: "switched off", pot_off: "pot not on the scale", plant_work: "plant work", repot: "repotting", flush_pump: "pump is being moved",
@@ -1348,6 +1349,7 @@ const DE: typeof EN = {
     climate_sensor_error: "Klimaautomatik: Temperatur-/Feuchtesensor nicht erreichbar",
     pump_stuck_on: "Pumpe geht nicht aus: Stecker ziehen", pump_no_start: "Pumpe geht nicht an: Steckdose und Strom prüfen",
     pump_unavailable: "Pumpe nicht erreichbar: es wird nicht gegossen",
+    emergency_reserve: "Pumpenzeit für heute verbraucht: Notfall-Shots laufen aus der Reserve", emergency_reserve_empty: "Notfall-Reserve verbraucht: kein Wasser mehr bis Licht an",
   },
   lock_reasons: {
     kill_switch: "ausgeschaltet", pot_off: "Topf nicht auf der Waage", plant_work: "Pflanzenarbeit", repot: "Umtopfen", flush_pump: "Pumpe wird umgestellt",

@@ -2222,12 +2222,29 @@ async def test_emergency_shot_beyond_the_shots_per_day(hass, freezer, tmp_path):
     assert plug["commands"].count("turn_on") == 1 and c.state["irrigation_forced_off"] == 0
 
 
-async def test_pump_time_per_day_also_stops_emergency_shots(hass, freezer, tmp_path):
+@pytest.mark.parametrize("over_min,runs", [(1, True), (14.5, True), (15, False)])
+async def test_emergency_reserve_beyond_the_pump_time(hass, freezer, tmp_path, over_min, runs):
     c, plug = await _faulty_pump(hass, tmp_path, freezer)
     hass.states.async_set(WEIGHT, "1200")
-    c.state["irrigation_runtime_s"] = 99999.0
+    start = (c.max_daily_runtime_min() + over_min) * 60
+    c.state["irrigation_runtime_s"] = start
+    await c.async_set_auto_irrigation(True)
+    for _ in range(72):  # small steps: the off timer must not wait for the next tick
+        await _tick(hass, freezer, 5)
+    assert "daily_runtime_cap" in c.data["irrigation_lock_reasons"]
+    assert ("turn_on" in plug["commands"]) is runs
+    assert c.state["irrigation_runtime_s"] <= (c.max_daily_runtime_min() + 15) * 60 + 10
+    if runs:
+        keys = {"emergency_reserve", "emergency_reserve_empty"} & set(_keys(c))
+        assert len(keys) == 1
+        assert any("reserve" in m for m in plug["push"])
+
+
+async def test_reserve_is_for_emergency_shots_only(hass, freezer, tmp_path):
+    c, plug = await _faulty_pump(hass, tmp_path, freezer)
+    hass.states.async_set(WEIGHT, "1500")  # 50 % dryback: P1, no emergency
+    c.state["irrigation_runtime_s"] = (c.max_daily_runtime_min() + 1) * 60
     await c.async_set_auto_irrigation(True)
     for _ in range(12):
         await _tick(hass, freezer, 30)
-    assert "daily_runtime_cap" in c.data["irrigation_lock_reasons"]
     assert "turn_on" not in plug["commands"]

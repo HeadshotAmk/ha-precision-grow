@@ -231,6 +231,7 @@ BUCKET_FULL_PCT = 95.0
 # Backup shots count too, without a scale nobody sees a dry pot.
 BUCKET_FULL_KINDS = ("emergency", "backup")
 EMERGENCY_EXEMPT_LOCKS = {"bucket_full", "daily_shot_cap"}
+EMERGENCY_RESERVE_MIN = 15  # pump time per day on top of the limit, emergency shots only
 POT_OFF_WARN_MIN = 60.0  # own: a pot off its scale for an hour was probably forgotten
 # A flush saturates the pot on purpose, and the pump stands in the flush solution
 # instead of the tank: neither the pot nor the tank locks apply.
@@ -1721,16 +1722,26 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._pending_shot = None
         await self._async_pump_off()
 
-    @staticmethod
-    def _emergency_exempt(shot: dict[str, Any] | None, data: dict[str, Any]) -> bool:
+    def _reserve_left_s(self) -> float:
+        """Pump time left today for emergency shots beyond the limit per day."""
+        limit = (self.max_daily_runtime_min() + EMERGENCY_RESERVE_MIN) * 60.0
+        return max(0.0, limit - float(self.state.get("irrigation_runtime_s", 0) or 0))
+
+    def _emergency_exempt(self, shot: dict[str, Any] | None, data: dict[str, Any]) -> bool:
         """Emergency shots also run with a full bucket and beyond the shots per day.
 
-        Small emergency shots use up the shots per day quickly. The pump time per
-        day still limits the water; every other lock stops them as well.
+        Small emergency shots use up the shots per day quickly. Beyond the pump
+        time per day they have a small reserve: a broken scale that always reads
+        "too dry" can not water without end. Every other lock stops them as well.
         """
+        kind = (shot or {}).get("kind")
         reasons = set(data.get("irrigation_lock_reasons") or [])
+        if kind == "emergency" and self._reserve_left_s() > 0:
+            reasons.discard("daily_runtime_cap")
+            if not reasons and data.get("irrigation_lock_reasons"):
+                return True
         return (
-            (shot or {}).get("kind") in BUCKET_FULL_KINDS
+            kind in BUCKET_FULL_KINDS
             and bool(reasons) and reasons <= EMERGENCY_EXEMPT_LOCKS
         )
 
@@ -1767,6 +1778,11 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             secs = min(secs, max(0.0, max_s - 2))  # stay below the watchdog
         if secs < 1:
             return
+        if "daily_runtime_cap" in (data.get("irrigation_lock_reasons") or []):
+            secs = min(secs, self._reserve_left_s())
+            if secs < 1:
+                return
+            self.state["reserve_day"] = self.state.get("irrigation_day")
         self._auto_shot = {**shot, "seconds": round(secs, 1), "started_at": dt_util.utcnow()}
         try:
             await self._set_device(pump, True)
@@ -1989,6 +2005,18 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "irrigation_locked",
                     {"reasons": reason_list},
                 )
+        if "daily_runtime_cap" in (data.get("irrigation_lock_reasons") or []) and (
+            self.state.get("reserve_day") is not None
+            and self.state.get("reserve_day") == self.state.get("irrigation_day")
+        ):
+            left = math.floor(self._reserve_left_s() / 60.0)
+            if left > 0:
+                add("critical", "irrigation",
+                    "Pump time per day used up: emergency shots run on the reserve",
+                    "emergency_reserve")
+            else:
+                add("critical", "irrigation",
+                    "Emergency reserve used up: no more water until lights-on", "emergency_reserve_empty")
         if self.state.get("pump_stuck"):
             add("critical", "pump", "Pump does not switch off: pull the plug", "pump_stuck_on")
         if int(self.state.get("pump_start_fails", 0) or 0) >= PUMP_START_FAILS:
