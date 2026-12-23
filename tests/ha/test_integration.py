@@ -1933,3 +1933,98 @@ async def test_repot_pot_is_full_twice(hass, freezer, tmp_path):
     assert c.plant_weight(0) == pytest.approx(300)
     await _full(hass, freezer, entry, WEIGHT, 1, 4100)  # watered again
     assert c.state["field_capacity"] == pytest.approx(3800)
+
+
+# --------------------------------------------------------------------------- #
+# Light and circulation after a power cut
+# --------------------------------------------------------------------------- #
+LAMP, FILTER = "input_boolean.lamp", "input_boolean.filter"
+
+
+async def _light_entry(hass, tmp_path):
+    await hass.config.async_set_time_zone("Europe/Berlin")
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(
+        hass, "input_boolean", {"input_boolean": {"lamp": None, "filter": None}}
+    )
+    _states(hass)
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, title="Light Grow",
+        data=_base_data(
+            media_path=str(tmp_path), device_light=LAMP, device_circulation=FILTER,
+            **{"lights_on": "20:00:00", "photoperiod_hours": 12},
+        ),
+    )
+    await _setup(hass, entry)
+    return entry, entry.runtime_data
+
+
+async def _half_minutes(hass, freezer, count):
+    for _ in range(count):
+        await _tick(hass, freezer, 30)
+
+
+def _alert_keys(c):
+    return {a["key"] for a in c._collect_alerts(c.data)[1]}
+
+
+async def test_light_and_circulation_return_after_power_cut(hass, freezer, tmp_path):
+    # 01:00 Berlin: inside a light period that runs over midnight (20:00-08:00)
+    freezer.move_to(datetime(2026, 12, 8, 0, 0, tzinfo=dt_util.UTC))
+    entry, c = await _light_entry(hass, tmp_path)
+    await _half_minutes(hass, freezer, 3)
+    assert hass.states.get(FILTER).state == "on"  # mapped = runs all the time
+    assert hass.states.get(LAMP).state == "off"  # light automation is off by default
+    await hass.services.async_call(
+        "switch", "turn_on", {"entity_id": _entity(hass, entry, "light_automation")},
+        blocking=True,
+    )
+    await _half_minutes(hass, freezer, 3)
+    assert hass.states.get(LAMP).state == "on"
+    # power cut: unreachable, then both plugs come back switched off
+    for state in ("unavailable", "off"):
+        hass.states.async_set(LAMP, state)
+        hass.states.async_set(FILTER, state)
+        if state == "unavailable":
+            await _half_minutes(hass, freezer, 3)
+            assert hass.states.get(LAMP).state == "unavailable"
+    await hass.services.async_call("input_boolean", "turn_off", {"entity_id": [LAMP, FILTER]}, blocking=True)
+    await _half_minutes(hass, freezer, 4)
+    assert hass.states.get(LAMP).state == "on"
+    assert hass.states.get(FILTER).state == "on"
+    # end of the light period: off, the filter keeps running
+    freezer.move_to(datetime(2026, 12, 8, 7, 5, tzinfo=dt_util.UTC))
+    await _half_minutes(hass, freezer, 3)
+    assert hass.states.get(LAMP).state == "off"
+    assert hass.states.get(FILTER).state == "on"
+
+
+async def test_light_alarm_only_inside_the_light_period(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 0, 0, tzinfo=dt_util.UTC))
+    _entry, c = await _light_entry(hass, tmp_path)
+    await _half_minutes(hass, freezer, 4)
+    assert "light_not_on" not in _alert_keys(c)  # held back for 10 minutes
+    await _half_minutes(hass, freezer, 20)
+    assert "light_not_on" in _alert_keys(c)
+    assert "circulation_off" not in _alert_keys(c)
+    freezer.move_to(datetime(2026, 12, 8, 9, 0, tzinfo=dt_util.UTC))  # 10:00, dark
+    await _half_minutes(hass, freezer, 24)
+    assert "light_not_on" not in _alert_keys(c)
+
+
+async def test_drying_stays_dark(hass, freezer, tmp_path):
+    freezer.move_to(datetime(2026, 12, 8, 0, 0, tzinfo=dt_util.UTC))
+    _entry, c = await _light_entry(hass, tmp_path)
+    await c.async_set_light_automation(True)
+    await c.async_set_phase("drying")
+    await _half_minutes(hass, freezer, 24)
+    assert hass.states.get(LAMP).state == "off"
+    assert hass.states.get(FILTER).state == "on"
+    assert "light_not_on" not in _alert_keys(c)
+
+
+async def test_pump_never_runs_longer_than_the_hard_limit(hass, freezer, tmp_path):
+    _entry, c = await _two_pots(hass, tmp_path, freezer)
+    for value, expected in ((600, 290), (0, 290), (120, 120)):
+        c.state.setdefault("numbers", {})["max_shot_seconds"] = value
+        assert c.max_shot_seconds() == expected

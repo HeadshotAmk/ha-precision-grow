@@ -42,10 +42,12 @@ from .const import (
     CONF_DEVICE_CO2_VALVE,
     CONF_DEVICE_COOLER,
     CONF_DEVICE_DEHUMIDIFIER,
+    CONF_DEVICE_CIRCULATION,
     CONF_DEVICE_EXHAUST,
     CONF_DEVICE_HEATER,
     CONF_DEVICE_HUMIDIFIER,
     CONF_DEVICE_HUMIDIFIER_FAN,
+    CONF_DEVICE_LIGHT,
     CONF_SENSOR_HUMIDIFIER_TANK_EMPTY,
     DEFAULT_DEHUM_MIN_PAUSE,
     DEFAULT_DEHUM_MIN_RUN,
@@ -119,6 +121,7 @@ from .const import (
     DEFAULT_MAX_SATURATION,
     DRAIN_SETTLE_SECONDS,
     DEFAULT_MAX_SHOT_SECONDS,
+    PUMP_HARD_MAX_S,
     DEFAULT_MAX_SHOTS_PER_DAY,
     NUM_FLOWER_POSTPONE,
     NUM_LIGHT_DISTANCE,
@@ -325,6 +328,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # Automatic irrigation / steering (steering.py)
             "auto_irrigation": False,    # switch "Automatic irrigation", default OFF
             "climate_automation": False, # switch "Climate automation", default OFF
+            "light_automation": False,   # switch "Light automation", default OFF
             "climate": {},               # climate.py memory (demands, heater boost, duty)
             "veg_first_dryback_pending": False,  # R25: wait for 50 % after transplant
             "steer_day": {},             # steering.DayState as dict
@@ -515,11 +519,12 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def max_shot_seconds(self) -> float:
         """Watchdog cap: user value, else derived from a 6 % shot at the flow."""
         val = self.state.get("numbers", {}).get(NUM_MAX_SHOT_SECONDS)
-        if val is not None:
-            return float(val)
-        return float(steering.derived_max_shot_seconds(
-            self.pot_ml(), self.flow_ml_min(), DEFAULT_MAX_SHOT_SECONDS
-        ))
+        if val is None:
+            val = steering.derived_max_shot_seconds(
+                self.pot_ml(), self.flow_ml_min(), DEFAULT_MAX_SHOT_SECONDS
+            )
+        # 0 = no own limit, the hard limit always applies
+        return min(float(val) or PUMP_HARD_MAX_S, float(PUMP_HARD_MAX_S))
 
     def max_daily_runtime_min(self) -> float:
         """Daily runtime cap: user value, else one substrate volume per day."""
@@ -1515,29 +1520,71 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         decision = self._climate_decision
         if decision is None or not self.state.get("climate_automation") or self._test_running:
             return
-        now = dt_util.now()
         _devices, ids = self._climate_devices()
+        circulation = self._opt(CONF_DEVICE_CIRCULATION, None)
         for name, cmd in decision.commands.items():
             entity_id = ids.get(name)
-            if not entity_id or cmd.on is None:
-                continue
-            st = self.hass.states.get(entity_id)
-            if st is None or st.state in ("unavailable", "unknown"):
-                continue  # never switch an unavailable device
-            if (st.state != "off") == cmd.on:
-                continue
-            last = self._climate_sent.get(entity_id)
-            if last is not None and (now - last).total_seconds() < CLIMATE_SWITCH_GAP_S:
-                continue
-            self._climate_sent[entity_id] = now
-            try:
-                # non-blocking: a slow device must not hold up the 30 s update
-                await self.hass.services.async_call(
-                    "homeassistant", "turn_on" if cmd.on else "turn_off",
-                    {"entity_id": entity_id}, blocking=False,
-                )
-            except Exception as err:  # noqa: BLE001 — never break the update loop
-                _LOGGER.warning("Climate automation could not switch %s: %s", entity_id, err)
+            if not entity_id or cmd.on is None or entity_id == circulation:
+                continue  # a circulation device runs all the time
+            await self._async_drive(entity_id, cmd.on)
+
+    async def _async_drive(self, entity_id: str, on: bool) -> None:
+        """Bring a device to its target state (only on change, rate-limited)."""
+        st = self.hass.states.get(entity_id)
+        if st is None or st.state in ("unavailable", "unknown"):
+            return  # never switch an unavailable device
+        if (st.state != "off") == on:
+            return
+        now = dt_util.now()
+        last = self._climate_sent.get(entity_id)
+        if last is not None and (now - last).total_seconds() < CLIMATE_SWITCH_GAP_S:
+            return
+        self._climate_sent[entity_id] = now
+        try:
+            # non-blocking: a slow device must not hold up the 30 s update
+            await self.hass.services.async_call(
+                "homeassistant", "turn_on" if on else "turn_off",
+                {"entity_id": entity_id}, blocking=False,
+            )
+        except Exception as err:  # noqa: BLE001 — never break the update loop
+            _LOGGER.warning("Could not switch %s: %s", entity_id, err)
+
+    # ------------------------------------------------------------------ #
+    # Light and circulation: target state, also after a power cut
+    # ------------------------------------------------------------------ #
+    async def async_set_light_automation(self, enabled: bool) -> None:
+        """Switch 'Light automation': the integration drives the mapped light."""
+        enabled = bool(enabled)
+        if enabled != bool(self.state.get("light_automation")):
+            word = "on" if enabled else "off"
+            self._grow_log_event("light", f"Light automation {word}", f"light_{word}")
+        self.state["light_automation"] = enabled
+        await self.async_save_state()
+        await self.async_request_refresh()
+
+    @staticmethod
+    def _light_target(data: dict[str, Any]) -> bool:
+        """Light window of the grow; drying happens in the dark."""
+        return bool(data.get("light_on")) and data.get("phase") != PHASE_DRYING
+
+    async def _async_apply_light(self, data: dict[str, Any]) -> None:
+        """Checked every update, so a power cut or restart needs no own trigger."""
+        if self._test_running:
+            return
+        light = self._opt(CONF_DEVICE_LIGHT, None)
+        if light and self.state.get("light_automation"):
+            await self._async_drive(light, self._light_target(data))
+        circulation = self._opt(CONF_DEVICE_CIRCULATION, None)
+        if circulation:
+            await self._async_drive(circulation, True)
+
+    def _device_not_running(self, conf_key: str) -> bool:
+        """Mapped device is off or unreachable."""
+        entity_id = self._opt(conf_key, None)
+        if not entity_id:
+            return False
+        st = self.hass.states.get(entity_id)
+        return st is None or st.state in ("off", "unavailable", "unknown")
 
     async def async_set_auto_irrigation(self, enabled: bool) -> None:
         """Switch 'Automatic irrigation': the integration drives the pump."""
@@ -1750,6 +1797,13 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 f"Climate automation: {key.replace('_', ' ')}",
                 f"climate_{key}",
             )
+        if held(
+            "light_not_on",
+            self._light_target(data) and self._device_not_running(CONF_DEVICE_LIGHT),
+        ):
+            add("critical", "light", "Light is off during the light period", "light_not_on")
+        if held("circulation_off", self._device_not_running(CONF_DEVICE_CIRCULATION)):
+            add("warning", "circulation", "Circulation / carbon filter is off", "circulation_off")
         reservoir = data.get("reservoir_status")
         low = held("reservoir_low", reservoir in ("low", "critical"))
         if low and reservoir != "critical":
@@ -3386,6 +3440,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         await self._async_pause_off_scale(data)
         await self._async_auto_irrigate(data)
         await self._async_apply_climate(data)
+        await self._async_apply_light(data)
         # Per-cycle state mutations (energy accumulation, dryback peak/trough,
         # transpiration series, daily diary snapshot) are persisted debounced.
         self._schedule_state_save()

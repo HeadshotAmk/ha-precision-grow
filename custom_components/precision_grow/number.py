@@ -46,6 +46,7 @@ from .const import (
     NUM_DRIPPER_FLOW,
     NUM_MAX_SATURATION,
     NUM_MAX_SHOT_SECONDS,
+    PUMP_HARD_MAX_S,
     NUM_MAX_SHOTS_PER_DAY,
     NUM_PPFD_AT_FULL,
     NUM_PPFD_MANUAL,
@@ -245,7 +246,7 @@ SAFETY_NUMBERS: tuple[PGNumberDescription, ...] = (
     PGNumberDescription(
         key=NUM_MAX_SHOT_SECONDS,
         translation_key="max_shot_seconds",
-        native_min_value=0, native_max_value=600, native_step=5,
+        native_min_value=0, native_max_value=PUMP_HARD_MAX_S, native_step=5,
         native_unit_of_measurement="s", mode=NumberMode.BOX,
         icon="mdi:timer-alert",
         # User value, else derived from a 6 % shot at the flow (steering.py)
