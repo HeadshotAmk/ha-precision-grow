@@ -54,12 +54,16 @@ sensor:
   - platform: sht3xd
     address: 0x44
     update_interval: 30s
+    # force_update: Home Assistant otherwise drops repeated identical values and
+    # Precision Grow would treat a perfectly steady reading as a dead sensor (10 min).
     temperature:
       name: "${friendly_name} Temperature"
       id: grow_temp
+      force_update: true
     humidity:
       name: "${friendly_name} Humidity"
       id: grow_humidity
+      force_update: true
 
   # Scale 1 (J2) — HX711 next to the load cell
   - platform: hx711

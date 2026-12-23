@@ -158,7 +158,10 @@ Every 30 s the integration decides per device (`climate.py`):
 - Protections: minimum on/off times (2 min; dehumidifier 5 min run / 5 min pause), humidifier
   lock 15 min after the dehumidifier, tank-empty lock, humidifier fan run-on 5 min.
   Temperature or RH sensor unavailable or older than 10 min → heater, cooler and humidifier
-  off, exhaust keeps its minimum duty. Unavailable devices are never switched. Commands are
+  off, exhaust keeps its minimum duty. The age counts from the last report, so a sensor that
+  stays silent while its value does not change looks dead too: with ESPHome set
+  `force_update: true` on temperature and humidity (the shipped YAML does), with other sensors
+  choose a reporting interval below 10 min. Unavailable devices are never switched. Commands are
   sent only when the state differs, at most once per minute and device. The grow log gets an
   entry only when the mode changes (e.g. *too warm, no cooling device*), not per switch.
 
