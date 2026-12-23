@@ -122,11 +122,15 @@
           "device_dehumidifier": "Luftentfeuchter",
           "device_pump": "Bewässerungspumpe",
           "device_light": "Licht",
-          "device_exhaust": "Abluft",
-          "device_circulation": "Umluft / Filter (läuft dauerhaft)",
+          "device_exhaust": "Abluft (wird ein- und ausgeschaltet)",
+          "device_circulation": "Umluft / Aktivkohlefilter (läuft dauerhaft)",
           "device_co2_valve": "CO₂-Ventil",
           "device_humidifier_fan": "Befeuchter-Lüfter (Nachlauf nach dem Befeuchter)",
           "sensor_humidifier_tank_empty": "Befeuchter-Tank leer (Binärsensor, an = leer)"
+        },
+        "data_description": {
+          "device_exhaust": "Nur ein Lüfter, den die Automatik ausschalten darf. Er läuft bei zu warm oder zu feucht, sonst nur wenige Minuten pro Zyklus.",
+          "device_circulation": "Lüfter, die nie ausgehen dürfen. Ein Aktivkohlefilter, der dauernd läuft oder sich selbst regelt, gehört hierher und nicht in das Feld Abluft."
         }
       },
       "power": {
@@ -185,9 +189,13 @@
           "sensor_humidifier_tank_empty": "Befeuchter-Tank leer (Binärsensor, an = leer)",
           "device_pump": "Bewässerungspumpe",
           "device_light": "Licht",
-          "device_exhaust": "Abluft / Aktivkohlefilter",
-          "device_circulation": "Umluft / Filter (läuft dauerhaft)",
+          "device_exhaust": "Abluft (wird ein- und ausgeschaltet)",
+          "device_circulation": "Umluft / Aktivkohlefilter (läuft dauerhaft)",
           "device_co2_valve": "CO2-Ventil"
+        },
+        "data_description": {
+          "device_exhaust": "Nur ein Lüfter, den die Automatik ausschalten darf. Er läuft bei zu warm oder zu feucht, sonst nur wenige Minuten pro Zyklus.",
+          "device_circulation": "Lüfter, die nie ausgehen dürfen. Ein Aktivkohlefilter, der dauernd läuft oder sich selbst regelt, gehört hierher und nicht in das Feld Abluft."
         }
       },
       "init": {

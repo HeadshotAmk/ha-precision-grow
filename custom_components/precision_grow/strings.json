@@ -122,11 +122,15 @@
           "device_dehumidifier": "Dehumidifier",
           "device_pump": "Irrigation pump",
           "device_light": "Light",
-          "device_exhaust": "Exhaust fan",
+          "device_exhaust": "Exhaust fan (switched on and off)",
           "device_circulation": "Circulation / carbon filter (always on)",
           "device_co2_valve": "CO2 valve",
           "device_humidifier_fan": "Humidifier fan (run-on after the humidifier)",
           "sensor_humidifier_tank_empty": "Humidifier tank empty (binary sensor, on = empty)"
+        },
+        "data_description": {
+          "device_exhaust": "Only a fan the automation may switch off. It runs when it is too warm or too humid, otherwise a few minutes per cycle.",
+          "device_circulation": "Fans that must never stop. A carbon filter that runs all the time or controls its own speed belongs here, not into the exhaust field."
         }
       },
       "power": {
@@ -185,9 +189,13 @@
           "sensor_humidifier_tank_empty": "Humidifier tank empty (binary sensor, on = empty)",
           "device_pump": "Irrigation pump",
           "device_light": "Light",
-          "device_exhaust": "Exhaust fan / carbon filter",
+          "device_exhaust": "Exhaust fan (switched on and off)",
           "device_circulation": "Circulation / carbon filter (always on)",
           "device_co2_valve": "CO2 valve"
+        },
+        "data_description": {
+          "device_exhaust": "Only a fan the automation may switch off. It runs when it is too warm or too humid, otherwise a few minutes per cycle.",
+          "device_circulation": "Fans that must never stop. A carbon filter that runs all the time or controls its own speed belongs here, not into the exhaust field."
         }
       },
       "init": {

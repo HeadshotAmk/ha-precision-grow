@@ -115,6 +115,10 @@ Manual install: copy `custom_components/precision_grow` into your `config/custom
 4. **Map your sensors and devices** (all optional): temperature, humidity, weight (HX711),
    reservoir distance (JSN-SR04T ultrasonic), irrigation tank float switch, CO₂, PPFD, EC, pH, light
    brightness, plus heater, cooler, humidifier, pump, light, exhaust, …
+   > **Exhaust or circulation?** Map a fan as *Exhaust* only when the automation may switch it off:
+   > it then runs for heat, humidity and a few minutes per cycle. A carbon filter that runs all the
+   > time or controls its own speed belongs into *Circulation / carbon filter*, otherwise it gets
+   > switched off.
    Change the sensor mapping later via **Reconfigure** on the integration entry.
 5. **Storage:** set the media base path (e.g. your Synology mount `/media/synology`).
 6. The **blueprints** are installed automatically on startup (see below); add the **dashboard**.

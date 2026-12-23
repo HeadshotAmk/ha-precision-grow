@@ -125,13 +125,21 @@ just pick the relevant grow's entities.
 ### Climate automation (switch *Climate automation*)
 
 Map the devices under Configure → *Devices* (heater, cooler, humidifier, dehumidifier,
-exhaust/carbon filter, humidifier fan, humidifier tank-empty sensor), then turn the switch on.
+exhaust, humidifier fan, humidifier tank-empty sensor), then turn the switch on.
+
+> **Exhaust or circulation?** Map a fan as *Exhaust* only when the automation may switch it off:
+> it then runs for heat, humidity and a few minutes per cycle. A carbon filter that runs all the
+> time or controls its own speed belongs into *Circulation / carbon filter*, otherwise it gets
+> switched off.
 Every 30 s the integration decides per device (`climate.py`):
 
 - Target = centre of the phase band, the band is the dead band: a device starts when the
   value leaves the band and stops at the centre.
 - Temperature first. Too warm → cooler, else exhaust, else only the alert *too warm, no
-  cooling device*. Too cold → heater (never above the band). Never humidify while too warm.
+  cooling device*. Too cold → heater (never above the band). With a cooler or an
+  exhaust: no humidifying while too warm.
+- Too warm and too dry without cooler and exhaust → the humidifier holds the VPD, up to the RH
+  limit of the phase.
 - Too humid → dehumidifier, else exhaust. Too dry → humidifier (not with an empty tank, not
   within the lock time after the dehumidifier, never together with the dehumidifier).
 - Day only: temperature and RH in band but air VPD out of band → RH is nudged inside its band.

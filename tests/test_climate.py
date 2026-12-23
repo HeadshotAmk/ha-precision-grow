@@ -124,7 +124,7 @@ def test_dehumidifier_hysteresis():
 # Priority: temperature before humidity
 # --------------------------------------------------------------------------- #
 def test_no_humidify_when_too_warm():
-    devices = {"humidifier": dev(), "heater": dev()}
+    devices = {"humidifier": dev(), "heater": dev(), "cooler": dev()}
     d = run(27.5, 50, devices=devices)
     assert on(d, "humidifier") is False
     assert d.commands["humidifier"].reason == "too_warm"
@@ -137,13 +137,23 @@ def test_too_warm_without_cooling_alerts_by_day():
     assert "too_warm_no_cooling" in d.alerts
 
 
-def test_back_in_the_band_frees_the_humidifier_without_cooling():
+def test_too_warm_clears_in_the_band_without_cooling():
     # bulk day band 23.8-26.6: after a hot spell the tent settles at 26.2
     devices = {"humidifier": dev(), "heater": dev()}
-    hot = run(27.5, 50, devices=devices)
-    assert on(hot, "humidifier") is False
-    d = run(26.2, 50, devices=devices, memory=hot.memory)
-    assert on(d, "humidifier") is True and "too_warm_no_cooling" not in d.alerts
+    hot = run(27.5, 65, devices=devices)
+    assert "too_warm_no_cooling" in hot.alerts
+    d = run(26.2, 65, devices=devices, memory=hot.memory)
+    assert "too_warm_no_cooling" not in d.alerts
+
+
+def test_humidifier_holds_the_vpd_in_the_heat_without_cooling():
+    devices = {"humidifier": dev(), "heater": dev()}
+    d = run(30, 50, vpd=2.1, devices=devices)
+    assert on(d, "humidifier") is True and on(d, "heater") is False
+    assert "too_warm_no_cooling" in d.alerts
+    # RH limit of the phase (bulk 70 %): no further, whatever the VPD says
+    wet = {"humidifier": dev(on=True), "heater": dev()}
+    assert on(run(30, 69.5, vpd=1.3, devices=wet, memory=d.memory), "humidifier") is False
 
 
 def test_cooling_still_runs_down_to_the_centre():

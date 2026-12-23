@@ -13,7 +13,7 @@ Rules (plan decisions, 2026-12):
   alert (``too_warm_no_cooling``). Too cold -> heater. Never heat above the
   band, never humidify while it is too warm (mould risk).
 * Too humid -> dehumidifier, else exhaust. Too dry -> humidifier (not while
-  too warm, not with an empty tank, not right after the dehumidifier).
+  too warm if something can cool, not with an empty tank, not right after the dehumidifier).
 * VPD (air VPD, Athena) is the outer check during the day: with temperature
   and RH in band but VPD out of band, RH is nudged inside its band.
 * Low VPD (CCI): if RH cannot be lowered (no dehumidifier/exhaust, or they
@@ -440,7 +440,10 @@ def decide(
     want_wet = demand["wet"] or demand["vpd_down"]
     wet_reason = "too_dry" if demand["wet"] else "vpd_high" if demand["vpd_down"] else "in_band"
     hum_safety = False
-    if want_wet and too_warm:
+    # With a cooling device the temperature comes first. Without one, more humidity is
+    # the only way to hold the VPD in the heat (up to the RH limit of the phase).
+    wait_for_cooling = too_warm and can_cool
+    if want_wet and wait_for_cooling:
         want_wet, wet_reason, hum_safety = False, "too_warm", True
     if want_wet and tank_empty:
         want_wet, wet_reason, hum_safety = False, "tank_empty", True
@@ -498,7 +501,7 @@ def decide(
         rh_status = (ST_DEHUMIDIFYING if has[DEHUMIDIFIER]
                      else ST_VENTING if has[EXHAUST]
                      else ST_TOO_HUMID if demand["dry"] else None)
-    elif (demand["wet"] or demand["vpd_down"]) and not too_warm:
+    elif (demand["wet"] or demand["vpd_down"]) and not wait_for_cooling:
         if not has[HUMIDIFIER]:
             rh_status = ST_TOO_DRY if demand["wet"] else None
         elif tank_empty:
