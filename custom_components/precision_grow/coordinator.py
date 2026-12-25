@@ -2237,13 +2237,18 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 entry["active"] = False
                 if now - entry["ts"] > ALERT_REPEAT_MIN * 60:
                     del pushed[ident]
-        if new:
+        returned = not muted and rank > last_rank and any(  # held back: banner only
+            i.startswith(("critical|", "warning|")) for i in current
+        )
+        if new or returned:
             ordered = new + [a for a in alerts if a not in new]
-            top = "critical" if any(a["severity"] == "critical" for a in new) else "warning"
+            top = "critical" if any(
+                a["severity"] == "critical" for a in new or alerts) else "warning"
             self._notify(
                 "\n".join(f"[{a['severity'].upper()}] {a['message']}" for a in ordered),
                 title=f"{self.entry.title}: {top} alerts ({len(alerts)})",
                 notification_id=f"pg_alerts_{self.entry.entry_id}",
+                push=bool(new),
             )
         elif rank < self._ALERT_RANK["warning"] <= last_rank:  # notes ("info") may stay
             self._notify(

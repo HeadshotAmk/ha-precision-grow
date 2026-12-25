@@ -2229,12 +2229,15 @@ async def test_flapping_alerts_do_not_flood_the_phone(hass, freezer, tmp_path):
         plug["push"].clear()
         c.state["alerts_pushed"], c.state["last_alert_level"] = {}, "ok"
 
+    def banner():
+        return hass.data["persistent_notification"][f"pg_alerts_{c.entry.entry_id}"]["message"]
+
     # short critical alert every 40 min: one push in two hours, no "all clear"
     reset()
     assert await step(0, "critical", sensor) == 1
-    assert await step(1, "ok") == 1
-    assert await step(39, "critical", sensor) == 1
-    assert await step(1, "ok") == 1
+    assert await step(1, "ok") == 1 and banner().startswith("All clear")
+    assert await step(39, "critical", sensor) == 1 and banner() == "[CRITICAL] S"
+    assert await step(1, "ok") == 1 and banner().startswith("All clear")
     assert await step(80, "critical", sensor) == 2
     assert await step(1, "ok") == 2
 
