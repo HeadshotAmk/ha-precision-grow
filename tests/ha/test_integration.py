@@ -553,7 +553,7 @@ async def test_flush_ignores_an_empty_tank(hass, freezer, tmp_path):
 async def test_flush_reminds_every_30_minutes(hass, freezer, tmp_path):
     _entry, c = await _flush_ready(hass, freezer, tmp_path)
     sent = []
-    c._notify = lambda message, title, notification_id, push_cooldown_s=0: sent.append(title)
+    c._notify = lambda message, title, notification_id, push_cooldown_s=0, push=True: sent.append(title)
     await hass.services.async_call(DOMAIN, "start_flush", {}, blocking=True)
     await hass.services.async_call(DOMAIN, "confirm_flush", {}, blocking=True)
     await hass.services.async_call(DOMAIN, "stop_flush", {}, blocking=True)
@@ -1698,7 +1698,7 @@ async def test_flush_follow_up_reminds_once_next_day(hass, freezer, tmp_path):
     _entry, c = await _flush_ready(hass, freezer, tmp_path)
     await _flush_given(hass, c, 1000)
     sent = []
-    c._notify = lambda message, title, notification_id, push_cooldown_s=0: sent.append(title)
+    c._notify = lambda message, title, notification_id, push_cooldown_s=0, push=True: sent.append(title)
     freezer.move_to(
         datetime.fromisoformat(c.state["flush_check"]["next_from"]) + timedelta(hours=3)
     )
@@ -1720,7 +1720,7 @@ async def _bucket(c, ml):
 async def test_bucket_pushes_once_per_level(hass, freezer, tmp_path):
     _entry, c = await _flush_ready(hass, freezer, tmp_path)
     sent = []
-    c._notify = lambda message, title, notification_id, push_cooldown_s=0: sent.append((title, message))
+    c._notify = lambda message, title, notification_id, push_cooldown_s=0, push=True: sent.append((title, message))
 
     def pushes():
         return [t for t, m in sent if "bucket" in (t + m).lower()]
@@ -2209,6 +2209,73 @@ async def test_every_critical_alert_is_pushed(hass, freezer, tmp_path):
     c._maybe_escalate_alerts("critical", [one, two])
     await hass.async_block_till_done()
     assert len(plug["push"]) == 2
+
+
+async def test_flapping_alerts_do_not_flood_the_phone(hass, freezer, tmp_path):
+    c, plug = await _faulty_pump(hass, tmp_path, freezer)
+    sensor = {"severity": "critical", "key": "climate_sensor_error", "message": "S", "params": {}}
+    vpd = {"severity": "warning", "key": "vpd_high", "message": "VPD high", "params": {}}
+    note = {"severity": "info", "key": "flower_switch_due", "message": "12/12", "params": {}}
+    escalate = c._maybe_escalate_alerts
+    c._maybe_escalate_alerts = lambda *_: None  # keep the coordinator's own refresh out
+
+    async def step(minutes, level, *alerts):
+        freezer.tick(timedelta(minutes=minutes))
+        escalate(level, list(alerts))
+        await hass.async_block_till_done()
+        return len(plug["push"])
+
+    def reset():
+        plug["push"].clear()
+        c.state["alerts_pushed"], c.state["last_alert_level"] = {}, "ok"
+
+    def banner():
+        return hass.data["persistent_notification"][f"pg_alerts_{c.entry.entry_id}"]["message"]
+
+    # short critical alert every 40 min: one push in two hours, no "all clear"
+    reset()
+    assert await step(0, "critical", sensor) == 1
+    assert await step(1, "ok") == 1 and banner().startswith("All clear")
+    assert await step(39, "critical", sensor) == 1 and banner() == "[CRITICAL] S"
+    assert await step(1, "ok") == 1 and banner().startswith("All clear")
+    assert await step(80, "critical", sensor) == 2
+    assert await step(1, "ok") == 2
+
+    # a lasting one is cleared by a push, and then reported again sooner
+    reset()
+    assert await step(0, "critical", sensor) == 1
+    assert await step(15, "info", note) == 2 and plug["push"][-1].startswith("All clear")
+    assert await step(5, "critical", sensor) == 2
+    assert await step(11, "critical", sensor) == 3
+
+    # back after a short one and this time it stays: told after 10 min, not after two hours
+    reset()
+    assert await step(0, "critical", sensor) == 1
+    assert await step(1, "ok") == 1
+    assert await step(39, "critical", sensor) == 1
+    assert await step(9, "critical", sensor) == 1
+    assert await step(1, "critical", sensor) == 2
+    assert await step(60, "critical", sensor) == 2  # stands on: no repeat
+    assert await step(1, "ok") == 3 and plug["push"][-1].startswith("All clear")
+
+    # on for 12 min, off for 1 min: never twice within 30 min
+    reset()
+    told, minute = [], 0
+    for _ in range(10):
+        for wait, level, alerts in ((1, "critical", [sensor]), (12, "critical", [sensor]), (1, "ok", [])):
+            before = len(plug["push"])
+            minute += wait
+            if await step(wait, level, *alerts) > before and level == "critical":
+                told.append(minute)
+    assert len(told) >= 3 and all(b - a >= 30 for a, b in zip(told, told[1:]))
+
+    # measured value off target: once in two hours, never an "all clear"
+    reset()
+    assert await step(0, "warning", vpd) == 1
+    assert await step(20, "ok") == 1
+    assert await step(30, "warning", vpd) == 1
+    assert await step(20, "ok") == 1
+    assert await step(60, "warning", vpd) == 2
 
 
 async def test_emergency_shot_beyond_the_shots_per_day(hass, freezer, tmp_path):

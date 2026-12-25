@@ -194,7 +194,8 @@ PUMP_START_WAIT_S = 60  # an accepted start has to show up as "on" within this t
 PUMP_RETRY_MIN = 5  # pause before the next start after a failed one
 PUMP_START_FAILS = 2  # failed starts in a row before the alert
 ALERT_REPEAT_MIN = 120  # an alert that comes and goes is pushed again after this time
-ALERT_REPEAT_CRITICAL_MIN = 30
+ALERT_REPEAT_CRITICAL_MIN = 30  # critical alert that lasts, or came back after "all clear"
+ALERT_LASTS_MIN = 10  # a critical alert that stands this long is no flicker
 # Warnings about something broken: pushed also while other warnings are active.
 # Measured values off target (VPD, dryback, ...) only push the first time.
 PUSH_WARNINGS = {
@@ -1829,6 +1830,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         title: str,
         notification_id: str,
         push_cooldown_s: int = 0,
+        push: bool = True,
     ) -> None:
         """Persistent notification + optional push target (e.g. Telegram).
 
@@ -1837,13 +1839,13 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         integration) or a <domain>.<service> action like
         telegram_bot.send_message or notify.<legacy_notifier>.
         push_cooldown_s > 0 rate-limits the PUSH per notification_id
-        (the banner always updates).
+        (the banner always updates). push=False updates the banner only.
         """
         pn_async_create(
             self.hass, message, title=title, notification_id=notification_id
         )
         target = (self.entry.options.get(CONF_NOTIFY_TARGET) or "").strip()
-        if not target:
+        if not target or not push:
             return
         if push_cooldown_s > 0:
             now = dt_util.utcnow()
@@ -2191,55 +2193,73 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         Every critical alert and every broken part (PUSH_WARNINGS) is pushed
         once when it appears, also while others are active. Other warnings
-        only push when they are the first one. The bucket pushes on its own.
+        only push when they are the first one. An alert that comes and goes is
+        pushed at most every ALERT_REPEAT_MIN; a critical one that is back and
+        lasts already after ALERT_REPEAT_CRITICAL_MIN. "All clear" is pushed only after
+        a critical alert that lasted; otherwise just the banner is updated.
+        The bucket pushes on its own.
         """
         last = self.state.get("last_alert_level", "ok")
         rank, last_rank = self._ALERT_RANK[level], self._ALERT_RANK.get(last, 0)
         muted = self._alerts_muted()
         now = dt_util.utcnow().timestamp()
-        pushed = self.state.setdefault("alerts_pushed", {})  # id -> {ts, active}
+        first = rank > last_rank and level == "warning"
+        pushed = self.state.setdefault("alerts_pushed", {})  # id -> {ts, since, active, cleared}
         new: list[dict[str, Any]] = []
         current: set[str] = set()
         for alert in alerts:
             key, severity = str(alert.get("key") or alert["message"]), alert["severity"]
-            if key.startswith("bucket_") or not (
-                severity == "critical" or (severity == "warning" and key in PUSH_WARNINGS)
-            ):
+            if key.startswith("bucket_") or severity not in ("critical", "warning"):
                 continue
             params = alert.get("params") or {}
             detail = params.get("pot") or ",".join(params.get("reasons") or [])
             ident = f"{severity}|{key}|{detail}"
             current.add(ident)
+            if severity == "warning" and key not in PUSH_WARNINGS and not first:
+                continue
             seen = pushed.get(ident)
-            repeat = ALERT_REPEAT_CRITICAL_MIN if severity == "critical" else ALERT_REPEAT_MIN
+            repeat, since = ALERT_REPEAT_MIN, now
+            if seen:
+                since = seen["since"] = seen.get("since") or now
+                if severity == "critical" and (
+                    seen.get("cleared") or now - since >= ALERT_LASTS_MIN * 60
+                ):
+                    repeat = ALERT_REPEAT_CRITICAL_MIN
             if muted or (seen and (seen["active"] or now - seen["ts"] < repeat * 60)):
                 continue
-            pushed[ident] = {"ts": now, "active": True}
+            pushed[ident] = {"ts": now, "since": since, "active": True}
             new.append(alert)
         for ident in list(pushed):
             if ident not in current:
-                pushed[ident]["active"] = False
-                if now - pushed[ident]["ts"] > ALERT_REPEAT_MIN * 60:
+                entry = pushed[ident]
+                if (
+                    entry["active"] and ident.startswith("critical|")
+                    and now - (entry.get("since") or entry["ts"]) >= ALERT_LASTS_MIN * 60
+                ):
+                    entry["cleared"] = True
+                    self.state["alert_clear_due"] = True
+                entry["active"], entry["since"] = False, None
+                if now - entry["ts"] > ALERT_REPEAT_MIN * 60:
                     del pushed[ident]
-        first = rank > last_rank and level == "warning" and not muted and any(
-            a["severity"] == "warning" and not str(a.get("key") or "").startswith("bucket_")
-            for a in alerts
+        returned = not muted and rank > last_rank and any(  # held back: banner only
+            i.startswith(("critical|", "warning|")) for i in current
         )
-        if new or first:
+        if new or returned:
             ordered = new + [a for a in alerts if a not in new]
-            top = "critical" if any(a["severity"] == "critical" for a in new) else "warning"
+            top = "critical" if any(
+                a["severity"] == "critical" for a in new or alerts) else "warning"
             self._notify(
                 "\n".join(f"[{a['severity'].upper()}] {a['message']}" for a in ordered),
                 title=f"{self.entry.title}: {top} alerts ({len(alerts)})",
                 notification_id=f"pg_alerts_{self.entry.entry_id}",
-                push_cooldown_s=0 if new else 900,
+                push=bool(new),
             )
-        elif level == "ok" and last_rank >= self._ALERT_RANK["warning"]:
+        elif rank < self._ALERT_RANK["warning"] <= last_rank:  # notes ("info") may stay
             self._notify(
                 "All clear — no active alerts.",
                 title=f"{self.entry.title}: alerts resolved",
                 notification_id=f"pg_alerts_{self.entry.entry_id}",
-                push_cooldown_s=900,
+                push=bool(self.state.pop("alert_clear_due", False)),
             )
         if level != last:
             self.state["last_alert_level"] = level
