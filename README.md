@@ -211,6 +211,10 @@ alerts to**). The messages go out through the app's push service, so they also r
 from home without a VPN or open ports; only opening the dashboard needs access to Home
 Assistant. Telegram works as well, see below.
 
+A critical alert is sent the moment it first appears. An alert that comes and goes is sent at most
+once in 2 hours; "all clear" is sent only after a critical alert that lasted at least 10 minutes
+(if it returns after that, you are told again after 30 minutes).
+
 ---
 
 ## Hardware (reference setup)
