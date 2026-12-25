@@ -194,8 +194,8 @@ PUMP_START_WAIT_S = 60  # an accepted start has to show up as "on" within this t
 PUMP_RETRY_MIN = 5  # pause before the next start after a failed one
 PUMP_START_FAILS = 2  # failed starts in a row before the alert
 ALERT_REPEAT_MIN = 120  # an alert that comes and goes is pushed again after this time
-ALERT_REPEAT_AFTER_CLEAR_MIN = 30  # critical and "all clear" was sent: tell again sooner
-ALERT_CLEAR_AFTER_MIN = 10  # "all clear" is pushed only if a critical alert lasted this long
+ALERT_REPEAT_CRITICAL_MIN = 30  # critical alert that lasts, or came back after "all clear"
+ALERT_LASTS_MIN = 10  # a critical alert that stands this long is no flicker
 # Warnings about something broken: pushed also while other warnings are active.
 # Measured values off target (VPD, dryback, ...) only push the first time.
 PUSH_WARNINGS = {
@@ -2194,7 +2194,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         Every critical alert and every broken part (PUSH_WARNINGS) is pushed
         once when it appears, also while others are active. Other warnings
         only push when they are the first one. An alert that comes and goes is
-        pushed at most every ALERT_REPEAT_MIN. "All clear" is pushed only after
+        pushed at most every ALERT_REPEAT_MIN; a critical one that is back and
+        lasts already after ALERT_REPEAT_CRITICAL_MIN. "All clear" is pushed only after
         a critical alert that lasted; otherwise just the banner is updated.
         The bucket pushes on its own.
         """
@@ -2203,7 +2204,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         muted = self._alerts_muted()
         now = dt_util.utcnow().timestamp()
         first = rank > last_rank and level == "warning"
-        pushed = self.state.setdefault("alerts_pushed", {})  # id -> {ts, active, cleared}
+        pushed = self.state.setdefault("alerts_pushed", {})  # id -> {ts, since, active, cleared}
         new: list[dict[str, Any]] = []
         current: set[str] = set()
         for alert in alerts:
@@ -2217,24 +2218,27 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if severity == "warning" and key not in PUSH_WARNINGS and not first:
                 continue
             seen = pushed.get(ident)
-            repeat = (
-                ALERT_REPEAT_AFTER_CLEAR_MIN if seen and seen.get("cleared")
-                else ALERT_REPEAT_MIN
-            )
+            repeat, since = ALERT_REPEAT_MIN, now
+            if seen:
+                since = seen["since"] = seen.get("since") or now
+                if severity == "critical" and (
+                    seen.get("cleared") or now - since >= ALERT_LASTS_MIN * 60
+                ):
+                    repeat = ALERT_REPEAT_CRITICAL_MIN
             if muted or (seen and (seen["active"] or now - seen["ts"] < repeat * 60)):
                 continue
-            pushed[ident] = {"ts": now, "active": True}
+            pushed[ident] = {"ts": now, "since": since, "active": True}
             new.append(alert)
         for ident in list(pushed):
             if ident not in current:
                 entry = pushed[ident]
                 if (
                     entry["active"] and ident.startswith("critical|")
-                    and now - entry["ts"] >= ALERT_CLEAR_AFTER_MIN * 60
+                    and now - (entry.get("since") or entry["ts"]) >= ALERT_LASTS_MIN * 60
                 ):
                     entry["cleared"] = True
                     self.state["alert_clear_due"] = True
-                entry["active"] = False
+                entry["active"], entry["since"] = False, None
                 if now - entry["ts"] > ALERT_REPEAT_MIN * 60:
                     del pushed[ident]
         returned = not muted and rank > last_rank and any(  # held back: banner only

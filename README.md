@@ -212,8 +212,9 @@ from home without a VPN or open ports; only opening the dashboard needs access t
 Assistant. Telegram works as well, see below.
 
 A critical alert is sent the moment it first appears. An alert that comes and goes is sent at most
-once in 2 hours; "all clear" is sent only after a critical alert that lasted at least 10 minutes
-(if it returns after that, you are told again after 30 minutes).
+once in 2 hours. A critical alert that returns and stays for 10 minutes is sent sooner, but not
+twice within 30 minutes. "All clear" is sent only after a critical alert that lasted at least 10
+minutes.
 
 ---
 

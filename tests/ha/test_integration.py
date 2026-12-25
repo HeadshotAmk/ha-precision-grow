@@ -2248,6 +2248,27 @@ async def test_flapping_alerts_do_not_flood_the_phone(hass, freezer, tmp_path):
     assert await step(5, "critical", sensor) == 2
     assert await step(11, "critical", sensor) == 3
 
+    # back after a short one and this time it stays: told after 10 min, not after two hours
+    reset()
+    assert await step(0, "critical", sensor) == 1
+    assert await step(1, "ok") == 1
+    assert await step(39, "critical", sensor) == 1
+    assert await step(9, "critical", sensor) == 1
+    assert await step(1, "critical", sensor) == 2
+    assert await step(60, "critical", sensor) == 2  # stands on: no repeat
+    assert await step(1, "ok") == 3 and plug["push"][-1].startswith("All clear")
+
+    # on for 12 min, off for 1 min: never twice within 30 min
+    reset()
+    told, minute = [], 0
+    for _ in range(10):
+        for wait, level, alerts in ((1, "critical", [sensor]), (12, "critical", [sensor]), (1, "ok", [])):
+            before = len(plug["push"])
+            minute += wait
+            if await step(wait, level, *alerts) > before and level == "critical":
+                told.append(minute)
+    assert len(told) >= 3 and all(b - a >= 30 for a, b in zip(told, told[1:]))
+
     # measured value off target: once in two hours, never an "all clear"
     reset()
     assert await step(0, "warning", vpd) == 1
