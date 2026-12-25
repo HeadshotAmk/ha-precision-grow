@@ -188,8 +188,8 @@ are on, with an alert, until a scale is back.
 ## Pump safety outside Home Assistant
 
 The integration switches the pump off after every shot and has its own watchdog, but both run
-in Home Assistant. If Home Assistant hangs or restarts in the middle of a shot, only the pump
-plug itself can stop it. Set this once on the plug, e.g. a Shelly Plus Plug S (app or web
+in Home Assistant. A pump that is still on when Home Assistant is back after a restart is switched
+off at once. While Home Assistant hangs or restarts, only the pump plug itself can stop it. Set this once on the plug, e.g. a Shelly Plus Plug S (app or web
 interface):
 
 - **Auto off** after about 300 s. The longest regular shot (6 % of a 3 L pot) takes under 3

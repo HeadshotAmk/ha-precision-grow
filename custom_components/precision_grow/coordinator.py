@@ -1029,10 +1029,15 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         pump = self.entry.data.get(CONF_DEVICE_PUMP)
         if not pump:
             return None
-        # Restart gap: if the pump is already ON (e.g. HA restarted mid-shot),
-        # arm the watchdog immediately — otherwise it would run unbounded.
+        # Restart gap: nobody knows how long a pump that is ON has been running
+        # (e.g. HA restarted mid-shot), so it goes off at once. If the plug is not
+        # there yet, it goes off as soon as it shows up as ON. The watchdog stays
+        # armed in case the command is lost.
         st = self.hass.states.get(pump)
-        if st is not None and st.state == "on":
+        running = st is not None and st.state == "on"
+        if st is None or st.state != "off":
+            self._pump_off_since = dt_util.utcnow()
+        if running:
             max_s = self.max_shot_seconds()
             if max_s > 0:
                 self._pump_on_since = dt_util.utcnow()
@@ -1042,6 +1047,9 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         unsub = async_track_state_change_event(
             self.hass, [pump], self._on_pump_state_event
         )
+        if running:
+            _LOGGER.warning("Pump %s was on at startup and is switched off", pump)
+            self.hass.async_create_task(self._pump_switch_off(pump))
         self._guard_ready = True  # watchdog armed: automatic shots may start
         return unsub
 
