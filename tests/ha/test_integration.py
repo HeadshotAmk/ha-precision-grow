@@ -334,18 +334,21 @@ async def test_max_shot_watchdog_forces_pump_off(hass, freezer, tmp_path):
     assert c.state["irrigation_forced_off"] == 1
 
 
-async def test_pump_already_on_at_setup_arms_watchdog(hass, freezer, tmp_path):
+async def test_pump_already_on_at_setup_is_switched_off(hass, freezer, tmp_path):
     freezer.move_to(datetime(2026, 12, 8, 12, 0, tzinfo=dt_util.UTC))
     entry = await _irrigation_entry(hass, tmp_path, pump_on=True)
     assert hass.states.get(PUMP).state == "on"
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     c = entry.runtime_data
-    assert c._pump_watchdog_cancel is not None
     assert c._guard_ready
-    await _tick(hass, freezer, c.max_shot_seconds() + 1)
-    assert hass.states.get(PUMP).state == "off"
-    # unload cancels the timer without error
+    assert hass.states.get(PUMP).state == "off"  # at once, not after the max shot duration
+    assert c._pump_watchdog_cancel is None and c.state["irrigation_forced_off"] == 0
+    # the next start is a normal one
+    await _tick(hass, freezer, 30)
+    await hass.services.async_call("input_boolean", "turn_on", {"entity_id": PUMP}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get(PUMP).state == "on"
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
 
@@ -2172,6 +2175,31 @@ async def test_pump_back_from_a_lost_connection_is_switched_off(hass, freezer, t
         hass.states.async_set(RELAY, state)
         await hass.async_block_till_done()
     assert hass.states.get(RELAY).state == "off"
+
+
+@pytest.mark.parametrize("first", ["on", "unavailable"])
+async def test_pump_running_across_a_restart(hass, freezer, tmp_path, first):
+    c, plug = await _faulty_pump(hass, tmp_path, freezer)
+    entry = c.entry
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    plug["commands"].clear()
+    plug["lost"] = {"turn_off"}  # the first command gets lost
+    hass.states.async_set(RELAY, first)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    c = entry.runtime_data
+    hass.states.async_set(RELAY, "on")  # a late plug reports in
+    await hass.async_block_till_done()
+    assert plug["commands"] == ["turn_off"]
+    plug["lost"] = set()
+    await _tick(hass, freezer, 30)
+    assert hass.states.get(RELAY).state == "off"
+    # afterwards a start is not blocked
+    await _tick(hass, freezer, 30)
+    hass.states.async_set(RELAY, "on")
+    await hass.async_block_till_done()
+    assert hass.states.get(RELAY).state == "on"
 
 
 async def test_start_that_never_happens_does_not_block_later_shots(hass, freezer, tmp_path):
