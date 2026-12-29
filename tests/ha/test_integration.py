@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -2081,7 +2082,7 @@ async def test_daily_report_at_lights_off(hass, freezer, tmp_path, monkeypatch):
     assert report["climate"]["temp"]["day"]["avg"] == 24.0
     assert report["phase"] and report["saved"] is True
     assert c.state["report"]["key"] == "2026-12-09"
-    page = tmp_path / "rep_grow" / "reports" / "2026-12-08.html"
+    page = Path(entry.runtime_data.storage.path) / "reports" / "2026-12-08.html"
     assert "Tagesbericht 08.12.2026" in page.read_text("utf-8")
     assert len(calls) == 1
     assert calls[0]["data"]["clickAction"] == f"/precision-grow?tab=reports&grow={entry.entry_id}"
@@ -2116,9 +2117,10 @@ async def test_daily_report_push_off_and_storage_away(hass, freezer, tmp_path, m
     assert datetime.fromisoformat(c.reports[0]["end"]) == off_at
     # storage is back: the missing file follows
     root["path"] = str(tmp_path)
+    entry.runtime_data._storage = None  # as after changing the option
     await c._async_store_reports()
     assert c.reports[0]["saved"] is True
-    assert (tmp_path / "rep_grow" / "reports" / "2026-12-08.html").exists()
+    assert (Path(entry.runtime_data.storage.path) / "reports" / "2026-12-08.html").exists()
 
 
 # ------------------------------------------------------- faults of the pump #

@@ -19,6 +19,25 @@ export interface HomeAssistant {
     service: string,
     data?: Record<string, unknown>,
   ): Promise<unknown>;
+  fetchWithAuth(path: string, init?: Record<string, any>): Promise<Response>;
+}
+
+export interface Photo {
+  name: string;
+  date: string;
+  ts: string | null;
+  day: number | null;
+  comment: string;
+  /** Signed relative URLs, valid for 12 hours. */
+  thumb: string;
+  full: string;
+}
+
+export interface PhotosResponse {
+  /** Newest first. */
+  photos: Photo[];
+  /** away: network storage not reachable; pending: photos kept locally until it is back. */
+  storage: { path: string; away: boolean; pending: number };
 }
 
 export interface Grow {

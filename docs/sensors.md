@@ -113,7 +113,7 @@ pushes once.
 | `cost_per_gram` | €/g | after harvest |
 | `test_status` | enum | pass / warning / fail / running; attrs hold full results |
 | `comparison` | text | "A vs B"; attrs hold rows + both summaries |
-| `diary_count` | entries | attr `entries` = diary list (date, snapshot, comment, thumb) |
+| `diary_count` | entries | attr `entries` = diary list (date, snapshot, comment, events) |
 
 ## Binary sensors
 | Entity | Notes |
