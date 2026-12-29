@@ -994,9 +994,7 @@ views:
 
               {% endif %}VPD {{ s.get('vpd','–') }} kPa · {{ s.get('temp','–') }} °C · {{ s.get('humidity','–') }} % RH · Dryback {{ s.get('dryback_pct','–') }} % · DLI {{ s.get('dli','–') }}
 
-              {% set img = e.get('thumb') or e.get('image') %}{% if img %}![Day {{ s.get('day_total','') }}]({{ img }})
-
-              {% endif %}---
+              ---
 
               {% endfor %}
       - type: grid

@@ -246,7 +246,7 @@ add_diary_entry:
           multiline: true
     image:
       name: Image path/URL
-      description: e.g. /local/grow/day12.jpg or media-source URL
+      description: File below /media, /share or /config, e.g. /media/grow/day12.jpg
       required: false
       selector:
         text:

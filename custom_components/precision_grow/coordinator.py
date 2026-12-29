@@ -7,6 +7,7 @@ harvest data).
 from __future__ import annotations
 
 import asyncio
+import copy
 import csv
 from dataclasses import asdict, replace
 from datetime import date, datetime, timedelta
@@ -27,6 +28,7 @@ from homeassistant.components.persistent_notification import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.event import (
     async_call_later,
@@ -171,6 +173,9 @@ from .const import (
     normalize_pots,
     resolve_pot_index,
 )
+from .grow_storage import (
+    MAX_PHOTO_BYTES, GrowStorage, NotAnImage, diary_markdown, folder_name,
+)
 from . import (
     alert_hold,
     climate,
@@ -254,6 +259,7 @@ CLIMATE_DEVICE_SLOTS = (
     (climate.EXHAUST, CONF_DEVICE_EXHAUST),
     (climate.HUMIDIFIER_FAN, CONF_DEVICE_HUMIDIFIER_FAN),
 )
+DIARY_RETRY = timedelta(hours=1)  # own: diary files after an outage of the storage
 CLIMATE_SWITCH_GAP_S = 60  # own: at most one command per device and minute
 FLUSH_STATUSES = (
     "idle", "running", "complete", "stopped", "saucer_full", "lights_off", "locked",
@@ -278,6 +284,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self.reports: list[dict[str, Any]] = []  # daily reports, oldest first (reports.py)
         self._report_texts: dict[str, Any] | None = None
+        self._storage: GrowStorage | None = None
+        self._diary_writing = False
+        self._diary_again = False
+        self._diary_retry_at = dt_util.utcnow()
         self._test_running = False
         self._drain_cancel = None
         self._drain_pending: dict[str, float] | None = None
@@ -3726,6 +3736,7 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Per-cycle state mutations (energy accumulation, dryback peak/trough,
         # transpiration series, daily diary snapshot) are persisted debounced.
         self._schedule_state_save()
+        self._start_diary_files()
         return data
 
     async def _compute_data(self) -> dict[str, Any]:
@@ -4169,9 +4180,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _write_reports(self, pending: list[dict[str, Any]], lang: str) -> list[str]:
         """HTML files in <media path>/<grow>/reports (runs in the executor)."""
         texts = self._load_report_texts()
-        folder = os.path.join(self._media_base(), "reports")
+        folder = os.path.join(self.storage.path, "reports")
 
         def write(name: str, page: str) -> None:
+            self._media_base()  # raises while the network storage is away
             os.makedirs(folder, exist_ok=True)
             with open(os.path.join(folder, name), "w", encoding="utf-8") as fh:
                 fh.write(page)
@@ -4208,9 +4220,96 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         data["diary_count"] = len(diary)
 
     def diary_entries(self, limit: int = 30) -> list[dict[str, Any]]:
-        """Diary entries, newest first."""
+        """Diary entries, newest first (photos: see ``photos``)."""
         diary = self.state.get("diary", {})
-        return [diary[k] for k in sorted(diary, reverse=True)][:limit]
+        return [
+            {k: v for k, v in diary[day].items() if k != "photos"}
+            for day in sorted(diary, reverse=True)[:limit]
+        ]
+
+    def photos(self) -> list[dict[str, Any]]:
+        """All photos of the grow, newest first."""
+        diary = self.state.get("diary", {})
+        return [
+            {
+                "name": photo["name"], "ts": photo.get("ts"), "date": day,
+                "day": (diary[day].get("snapshot") or {}).get("day_total"),
+                "comment": diary[day].get("comment") or "",
+            }
+            for day in sorted(diary, reverse=True)
+            for photo in reversed(diary[day].get("photos") or [])
+        ]
+
+    def _diary_today(self) -> dict[str, Any]:
+        today = dt_util.now().date().isoformat()
+        return self.state.setdefault("diary", {}).setdefault(
+            today, {"date": today, "comment": "", "image": "", "snapshot": {}}
+        )
+
+    async def async_add_photo(self, data: bytes) -> dict[str, Any]:
+        """Add a picture to today's diary entry; raises NotAnImage or OSError."""
+        now = dt_util.now()
+        name = await self.hass.async_add_executor_job(self.storage.add_photo, data, now)
+        self._diary_today().setdefault("photos", []).append(
+            {"name": name, "ts": now.isoformat()}
+        )
+        await self.async_save_state()
+        self._start_diary_files(force=True)
+        return {"name": name, "pending": self.storage.away}
+
+    def _start_diary_files(self, force: bool = False) -> None:
+        """Write diary files in the background: a slow NAS must not delay irrigation."""
+        now = dt_util.utcnow()
+        yesterday = (dt_util.now().date() - timedelta(days=1)).isoformat()
+        due = self.storage.pending or self.storage.away or any(
+            (self.state.get("diary_files") or "") < day <= yesterday
+            for day in self.state.get("diary", {})
+        )
+        if not force and (not due or now < self._diary_retry_at):
+            return
+        if self._diary_writing:
+            self._diary_again = self._diary_again or force
+            return
+        self._diary_writing = True
+        self._diary_retry_at = now + DIARY_RETRY
+        self.entry.async_create_background_task(
+            self.hass, self._async_write_diary(yesterday), f"{DOMAIN} diary files"
+        )
+
+    async def _async_write_diary(self, yesterday: str) -> None:
+        try:
+            while True:
+                self._diary_again = False
+                diary = copy.deepcopy(self.state.get("diary", {}))
+                done = self.state.get("diary_files") or ""
+                # Finished days once, today on every change
+                days = [d for d in sorted(diary) if d > done]
+                if await self.hass.async_add_executor_job(self._write_diary, diary, days):
+                    self.state["diary_files"] = max(done, yesterday)
+                    self._schedule_state_save()
+                if not self._diary_again:
+                    return
+        finally:
+            self._diary_writing = False
+
+    def _write_diary(self, diary: dict[str, Any], days: list[str]) -> bool:
+        """Waiting photos and diary files (runs in the executor)."""
+        texts, lang = self._load_report_texts(), self._lang()
+        phases = (texts.get(lang) or {}).get("phases") or {}
+
+        def event_text(event: dict[str, Any]) -> str:
+            return reports.localized("events", event, event.get("text") or "", texts, lang)
+
+        try:
+            self.storage.sync()
+            self.storage.write_diary(
+                diary, days,
+                lambda entry: diary_markdown(entry, self.entry.title, lang, phases, event_text),
+            )
+        except OSError as err:
+            _LOGGER.debug("Diary files not written, next try later: %s", err)
+            return False
+        return True
 
     async def async_set_text(self, key: str, value: str) -> None:
         self.state.setdefault("text_inputs", {})[key] = value
@@ -4226,21 +4325,19 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             comment = texts.get(TEXT_DIARY_COMMENT, "")
         if image is None:
             image = texts.get(TEXT_DIARY_IMAGE, "")
-        today = dt_util.now().date().isoformat()
-        diary = self.state.setdefault("diary", {})
-        entry = diary.setdefault(
-            today, {"date": today, "comment": "", "image": "", "snapshot": {}}
-        )
-        entry["comment"] = comment
+        entry = self._diary_today()
+        if comment or not image:  # a photo alone keeps the comment of the day
+            entry["comment"] = comment
         entry["ts"] = dt_util.now().isoformat()
         if image:
-            day = (entry.get("snapshot") or {}).get("day_total") or self._day_total()
-            dest, thumb = await self.hass.async_add_executor_job(
-                self._process_photo, image, day
-            )
-            entry["image"] = dest
-            entry["thumb"] = thumb
-        await self.hass.async_add_executor_job(self._write_diary_json)
+            entry["image"] = image
+            try:
+                data = await self.hass.async_add_executor_job(self._read_photo, image)
+                if data is not None:
+                    await self.async_add_photo(data)
+            except (NotAnImage, OSError) as err:
+                _LOGGER.warning("Diary photo %s not added: %s", image, err)
+        self._start_diary_files(force=True)
         await self.async_save_state()
         await self.async_request_refresh()
 
@@ -4925,8 +5022,40 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         return self.hass.config.path("media")
 
+    @property
+    def storage(self) -> GrowStorage:
+        """Photo and diary files of this grow."""
+        if self._storage is None:
+            self._storage = GrowStorage(
+                self._safe_media_root(), self._grow_folder(),
+                self.hass.config.path(DOMAIN),
+                self.state.setdefault("media_mount", {}),
+                ["/", "/media", "/share", self.hass.config.path()],
+            )
+        return self._storage
+
+    def _grow_folder(self) -> str:
+        """Folder name, fixed at the first start (a new title does not split the grow)."""
+        folder = self.state.get("media_folder")
+        if not folder:
+            slug = self.grow_slug
+            if self.state.get("diary"):
+                folder = slug  # grow from before v0.16.0: files stay where they are
+            else:
+                folder = folder_name(slug, self.entry.data.get(CONF_START_DATE))
+            used = {
+                other.runtime_data.state.get("media_folder")
+                for other in self.hass.config_entries.async_entries(DOMAIN)
+                if other is not self.entry and getattr(other, "runtime_data", None) is not None
+            }
+            if folder in used:
+                folder = f"{folder}_{self.entry.entry_id[-6:].lower()}"
+            self.state["media_folder"] = folder
+        return folder
+
     def _media_base(self) -> str:
-        return os.path.join(self._safe_media_root(), self.grow_slug)
+        """Grow folder; raises StorageAway (OSError) without the network storage."""
+        return self.storage.base()
 
     def _media_dir(self) -> str:
         return os.path.join(self._media_base(), "media")
@@ -4934,70 +5063,55 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _archive_dir(self) -> str:
         return os.path.join(self._media_base(), "archive")
 
-    def _thumb_dir(self) -> str:
-        return self.hass.config.path("www", "precision_grow", self.grow_slug)
-
-    def _ensure_dirs(self) -> bool:
-        """Create folder structure. False if media path is not writable."""
+    def _ensure_dirs(self) -> None:
+        """Create the folders, take over old thumbnails, send waiting photos."""
         try:
             os.makedirs(self._media_dir(), exist_ok=True)
             os.makedirs(self._archive_dir(), exist_ok=True)
         except OSError as err:
-            _LOGGER.debug("Media path not writable: %s", err)
-            return False
-        os.makedirs(self._thumb_dir(), exist_ok=True)
-        return True
+            self.storage.away = True
+            _LOGGER.warning(
+                "Storage %s not writable, new photos are kept locally until it is back: %s",
+                self.storage.root, err,
+            )
+        self._adopt_old_photos()
+        self.storage.sync()
 
     async def async_ensure_dirs(self) -> None:
+        self.storage  # noqa: B018 - reads the config entries, so not in the executor
         await self.hass.async_add_executor_job(self._ensure_dirs)
 
-    def _process_photo(self, src: str, day: int) -> tuple[str, str | None]:
-        """Copy+rename photo into the grow media folder, thumbnail on the Pi.
+    def _adopt_old_photos(self) -> None:
+        """Photos from before v0.16.0: one per day, thumbnail public below /local."""
+        prefix = "/local/precision_grow/"
+        www = self.hass.config.path("www", "precision_grow")
+        for entry in self.state.get("diary", {}).values():
+            thumb = entry.get("thumb")
+            if not thumb or not thumb.startswith(prefix) or entry.get("photos"):
+                continue
+            name = os.path.basename(entry.get("image") or "")
+            old = os.path.join(www, *thumb[len(prefix):].split("/"))
+            if not name or not _path_within(old, [www]):
+                continue
+            if os.path.isfile(old) and not self.storage.adopt_old_thumb(old, name):
+                continue
+            entry["photos"] = [{"name": name, "ts": entry.get("ts")}]
+            entry.pop("thumb")
 
-        Returns (destination path, thumbnail /local URL or None).
-        """
-        path = src if os.path.isabs(src) else os.path.join(self._media_dir(), src)
+    def _read_photo(self, src: str) -> bytes | None:
+        """Picture for the add_diary_entry action; None if it is no file (URL)."""
+        if os.path.isabs(src):
+            path = src
+        else:
+            path = os.path.join(self._media_dir(), src)
         if not os.path.isfile(path):
-            return src, None
+            return None
         # Anti-exposure: only copy sources that live under an allowed root.
-        if not _path_within(path, [*self._allowed_roots(), self._media_base()]):
-            _LOGGER.warning("Diary image path %s outside allowed roots; ignored", src)
-            return "", None
-        ext = os.path.splitext(path)[1].lower() or ".jpg"
-        name = f"{self.grow_slug}-tag-{day}{ext}"
-        try:
-            os.makedirs(self._media_dir(), exist_ok=True)
-            dest = os.path.join(self._media_dir(), name)
-            if os.path.abspath(path) != os.path.abspath(dest):
-                shutil.copy2(path, dest)
-        except OSError as err:
-            _LOGGER.warning("Photo copy failed: %s", err)
-            return src, None
-        thumb_url: str | None = None
-        try:
-            from PIL import Image  # noqa: PLC0415
-
-            os.makedirs(self._thumb_dir(), exist_ok=True)
-            thumb_name = f"{self.grow_slug}-tag-{day}.jpg"
-            thumb_path = os.path.join(self._thumb_dir(), thumb_name)
-            img = Image.open(dest)
-            img.thumbnail((400, 400))
-            img.convert("RGB").save(thumb_path, "JPEG", quality=70)
-            thumb_url = f"/local/precision_grow/{self.grow_slug}/{thumb_name}"
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Thumbnail failed: %s", err)
-        return dest, thumb_url
-
-    def _write_diary_json(self) -> None:
-        """Write the diary as JSON to the media folder (best effort)."""
-        try:
-            os.makedirs(self._media_dir(), exist_ok=True)
-            with open(
-                os.path.join(self._media_dir(), "diary.json"), "w", encoding="utf-8"
-            ) as fh:
-                json.dump(self.state.get("diary", {}), fh, ensure_ascii=False, indent=2)
-        except OSError as err:
-            _LOGGER.debug("diary.json not writable: %s", err)
+        if not _path_within(path, self._allowed_roots()):
+            raise NotAnImage("outside the allowed folders")
+        if os.path.getsize(path) > MAX_PHOTO_BYTES:
+            raise NotAnImage("larger than 20 MB")
+        return Path(path).read_bytes()
 
     def _archive_grow(self) -> str:
         """Copy the current grow (media + diary + summary) to the archive."""
@@ -5023,14 +5137,21 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             json.dump(config, fh, ensure_ascii=False, indent=2)
         media = self._media_dir()
         if os.path.isdir(media):
-            for f in os.listdir(media):
-                fp = os.path.join(media, f)
-                if os.path.isfile(fp):
-                    shutil.copy2(fp, os.path.join(dest, f))
+            shutil.copytree(media, os.path.join(dest, "media"))
+        # Same layout as the grow folder: the diary links to ../media
+        for sub in ("diary", "reports"):
+            source = os.path.join(self._media_base(), sub)
+            if os.path.isdir(source):
+                shutil.copytree(source, os.path.join(dest, sub))
         return dest
 
     async def async_archive_grow(self) -> str:
-        path = await self.hass.async_add_executor_job(self._archive_grow)
+        diary = copy.deepcopy(self.state.get("diary", {}))
+        await self.hass.async_add_executor_job(self._write_diary, diary, sorted(diary))
+        try:
+            path = await self.hass.async_add_executor_job(self._archive_grow)
+        except OSError as err:
+            raise HomeAssistantError(f"Grow not archived, storage not writable: {err}") from err
         self._notify(
             f"Grow archived to: `{path}`",
             title=f"Precision Grow — Archive {self.entry.title}",
@@ -5111,8 +5232,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         slug = self.grow_slug
         fname = f"precision_grow_{slug}.csv"
         use_media = True
-        target_dir = self._media_dir()
         try:
+            target_dir = self._media_dir()
             os.makedirs(target_dir, exist_ok=True)
         except OSError:
             use_media = False

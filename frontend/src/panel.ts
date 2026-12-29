@@ -8,7 +8,7 @@ import { Ctx, entityCall, pressButton, type Tpl } from "./ctx";
 import { fill, strings, type Strings } from "./i18n";
 import { dayPhases } from "./tabs/charts";
 import { CLIMATE_HISTORY, climateTab } from "./tabs/climate";
-import { growLogTab, PHASE_COLORS } from "./tabs/growlog";
+import { growLogTab, PHASE_COLORS, PHOTO_PAGE, uploadPhotos, type UploadState } from "./tabs/growlog";
 import { irrigationHistory, irrigationTab } from "./tabs/irrigation";
 import { NUTRIENTS_HISTORY, nutrientsTab } from "./tabs/nutrients";
 import { OVERVIEW_HISTORY, overviewTab } from "./tabs/overview";
@@ -17,7 +17,7 @@ import { ROOTZONE_HISTORY, rootzoneTab } from "./tabs/rootzone";
 import { repotBanner } from "./tabs/repot";
 import { settingsTab } from "./tabs/settings";
 import { flushWaiting, workActive, onlyBucketFull } from "./tabs/todo";
-import type { DailyReport, Grow, History, HomeAssistant } from "./types";
+import type { DailyReport, Grow, History, HomeAssistant, Photo, PhotosResponse } from "./types";
 
 const REFRESH_MS = 5 * 60 * 1000;
 // While repotting the settings show the live scale reading and the finished steps
@@ -29,6 +29,7 @@ const STORAGE_GROW = "precision_grow_panel_grow";
 const STORAGE_TAB = "precision_grow_panel_tab";
 
 type TabId = "overview" | "irrigation" | "rootzone" | "climate" | "nutrients" | "log" | "reports" | "settings";
+const PHOTO_LINK_MS = 6 * 3600 * 1000;
 const TABS: TabId[] = ["overview", "irrigation", "rootzone", "climate", "nutrients", "log", "reports", "settings"];
 type HistorySpec = (grow: Grow) => Record<string, number> | null;
 const TAB_HISTORY: Record<TabId, HistorySpec> = {
@@ -60,6 +61,10 @@ class PrecisionGrowPanel extends LitElement {
     _history: { state: true },
     _reports: { state: true },
     _reportDate: { state: true },
+    _photos: { state: true },
+    _uploads: { state: true },
+    _photoOpen: { state: true },
+    _photoLimit: { state: true },
   };
 
   hass!: HomeAssistant;
@@ -73,6 +78,12 @@ class PrecisionGrowPanel extends LitElement {
   private _reports: Record<string, DailyReport[]> = {};
   /** Day shown in the report card; null = the newest. */
   private _reportDate: string | null = null;
+  /** Grow log photos and upload state per entry_id. */
+  private _photos: Record<string, PhotosResponse> = {};
+  private _photoLinks = new Map<string, { at: number; thumb: string; full: string }>();
+  private _uploads: Record<string, UploadState> = {};
+  private _photoOpen: string | null = null;
+  private _photoLimit = PHOTO_PAGE;
   private _timer?: number;
   private _repotTimer?: number;
   private _shownTab?: HTMLElement;
@@ -104,6 +115,7 @@ class PrecisionGrowPanel extends LitElement {
     }
     if (grow && this._grows.some((g) => g.entry_id === grow)) this._selected = grow;
     this._reportDate = null;
+    this._resetPhotos();
     history.replaceState(history.state, "", location.pathname);
     return true;
   }
@@ -134,6 +146,9 @@ class PrecisionGrowPanel extends LitElement {
   }
 
   protected updated(): void {
+    // the open photo is gone (other grow, reload): do not leave an empty dialog
+    const dialog = this.renderRoot.querySelector<HTMLDialogElement>("dialog.lightbox");
+    if (dialog?.open && !dialog.firstElementChild) dialog.close();
     this.toggleAttribute("dark", !!this.hass?.themes?.darkMode);
     // Phones show four of eight tabs: bring the active one into view
     const active = this.renderRoot.querySelector<HTMLElement>(".tabs button.active");
@@ -164,7 +179,7 @@ class PrecisionGrowPanel extends LitElement {
       return;
     }
     this._applyLink();
-    await Promise.all([this._loadHistory(), this._loadReports()]);
+    await Promise.all([this._loadHistory(), this._loadReports(), this._loadPhotos()]);
   }
 
   private async _loadReports(): Promise<void> {
@@ -180,6 +195,48 @@ class PrecisionGrowPanel extends LitElement {
     }
     // stored per grow: a late answer never shows up under another one
     this._reports = { ...this._reports, [id]: reports };
+  }
+
+  private async _loadPhotos(id = this._tab === "log" ? this._grow?.entry_id : undefined): Promise<void> {
+    if (!id) return;
+    let photos: PhotosResponse;
+    try {
+      photos = await this.hass.callWS<PhotosResponse>({ type: "precision_grow/photos", entry_id: id });
+      photos.photos = photos.photos.map((p) => this._keepLinks(`${id}/${p.name}`, p));
+    } catch {
+      // older integration without the command, or a failed call: keep what is there
+      photos = this._photos[id] ?? { photos: [], storage: { path: "", away: false, pending: 0 } };
+    }
+    this._photos = { ...this._photos, [id]: photos };
+  }
+
+  /** Every answer signs new links: keep the known ones (valid 12 h), else all images load again. */
+  private _keepLinks(key: string, photo: Photo): Photo {
+    let known = this._photoLinks.get(key);
+    if (!known || Date.now() - known.at > PHOTO_LINK_MS) {
+      known = { at: Date.now(), thumb: photo.thumb, full: photo.full };
+      this._photoLinks.set(key, known);
+    }
+    return { ...photo, thumb: known.thumb, full: known.full };
+  }
+
+  /** The grow is fixed at the start: switching grows does not move the upload. */
+  private async _addPhotos(id: string, files: File[]): Promise<void> {
+    await uploadPhotos(this.hass, id, files, (state) => (this._uploads = { ...this._uploads, [id]: state }));
+    await this._loadPhotos(id);
+  }
+
+  private async _showPhoto(name: string | null): Promise<void> {
+    this._photoOpen = name;
+    if (name === null) return;
+    await this.updateComplete;
+    const dialog = this.renderRoot.querySelector<HTMLDialogElement>("dialog.lightbox");
+    if (dialog && !dialog.open) dialog.showModal();
+  }
+
+  private _resetPhotos(): void {
+    this._photoOpen = null;
+    this._photoLimit = PHOTO_PAGE;
   }
 
   private async _loadHistory(): Promise<void> {
@@ -256,6 +313,7 @@ class PrecisionGrowPanel extends LitElement {
     this._selected = (ev.target as HTMLSelectElement).value;
     localStorage.setItem(STORAGE_GROW, this._selected);
     this._reportDate = null;
+    this._resetPhotos();
     this._refresh();
   }
 
@@ -264,6 +322,9 @@ class PrecisionGrowPanel extends LitElement {
     this._tab = tab;
     localStorage.setItem(STORAGE_TAB, tab);
     this._history = {};
+    this._resetPhotos();
+    // finished upload messages do not come back with the tab
+    this._uploads = Object.fromEntries(Object.entries(this._uploads).filter(([, u]) => u.busy));
     this._refresh(); // phase timeline / targets may have changed, then history
   }
 
@@ -414,7 +475,15 @@ class PrecisionGrowPanel extends LitElement {
       case "rootzone": return rootzoneTab(c);
       case "climate": return climateTab(c);
       case "nutrients": return nutrientsTab(c);
-      case "log": return growLogTab(c);
+      case "log": return growLogTab(c, {
+        photos: this._photos[c.grow.entry_id],
+        upload: this._uploads[c.grow.entry_id],
+        limit: this._photoLimit,
+        open: this._photoOpen,
+        show: (name) => this._showPhoto(name),
+        more: () => (this._photoLimit += PHOTO_PAGE),
+        add: (files) => this._addPhotos(c.grow.entry_id, files),
+      });
       case "reports": return reportsTab(c, {
         reports: this._reports[c.grow.entry_id],
         date: this._reportDate,
@@ -708,9 +777,39 @@ class PrecisionGrowPanel extends LitElement {
     .entry { display: flex; gap: 12px; font-size: 14px; line-height: 1.45; }
     .entry .ev { display: grid; grid-template-columns: 38px 1fr; font-size: 13px; font-variant-numeric: tabular-nums; }
     .entry .ev span:first-child { color: var(--secondary-text-color); }
-    .entry img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; flex: none;
-      background: var(--secondary-background-color); }
+    .ethumbs { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+    .ethumbs .thumb { width: 72px; flex: none; }
     .edate { font-weight: 500; }
+
+    /* grow log photos */
+    .upload { margin-top: 12px; }
+    .vh, input.filein { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+      clip-path: inset(50%); white-space: nowrap; border: 0; opacity: 0; }
+    label.filebtn { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; box-sizing: border-box;
+      min-height: 44px; padding: 8px 18px; border-radius: 8px; border: 1px solid var(--divider-color); cursor: pointer;
+      font-size: 14px; font-weight: 500; color: var(--primary-color); }
+    label.filebtn:hover { background: color-mix(in srgb, var(--primary-color) 8%, transparent); }
+    input.filein:focus-visible + label.filebtn { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    input.filein:disabled + label.filebtn { opacity: 0.5; cursor: default; background: none; }
+    .photonote { margin: 0 0 12px; }
+    .photos { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+    @container (min-width: 600px) { .photos { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }
+    .thumb { all: unset; cursor: pointer; display: flex; flex-direction: column; min-width: 0; border-radius: 8px;
+      font-size: 12px; line-height: 1.35; color: var(--secondary-text-color); font-variant-numeric: tabular-nums; }
+    .thumb img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px;
+      background: var(--secondary-background-color); }
+    .thumb img + span { margin-top: 4px; }
+    .thumb:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+    dialog.lightbox { box-sizing: border-box; width: min(96vw, 960px); max-width: none; max-height: 94vh; padding: 0;
+      border: 1px solid var(--divider-color); border-radius: var(--pg-radius);
+      background: var(--card-background-color); color: var(--primary-text-color); }
+    dialog.lightbox::backdrop { background: rgba(0, 0, 0, 0.75); }
+    .lbox { padding: 16px; font-size: 14px; line-height: 1.45; }
+    .lbox img { display: block; width: 100%; max-height: 64vh; object-fit: contain; margin-bottom: 8px; }
+    .lbox .actions { margin-bottom: 0; }
+    .lbox .actions button.action { min-height: 44px; }
+    .lbox .cardhead button.action { min-height: 44px; }
+    .lbox a { color: var(--primary-color); margin-left: auto; padding: 12px 0; }
     .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 0 12px; }
     /* label, input and hint share their rows across the grid: inputs line up under long labels */
     .field { display: grid; grid-row: span 3; grid-template-rows: subgrid; gap: 4px; margin-bottom: 10px; }

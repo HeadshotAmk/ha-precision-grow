@@ -56,9 +56,21 @@ To store diary photos, CSV exports and grow archives on your NAS (and keep the P
    usage **Media**. The share then appears as a path like `/media/synology`.
 2. Set that path as the **media base path** in the integration's Storage step.
 
-The integration creates `/<media>/<grow>/media` and `/<media>/<grow>/archive` per grow.
-Diary photos are renamed to `<grow>-tag-<day>.<ext>` on the NAS; a small thumbnail is
-written to `/config/www/precision_grow/<grow>/` for inline display in the diary.
+The integration creates one folder per grow, `<media path>/<grow>_<start date>`:
+
+| Folder | Content |
+|---|---|
+| `media/` | photos in original quality, `diary.json`, CSV export |
+| `diary/` | one Markdown file per day: comment, photos, events, values |
+| `reports/` | daily reports |
+| `archive/` | copies made with **Archive grow** |
+
+Grows from before v0.16.0 keep their folder `<media path>/<grow>`.
+
+Add photos in the panel: **Grow log → Add photo** (JPEG, PNG or WebP, up to 20 MB). While
+the NAS is away, new photos wait in `/config/precision_grow/pending` and follow
+within an hour after it is back. Thumbnails are kept in `/config/precision_grow/thumbs`;
+photos and thumbnails are only served to logged-in users.
 
 ## 5. PPFD / DLI without a PAR sensor
 

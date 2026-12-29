@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
+from .photo_view import async_register_photos
 
 PANEL_URL_PATH = "precision-grow"
 PANEL_ELEMENT = "precision-grow-panel"
@@ -46,6 +47,7 @@ async def async_setup_panel(hass: HomeAssistant) -> None:
         )
         websocket_api.async_register_command(hass, ws_grows)
         websocket_api.async_register_command(hass, ws_reports)
+        async_register_photos(hass)
 
     if hass.data.get(_DATA_PANEL):
         return

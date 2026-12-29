@@ -84,8 +84,8 @@ automation blueprints and a complete Mushroom + ApexCharts dashboard.
 - **Substrate sensors (optional):** map a VWC/EC probe (e.g. TEROS-12, TDR) and the
   integration switches the dryback source from weight to **VWC (relative to the peak
   since the last shot)** and computes **pore-water EC** (Hilhorst model) for EC steering
-- **Grow diary:** automatic daily value snapshots + your comment and photo per day,
-  stored on your Synology with on-device thumbnails
+- **Grow diary:** automatic daily value snapshots + your comment and photos,
+  added from the phone, stored on your NAS with on-device thumbnails and a gallery
 - **Archive, clone & A/B compare:** archive a finished grow to your NAS, clone any
   active or archived grow as a template, and compare two grows side by side
 - **Test my Setup:** one click measures and validates every mapped sensor/device
@@ -379,9 +379,9 @@ Developer tools → Actions → `notify.send_message` with your notify entity, o
 - **VWC/EC substrate sensors and the CO2 blueprint are implemented to spec but not yet
   validated on real hardware** (the maintainer runs a load-cell setup). Feedback from
   real TDR/CO2 setups is very welcome — see "Support the project".
-- **Photo upload:** Home Assistant core has no generic file-upload card. Diary photos
-  are referenced by path/URL (upload via the HA media browser into the grow's media
-  folder); the integration then renames the file and creates an on-device thumbnail.
+- **Photo upload:** JPEG, PNG and WebP up to 20 MB, in the panel only. The YAML dashboard
+  no longer shows diary photos, because they need a login. Photos cannot be deleted in the
+  panel yet.
 - **Device test safety:** `test_setup` / `test_pump` switch devices on for a few seconds
   and turn them off again in a `finally` block, with an additional `async_call_later`
   watchdog that force-offs the device shortly after the planned duration (covers
