@@ -2315,3 +2315,62 @@ async def test_reserve_is_for_emergency_shots_only(hass, freezer, tmp_path):
     for _ in range(12):
         await _tick(hass, freezer, 30)
     assert "turn_on" not in plug["commands"]
+
+
+# --------------------------------------------------- German warning pushes #
+def _record_pushes(c):
+    sent = []
+    c._notify = lambda message, title, notification_id, push_cooldown_s=0, push=True: sent.append(
+        (title, message)
+    )
+    return sent
+
+
+async def test_german_alerts_and_all_clear(hass, freezer, tmp_path):
+    hass.config.language = "de"
+    _entry, c = await _flush_ready(hass, freezer, tmp_path)
+    escalate = c._maybe_escalate_alerts
+    c._maybe_escalate_alerts = lambda *_: None  # keep the coordinator's own refresh out
+    sent = _record_pushes(c)
+    c.state["alerts_pushed"], c.state["last_alert_level"] = {}, "ok"
+    locked = {
+        "severity": "critical", "key": "irrigation_locked",
+        "message": "Irrigation locked (reservoir_empty)",
+        "params": {"reasons": ["reservoir_empty"]},
+    }
+    unknown = {"severity": "warning", "key": "not_translated", "message": "Raw", "params": {}}
+    escalate("critical", [locked, unknown])
+    escalate("ok", [])
+    assert sent == [
+        (
+            "Irr Grow: kritische Warnungen (2)",
+            "[KRITISCH] Bewässerung gesperrt (Tank leer (Schwimmer))\n[WARNUNG] Raw",
+        ),
+        ("Irr Grow: Entwarnung", "Entwarnung: keine aktiven Warnungen mehr."),
+    ]
+
+
+async def test_german_pump_locked_push_translates_reasons(hass, freezer, tmp_path):
+    hass.config.language = "de"
+    _entry, c = await _flush_ready(hass, freezer, tmp_path)
+    sent = _record_pushes(c)
+    c._irrigation_lock_reasons = lambda data: ["reservoir_empty", "kill_switch"]
+    await c.async_refresh()
+    hass.states.async_set(PUMP, "on")
+    await hass.async_block_till_done()
+    assert (
+        "Irr Grow: Bewässerung gesperrt",
+        "Pumpenstart blockiert (Tank leer (Schwimmer), ausgeschaltet). "
+        "Prüf die Sicherheitseinstellungen der Bewässerung.",
+    ) in sent
+
+
+async def test_german_bucket_push(hass, freezer, tmp_path):
+    hass.config.language = "de-DE"
+    _entry, c = await _flush_ready(hass, freezer, tmp_path)
+    sent = _record_pushes(c)
+    await _bucket(c, 12000)
+    assert (
+        "Irr Grow: Abflusseimer 75 %",
+        "Der Abflusseimer ist etwa 75 % voll. Leere ihn bald. Drück danach „Eimer geleert“.",
+    ) in sent
