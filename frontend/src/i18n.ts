@@ -919,6 +919,7 @@ const EN = {
   photos: {
     title: "Photos",
     add: "Add photos",
+    take: "Take photo",
     uploading: "Uploading {n} of {total}",
     uploaded: "Photos uploaded: {n}.",
     uploaded_local: "Some are kept locally and follow once the storage is reachable.",
@@ -1298,6 +1299,7 @@ const DE: typeof EN = {
   photos: {
     title: "Fotos",
     add: "Fotos hinzufügen",
+    take: "Foto aufnehmen",
     uploading: "Lade {n} von {total} hoch",
     uploaded: "Hochgeladene Fotos: {n}.",
     uploaded_local: "Manche liegen noch lokal. Sie folgen, sobald der Speicher erreichbar ist.",

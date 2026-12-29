@@ -178,16 +178,20 @@ function photoButton(c: Ctx, view: GrowLogView): Tpl {
     input.value = ""; // the same file can be chosen again
     if (files.length) view.add(files);
   };
+  // capture asks for the rear camera; shown on touch devices only (CSS)
   return html`<div class="upload">
+    <input id="pg-photo-camera" class="filein camera" type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
+      ?disabled=${!!busy} @change=${pick}>
+    <label class="filebtn camera" for="pg-photo-camera">${t.take}</label>
     <input id="pg-photo-file" class="filein" type="file" accept="image/jpeg,image/png,image/webp" multiple
       ?disabled=${!!busy} @change=${pick}>
     <label class="filebtn" for="pg-photo-file">${busy ? fill(t.uploading, { n: busy.n, total: busy.total }) : t.add}</label>
-    <div role="status">
+    <div class="upstate" role="status">
       ${busy ? html`<span class="vh">${fill(t.uploading, { n: busy.n, total: busy.total })}</span>`
         : up?.done ? html`<div class="alert">${fill(t.uploaded, { n: up.done })}${up.pending ? ` ${t.uploaded_local}` : ""}</div>`
         : nothing}
     </div>
-    ${!busy && errors.length ? html`<div role="alert">
+    ${!busy && errors.length ? html`<div class="upstate" role="alert">
       ${errors.map(([kind, names]) => html`<div class="alert critical">${t.errors[kind]} (${names.join(", ")})</div>`)}
     </div>` : nothing}
   </div>`;

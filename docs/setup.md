@@ -67,7 +67,8 @@ The integration creates one folder per grow, `<media path>/<grow>_<start date>`:
 
 Grows from before v0.16.0 keep their folder `<media path>/<grow>`.
 
-Add photos in the panel: **Grow log → Add photo** (JPEG, PNG or WebP, up to 20 MB). While
+Add photos in the panel: **Grow log → Take photo** (camera,
+phones and tablets) or **Add photos** (gallery; JPEG, PNG or WebP, up to 20 MB). While
 the NAS is away, new photos wait in `/config/precision_grow/pending` and follow
 within an hour after it is back. Thumbnails are kept in `/config/precision_grow/thumbs`;
 photos and thumbnails are only served to logged-in users.

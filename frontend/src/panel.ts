@@ -782,7 +782,9 @@ class PrecisionGrowPanel extends LitElement {
     .edate { font-weight: 500; }
 
     /* grow log photos */
-    .upload { margin-top: 12px; }
+    .upload { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 0 8px; }
+    .upstate { flex: 1 0 100%; }
+    @media not all and (any-pointer: coarse) { .upload .camera { display: none; } }
     .vh, input.filein { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
       clip-path: inset(50%); white-space: nowrap; border: 0; opacity: 0; }
     label.filebtn { display: inline-flex; flex-direction: row; align-items: center; justify-content: center; box-sizing: border-box;
