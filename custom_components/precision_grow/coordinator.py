@@ -179,6 +179,7 @@ from . import (
     panel_data,
     phase_flow,
     potweight,
+    push_texts,
     reports,
     rootzone,
     steering,
@@ -390,6 +391,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # Persistence
     # ------------------------------------------------------------------ #
     async def async_load_state(self) -> None:
+        # Cached before the first push: alert bodies are translated on the event loop
+        await self.hass.async_add_executor_job(self._load_report_texts)
         saved = await self._reports_store.async_load()
         self.reports = list((saved or {}).get("reports") or [])
         stored = await self._store.async_load()
@@ -1368,13 +1371,16 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     int(self.state.get("irrigation_forced_off", 0)) + 1
                 )
                 await self._pump_switch_off(new.entity_id)
-                reasons = ", ".join(
-                    (self.data or {}).get("irrigation_lock_reasons") or []
+                lang = self._lang()
+                reasons = self._lock_reason_text(
+                    (self.data or {}).get("irrigation_lock_reasons") or [], lang
                 )
                 self._notify(
-                    f"Pump start blocked ({reasons or 'irrigation locked'}). "
-                    "Check the irrigation safety settings.",
-                    title=f"{self.entry.title}: irrigation locked",
+                    push_texts.text(
+                        "pump_blocked", lang,
+                        reasons=reasons or push_texts.text("pump_blocked_reason", lang),
+                    ),
+                    title=push_texts.text("pump_blocked_title", lang, grow=self.entry.title),
                     notification_id=f"pg_irrigation_lock_{self.entry.entry_id}",
                     push_cooldown_s=900,
                 )
@@ -1823,10 +1829,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._grow_log_event(
             "pump", "Pump ran too long and was switched off", key="pump_forced_off"
         )
+        lang = self._lang()
         self._notify(
-            "Pump exceeded the max shot duration and was forced off "
-            "(irrigation safety watchdog).",
-            title=f"{self.entry.title}: pump forced off",
+            push_texts.text("pump_forced_off", lang),
+            title=push_texts.text("pump_forced_off_title", lang, grow=self.entry.title),
             notification_id=f"pg_pump_watchdog_{self.entry.entry_id}",
             push_cooldown_s=900,
         )
@@ -2256,22 +2262,42 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             ordered = new + [a for a in alerts if a not in new]
             top = "critical" if any(
                 a["severity"] == "critical" for a in new or alerts) else "warning"
+            lang = self._lang()
             self._notify(
-                "\n".join(f"[{a['severity'].upper()}] {a['message']}" for a in ordered),
-                title=f"{self.entry.title}: {top} alerts ({len(alerts)})",
+                "\n".join(self._alert_line(a, lang) for a in ordered),
+                title=push_texts.text(
+                    f"alerts_{top}_title", lang, grow=self.entry.title, n=len(alerts)
+                ),
                 notification_id=f"pg_alerts_{self.entry.entry_id}",
                 push=bool(new),
             )
         elif rank < self._ALERT_RANK["warning"] <= last_rank:  # notes ("info") may stay
+            lang = self._lang()
             self._notify(
-                "All clear — no active alerts.",
-                title=f"{self.entry.title}: alerts resolved",
+                push_texts.text("all_clear", lang),
+                title=push_texts.text("all_clear_title", lang, grow=self.entry.title),
                 notification_id=f"pg_alerts_{self.entry.entry_id}",
                 push=bool(self.state.pop("alert_clear_due", False)),
             )
         if level != last:
             self.state["last_alert_level"] = level
             self._schedule_state_save()
+
+    def _alert_line(self, alert: dict[str, Any], lang: str) -> str:
+        """One line of the alert push: severity tag and translated message."""
+        message = alert["message"]
+        if lang != "en":
+            message = reports.localized(
+                "alert_text", alert, message, self._report_texts or {}, lang
+            )
+        return f"[{push_texts.text('alert_' + alert['severity'], lang)}] {message}"
+
+    def _lock_reason_text(self, reasons: list[str], lang: str) -> str:
+        """Lock reasons for a push; English keeps the reason keys."""
+        if lang != "en":
+            names = ((self._report_texts or {}).get(lang) or {}).get("lock_reasons") or {}
+            reasons = [names.get(r, r) for r in reasons]
+        return ", ".join(reasons)
 
     def _phase_days(self, phase: str) -> int:
         """Target duration (days) for a phase; options override const defaults."""
@@ -3290,10 +3316,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             and data.get("p_phase") == "P2"
         ):
             check["reminded"] = True
+            lang = self._lang()
             self._notify(
-                "Yesterday the pots were flushed. Measure the runoff of today and log it: "
-                "this value counts for the steering.",
-                title=f"{self.entry.title}: measure the runoff after the flush",
+                push_texts.text("flush_check", lang),
+                title=push_texts.text("flush_check_title", lang, grow=self.entry.title),
                 notification_id=f"pg_flush_check_{self.entry.entry_id}",
             )
 
@@ -3417,16 +3443,11 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._flush_notify(waiting)
 
     def _flush_notify(self, waiting: str) -> None:
-        if waiting == "wait_tank":
-            title = "put the pump back into the tank"
-            text = "The flush is over. Put the pump back into the tank and confirm it in the panel. "
-            text += "Measure the last runoff and log it, too."
-        else:
-            title = "flush waits for the pump"
-            text = "Put the pump into the flush solution and confirm it in the panel, or cancel the flush."
+        key = "flush_wait_tank" if waiting == "wait_tank" else "flush_wait_pump"
+        lang = self._lang()
         self._notify(
-            f"{text} The plants get no water until then.",
-            title=f"{self.entry.title}: {title}",
+            push_texts.text(key, lang),
+            title=push_texts.text(f"{key}_title", lang, grow=self.entry.title),
             notification_id=self._flush_note_id(),
         )
 
@@ -4133,8 +4154,8 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 report["saved"] = True
         await self._reports_store.async_save({"reports": self.reports})
 
-    def _write_reports(self, pending: list[dict[str, Any]], lang: str) -> list[str]:
-        """HTML files in <media path>/<grow>/reports (runs in the executor)."""
+    def _load_report_texts(self) -> dict[str, Any]:
+        """Panel translations (frontend/texts.json), read once (runs in the executor)."""
         if self._report_texts is None:
             try:
                 self._report_texts = json.loads(
@@ -4143,7 +4164,11 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             except (OSError, ValueError) as err:
                 _LOGGER.warning("Report translations not readable: %s", err)
                 self._report_texts = {}
-        texts = self._report_texts
+        return self._report_texts
+
+    def _write_reports(self, pending: list[dict[str, Any]], lang: str) -> list[str]:
+        """HTML files in <media path>/<grow>/reports (runs in the executor)."""
+        texts = self._load_report_texts()
         folder = os.path.join(self._media_base(), "reports")
 
         def write(name: str, page: str) -> None:
@@ -4411,9 +4436,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if last is not None and now - last < timedelta(minutes=REPOT_REMIND_MIN):
             return
         repot["reminded_at"] = now.isoformat()
+        lang = self._lang()
         self._notify(
-            "Repotting is still open. The plants get no water until you finish it in the panel.",
-            title=f"{self.entry.title}: finish the repotting",
+            push_texts.text("repot", lang),
+            title=push_texts.text("repot_title", lang, grow=self.entry.title),
             notification_id=f"pg_repot_{self.entry.entry_id}",
         )
 
@@ -4524,16 +4550,16 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if level == 0:
             pn_async_dismiss(self.hass, note)
         elif level > last:
-            text = {
-                1: f"The runoff bucket is about {pct:.0f} % full. Empty it soon.",
-                2: f"The runoff bucket is about {pct:.0f} % full. Empty it now: from "
-                   f"{BUCKET_FULL_PCT:.0f} % on only emergency shots run.",
-                3: "The runoff bucket is full: only emergency shots run until it is emptied.",
-            }[level]
+            lang = self._lang()
+            key = {1: "bucket_high", 2: "bucket_critical", 3: "bucket_full"}[level]
+            params = {
+                "grow": self.entry.title, "pct": f"{pct:.0f}", "full": f"{BUCKET_FULL_PCT:.0f}"
+            }
             self._notify(
-                f'{text} Then press "Bucket emptied".',
-                title=f"{self.entry.title}: " + (
-                    "runoff bucket full" if level == 3 else f"runoff bucket {pct:.0f} %"),
+                push_texts.text(key, lang, **params),
+                title=push_texts.text(
+                    "bucket_full_title" if level == 3 else "bucket_title", lang, **params
+                ),
                 notification_id=note,
             )
 
@@ -4574,10 +4600,10 @@ class PrecisionGrowCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.state.pop("work", None)
         self._after_pause()
         if auto:
+            lang = self._lang()
             self._notify(
-                "Plant work was not ended: irrigation goes on by itself after 2 hours "
-                "without movement on the scales.",
-                title=f"{self.entry.title}: irrigation goes on",
+                push_texts.text("work_ended", lang),
+                title=push_texts.text("work_ended_title", lang, grow=self.entry.title),
                 notification_id=f"pg_work_{self.entry.entry_id}",
             )
         return True
